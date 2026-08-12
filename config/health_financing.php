@@ -44,4 +44,9 @@ return [
             ],
         ],
     ],
+
+    'source_authorization' => [
+        'owner_types' => ['MoF', 'MoH', 'ESS', 'ExternalReference'],
+        'operations' => ['access', 'staging', 'review', 'transformation', 'retention', 'reuse', 'publication'],
+    ],
 ];

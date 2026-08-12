@@ -17,6 +17,10 @@ Route::middleware([
 
     Route::view('/sources', 'sources.index')->name('sources.index');
 
+    Route::view('/sources/authorization', 'sources.authorization')
+        ->can('manage source grants')
+        ->name('sources.authorization');
+
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')
         ->name('administration.roles');

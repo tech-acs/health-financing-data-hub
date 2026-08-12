@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Models\User;
+use Illuminate\Auth\Events\Login;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +22,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        Event::listen(Login::class, function (Login $event): void {
+            if (! request()->hasSession() || ! $event->user instanceof User) {
+                return;
+            }
+
+            if ($event->user->country_code === config('health_financing.instance.country_code')) {
+                request()->session()->put('country_scope', $event->user->country_code);
+            }
+        });
     }
 }

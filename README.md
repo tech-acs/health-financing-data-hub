@@ -49,6 +49,8 @@ This repository currently exposes one country-scoped application instance:
 - Operational health check: `GET /up`.
 - Product contract: `GET /api/v1/product-contract?country=ETH`.
 - Requests without a country scope or with a different country scope are rejected with `422 Unprocessable Entity`.
+- Authenticated workspace requests require a user authorized for `ETH` and establish `country_scope=ETH` in the session.
+- Successful and denied workspace scope decisions are recorded in the `access_decisions` audit table.
 
 The product contract reserves explicit seams for identity and governance, source ingestion and staging, canonical SHA 2011 data, analytics and publication, and scenario storage. These seams identify future ownership boundaries; they do not yet implement statistical processing, publication workflows, or simulator behavior.
 

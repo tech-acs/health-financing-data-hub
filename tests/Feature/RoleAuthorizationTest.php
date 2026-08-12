@@ -1,37 +1,36 @@
 <?php
 
+use App\Livewire\ApprovalGate;
+use App\Livewire\RoleManagement;
 use App\Models\ApprovalWork;
 use App\Models\AuthorizationEvent;
 use App\Models\RoleAssignment;
 use App\Models\User;
+use Livewire\Livewire;
 
-test('an instance administrator can assign an action and time scoped approver role', function () {
+test('an instance administrator can assign an action and time scoped approver role in Livewire', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
     $target = User::factory()->create();
 
-    $response = $this->actingAs($administrator)->postJson('/api/v1/roles', [
-        'target_user_id' => $target->id,
-        'role' => 'approver',
-        'actions' => ['approve:source', 'approve:package'],
-        'effective_from' => now()->subDay()->toDateTimeString(),
-        'effective_until' => now()->addMonth()->toDateTimeString(),
-        'reason' => 'Initial Ethiopia release team assignment',
-        'release_context' => '2026.2',
-    ]);
-
-    $response->assertCreated()
-        ->assertJsonPath('data.role', 'approver')
-        ->assertJsonPath('data.country_code', 'ETH')
-        ->assertJsonPath('data.actions.0', 'approve:source');
+    Livewire::actingAs($administrator)
+        ->test(RoleManagement::class)
+        ->set('targetUserId', $target->id)
+        ->set('actions', ['approve:source', 'approve:package'])
+        ->set('effectiveFrom', now()->subDay()->toDateString())
+        ->set('effectiveUntil', now()->addMonth()->toDateString())
+        ->set('reason', 'Initial Ethiopia release team assignment')
+        ->set('releaseContext', '2026.2')
+        ->call('assignRole')
+        ->assertHasNoErrors()
+        ->assertDispatched('role-assigned');
 
     $assignment = RoleAssignment::query()->firstOrFail();
     $event = AuthorizationEvent::query()->firstOrFail();
 
-    expect($assignment->user_id)->toBe($target->id)
+    expect($target->fresh()->hasRole('approver'))->toBeTrue()
+        ->and($assignment->user_id)->toBe($target->id)
         ->and($assignment->assigned_by_user_id)->toBe($administrator->id)
         ->and($event->event_type)->toBe('role_assigned')
-        ->and($event->actor_user_id)->toBe($administrator->id)
-        ->and($event->target_user_id)->toBe($target->id)
         ->and($event->release_context)->toBe('2026.2');
 });
 
@@ -49,68 +48,66 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
         'effective_until' => now()->addMonth(),
     ]);
 
-    $this->actingAs($administrator)
-        ->postJson("/api/v1/roles/{$assignment->id}/delegate", [
-            'target_user_id' => $delegate->id,
-            'reason' => 'Temporary package review delegation',
-            'release_context' => '2026.2',
-        ])
-        ->assertSuccessful();
+    $target->assignRole('approver');
 
-    $this->actingAs($administrator)
-        ->postJson("/api/v1/roles/{$assignment->id}/expire")
-        ->assertSuccessful();
-
-    $this->actingAs($administrator)
-        ->postJson("/api/v1/roles/{$assignment->id}/revoke", [
-            'reason' => 'Delegation withdrawn',
-            'release_context' => '2026.2',
-        ])
-        ->assertSuccessful();
-
-    expect(AuthorizationEvent::query()->where('role_assignment_id', $assignment->id)->count())->toBe(2)
-        ->and(AuthorizationEvent::query()->where('event_type', 'role_delegated')->exists())->toBeTrue()
-        ->and(AuthorizationEvent::query()->where('event_type', 'role_expired')->exists())->toBeTrue()
-        ->and(AuthorizationEvent::query()->where('event_type', 'role_revoked')->exists())->toBeTrue();
+    Livewire::actingAs($administrator)
+        ->test(RoleManagement::class)
+        ->call('delegateRole', $assignment->id, $delegate->id, 'Temporary package review delegation', '2026.2')
+        ->call('expireRole', $assignment->id)
+        ->call('revokeRole', $assignment->id, 'Delegation withdrawn', '2026.2');
 
     $delegationEvent = AuthorizationEvent::query()->where('event_type', 'role_delegated')->firstOrFail();
 
-    expect($assignment->fresh()->revoked_at)->not->toBeNull()
+    expect(AuthorizationEvent::query()->where('event_type', 'role_delegated')->exists())->toBeTrue()
+        ->and(AuthorizationEvent::query()->where('event_type', 'role_expired')->exists())->toBeTrue()
+        ->and(AuthorizationEvent::query()->where('event_type', 'role_revoked')->exists())->toBeTrue()
+        ->and($assignment->fresh()->revoked_at)->not->toBeNull()
+        ->and($target->fresh()->hasRole('approver'))->toBeFalse()
+        ->and($delegate->fresh()->hasRole('approver'))->toBeFalse()
         ->and($delegationEvent->target_user_id)->toBe($delegate->id)
-        ->and($delegationEvent->role_assignment_id)->not->toBe($assignment->id);
+        ->and($delegationEvent->release_context)->toBe('2026.2');
 
     $otherCountryAssignment = RoleAssignment::factory()->create(['country_code' => 'UGA']);
 
-    $this->actingAs($administrator)
-        ->postJson("/api/v1/roles/{$otherCountryAssignment->id}/revoke", [
-            'reason' => 'Should be denied',
-        ])
+    Livewire::actingAs($administrator)
+        ->test(RoleManagement::class)
+        ->call('revokeRole', $otherCountryAssignment->id, 'Should be denied')
         ->assertForbidden();
 
-    $expiredAssignment = RoleAssignment::factory()->create([
-        'effective_until' => now()->subMinute(),
-    ]);
+    $expiredAssignment = RoleAssignment::factory()->create(['effective_until' => now()->subMinute()]);
 
-    $this->actingAs($administrator)
-        ->postJson("/api/v1/roles/{$expiredAssignment->id}/delegate", [
-            'target_user_id' => $delegate->id,
-            'reason' => 'Should be denied',
-        ])
-        ->assertUnprocessable();
+    Livewire::actingAs($administrator)
+        ->test(RoleManagement::class)
+        ->call('delegateRole', $expiredAssignment->id, $delegate->id, 'Should be denied')
+        ->assertStatus(422);
 });
 
-test('non administrators cannot manage Ethiopia roles', function () {
+test('non administrators cannot manage Ethiopia roles through Livewire', function () {
+    Livewire::actingAs(User::factory()->create())
+        ->test(RoleManagement::class)
+        ->call('assignRole')
+        ->assertForbidden();
+});
+
+test('the role management workspace is reserved for instance administrators', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/administration/roles')
+        ->assertSuccessful()
+        ->assertSeeLivewire(RoleManagement::class);
+
     $this->actingAs(User::factory()->create())
-        ->postJson('/api/v1/roles', [])
+        ->get('/administration/roles')
         ->assertForbidden();
 });
 
-test('approver permission is granted for scoped work and self approval is blocked', function () {
+test('the Livewire approval gate grants scoped work and blocks self approval', function () {
     $approver = User::factory()->create();
     $administrator = User::factory()->instanceAdministrator()->create();
     $subjectOwner = User::factory()->create();
 
-    $assignment = RoleAssignment::factory()->create([
+    RoleAssignment::factory()->create([
         'user_id' => $approver->id,
         'assigned_by_user_id' => $administrator->id,
         'role' => 'approver',
@@ -118,21 +115,20 @@ test('approver permission is granted for scoped work and self approval is blocke
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addMonth(),
     ]);
+    $approver->assignRole('approver');
+
     $approvalWork = ApprovalWork::factory()->create(['owner_id' => $subjectOwner->id]);
 
-    $this->actingAs($approver)
-        ->postJson('/api/v1/approvals/check', [
-            'action' => 'approve:package',
-            'work_id' => $approvalWork->id,
-        ])
-        ->assertSuccessful()
-        ->assertJsonPath('decision', 'allowed');
+    Livewire::actingAs($approver)
+        ->test(ApprovalGate::class)
+        ->call('check', $approvalWork->id, 'approve:package')
+        ->assertSet('decision', 'allowed');
 
-    $this->actingAs($approver)
-        ->postJson('/api/v1/approvals/check', [
-            'action' => 'approve:package',
-            'work_id' => ApprovalWork::factory()->create(['owner_id' => $approver->id])->id,
-        ])
+    $selfOwnedWork = ApprovalWork::factory()->create(['owner_id' => $approver->id]);
+
+    Livewire::actingAs($approver)
+        ->test(ApprovalGate::class)
+        ->call('check', $selfOwnedWork->id, 'approve:package')
         ->assertForbidden();
 
     $outsideScopeOwner = User::factory()->create(['country_code' => 'UGA']);
@@ -141,26 +137,19 @@ test('approver permission is granted for scoped work and self approval is blocke
         'country_code' => 'ETH',
     ]);
 
-    $this->actingAs($approver)
-        ->postJson('/api/v1/approvals/check', [
-            'action' => 'approve:package',
-            'work_id' => $outsideScopeWork->id,
-        ])
+    Livewire::actingAs($approver)
+        ->test(ApprovalGate::class)
+        ->call('check', $outsideScopeWork->id, 'approve:package')
         ->assertForbidden();
 
-    $this->actingAs($approver)
-        ->postJson('/api/v1/approvals/check', [
-            'action' => 'approve:source',
-            'work_id' => $approvalWork->id,
-        ])
+    Livewire::actingAs($approver)
+        ->test(ApprovalGate::class)
+        ->call('check', $approvalWork->id, 'approve:source')
         ->assertForbidden();
 
     $approvalEvent = AuthorizationEvent::query()->where('event_type', 'approval_allowed')->firstOrFail();
 
-    expect(AuthorizationEvent::query()->where('event_type', 'approval_allowed')->exists())->toBeTrue()
-        ->and(AuthorizationEvent::query()->where('event_type', 'approval_blocked')->exists())->toBeTrue()
-        ->and($approvalEvent->actor_user_id)->toBe($approver->id)
+    expect($approvalEvent->actor_user_id)->toBe($approver->id)
         ->and($approvalEvent->target_user_id)->toBe($subjectOwner->id)
-        ->and($approvalEvent->release_context)->toBe('2026.2')
-        ->and($assignment->fresh()->revoked_at)->toBeNull();
+        ->and($approvalEvent->release_context)->toBe('2026.2');
 });

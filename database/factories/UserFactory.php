@@ -53,7 +53,7 @@ class UserFactory extends Factory
     public function instanceAdministrator(): static
     {
         return $this->afterCreating(function (User $user): void {
-            $user->forceFill(['is_instance_admin' => true])->save();
+            $user->assignRole('instance-administrator');
         });
     }
 

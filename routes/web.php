@@ -25,6 +25,12 @@ Route::middleware([
         return view('sources.index');
     })->name('sources.index');
 
+    Route::get('/administration/roles', function () {
+        abort_unless(auth()->user()?->hasRole('instance-administrator') && auth()->user()->hasPermissionTo('manage roles'), 403);
+
+        return view('administration.roles');
+    })->name('administration.roles');
+
     Route::get('/workspace/{section}', function (string $section) {
         return view('placeholder', ['title' => str($section)->replace('-', ' ')->title()]);
     })->where('section', 'scorecard|statistical-accounts|indicators|cross-walks|releases|governance|simulator|administration')->name('hub.placeholder');

@@ -63,6 +63,16 @@ class ApprovalService
             throw new AuthorizationException('The approver role is not authorized for this action.');
         }
 
+        if (! $approver->hasRole($assignment->role)) {
+            $approver->assignRole($assignment->role);
+        }
+
+        if (! $approver->hasPermissionTo($action)) {
+            $this->record($approver, $work, $attributes, 'approval_blocked', 'role_not_authorized');
+
+            throw new AuthorizationException('The approver role is not authorized for this action.');
+        }
+
         $this->record($approver, $work, $attributes, 'approval_allowed', null, $assignment);
 
         return ['decision' => 'allowed'];

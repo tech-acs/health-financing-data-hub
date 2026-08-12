@@ -3,9 +3,7 @@
 use App\Http\Middleware\EnsureEthiopiaScope;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+Route::view('/', 'welcome');
 
 Route::middleware([
     'auth:sanctum',
@@ -13,17 +11,11 @@ Route::middleware([
     'verified',
     EnsureEthiopiaScope::class,
 ])->group(function () {
-    Route::get('/dashboard', function () {
-        return view('dashboard');
-    })->name('dashboard');
+    Route::view('/dashboard', 'dashboard')->name('dashboard');
 
-    Route::get('/design-system', function () {
-        return view('design-system');
-    })->name('design-system');
+    Route::view('/design-system', 'design-system')->name('design-system');
 
-    Route::get('/sources', function () {
-        return view('sources.index');
-    })->name('sources.index');
+    Route::view('/sources', 'sources.index')->name('sources.index');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

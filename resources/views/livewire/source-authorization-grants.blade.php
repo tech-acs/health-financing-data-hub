@@ -75,22 +75,22 @@
                             <td class="px-5 py-4"><p class="text-sm font-semibold text-foreground">{{ $grant->source_name }}</p><p class="mt-1 text-xs text-muted">{{ $grant->source_family }}</p></td>
                             <td class="px-5 py-4 text-sm text-muted">{{ $grant->sourceOwner->name }}</td>
                             <td class="px-5 py-4 text-sm text-muted">{{ $grant->effective_from?->toDateString() }}{{ $grant->effective_until ? ' - '.$grant->effective_until->toDateString() : '' }}</td>
-                            <td class="px-5 py-4 text-sm text-muted">{{ $grant->status }}</td>
+                            <td class="px-5 py-4 text-sm text-muted">{{ $grant->status->value }}</td>
                             <td class="space-y-2 px-5 py-4 text-sm">
                                 <div class="flex flex-wrap gap-2">
-                                    @if ($grant->status === 'DRAFT')
+                                    @if ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Draft)
                                         <button type="button" wire:click="submitForReview({{ $grant->id }})" class="font-semibold text-primary">Review</button>
-                                    @elseif ($grant->status === 'REVIEW')
+                                    @elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Review)
                                         <button type="button" wire:click="activateGrant({{ $grant->id }})" class="font-semibold text-success">Activate</button>
                                         <input aria-label="Revocation reason for {{ $grant->source_name }}" wire:model="revocationReasons.{{ $grant->id }}" placeholder="Revocation reason" class="w-40 rounded-md border-border bg-surface px-2 py-1 text-xs focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
                                         <button type="button" wire:click="revokeGrant({{ $grant->id }})" class="font-semibold text-danger">Revoke</button>
-                                    @elseif ($grant->status === 'ACTIVE')
+                                    @elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Active)
                                         <button type="button" wire:click="expireGrant({{ $grant->id }})" class="font-semibold text-warning">Expire</button>
                                         <input aria-label="Revocation reason for {{ $grant->source_name }}" wire:model="revocationReasons.{{ $grant->id }}" placeholder="Revocation reason" class="w-40 rounded-md border-border bg-surface px-2 py-1 text-xs focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
                                         <button type="button" wire:click="revokeGrant({{ $grant->id }})" class="font-semibold text-danger">Revoke</button>
                                     @endif
                                 </div>
-                                @if (in_array($grant->status, ['ACTIVE', 'EXPIRED'], true))
+                                @if (in_array($grant->status, [\App\Enums\SourceAuthorizationGrantStatus::Active, \App\Enums\SourceAuthorizationGrantStatus::Expired], true))
                                     <div class="flex flex-wrap gap-2">
                                         <select aria-label="Replacement grant for {{ $grant->source_name }}" wire:model="supersedeReplacementIds.{{ $grant->id }}" class="rounded-md border-border bg-surface px-2 py-1 text-xs"><option value="">Supersede with...</option>@foreach ($grants as $replacement)<option value="{{ $replacement->id }}" @disabled($replacement->id === $grant->id || $replacement->source_owner_id !== $grant->source_owner_id)>{{ $replacement->source_name }}</option>@endforeach</select>
                                         <input aria-label="Supersession reason for {{ $grant->source_name }}" wire:model="supersedeReasons.{{ $grant->id }}" placeholder="Supersession reason" class="w-40 rounded-md border-border bg-surface px-2 py-1 text-xs" />

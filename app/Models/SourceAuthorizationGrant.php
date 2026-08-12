@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\SourceAuthorizationGrantStatus;
 use Database\Factories\SourceAuthorizationGrantFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -27,6 +28,7 @@ class SourceAuthorizationGrant extends Model
         return [
             'concepts' => 'array', 'periods' => 'array', 'geographies' => 'array', 'operations' => 'array',
             'effective_from' => 'datetime', 'effective_until' => 'datetime',
+            'status' => SourceAuthorizationGrantStatus::class,
         ];
     }
 

@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\SourceAuthorizationGrantStatus;
 use App\Livewire\SourceAuthorizationGrants;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
@@ -38,7 +39,7 @@ test('an instance administrator can create a draft source authorization grant in
 
     $grant = SourceAuthorizationGrant::query()->firstOrFail();
 
-    expect($grant->status)->toBe('DRAFT')
+    expect($grant->status)->toBe(SourceAuthorizationGrantStatus::Draft)
         ->and($grant->country_code)->toBe('ETH')
         ->and($grant->source_owner_id)->toBe($owner->id)
         ->and($grant->authorizedUsers()->whereKey($submitter->id)->exists())->toBeTrue()
@@ -58,12 +59,12 @@ test('a source authorization grant follows the governed lifecycle', function () 
     $service->activate($grant, $administrator);
     $service->expire($grant, $administrator);
 
-    expect($grant->fresh()->status)->toBe('EXPIRED');
+    expect($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Expired);
 
     $service->supersede($grant, $replacement, $administrator, 'Replacement grant has updated owner terms.');
 
-    expect($grant->fresh()->status)->toBe('SUPERSEDED')
-        ->and($replacement->fresh()->status)->toBe('DRAFT')
+    expect($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Superseded)
+        ->and($replacement->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft)
         ->and(SourceAuthorizationGrantEvent::query()->whereIn('event_type', ['submitted_for_review', 'activated', 'expired', 'superseded'])->count())->toBe(4);
 });
 
@@ -74,7 +75,7 @@ test('a valid grant authorizes the requested operation and revoked grants do not
         'created_by_user_id' => $administrator->id,
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addYear(),
-        'status' => 'ACTIVE',
+        'status' => SourceAuthorizationGrantStatus::Active,
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
@@ -131,10 +132,10 @@ test('source authorization grant events are immutable', function () {
         'actor_user_id' => $administrator->id,
         'country_code' => 'ETH',
         'event_type' => 'grant_created',
-        'to_status' => 'DRAFT',
+        'to_status' => SourceAuthorizationGrantStatus::Draft->value,
     ]);
 
     expect(fn () => $event->update(['reason' => 'Changed']))->toThrow(LogicException::class)
         ->and(fn () => $event->delete())->toThrow(LogicException::class)
-        ->and($grant->fresh()->status)->toBe('DRAFT');
+        ->and($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft);
 });

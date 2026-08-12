@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\SourceAuthorizationGrantStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
 use App\Models\SourceOwner;
@@ -13,18 +14,6 @@ use Illuminate\Validation\Rule;
 
 class SourceAuthorizationGrantService
 {
-    public const STATUS_DRAFT = 'DRAFT';
-
-    public const STATUS_REVIEW = 'REVIEW';
-
-    public const STATUS_ACTIVE = 'ACTIVE';
-
-    public const STATUS_EXPIRED = 'EXPIRED';
-
-    public const STATUS_REVOKED = 'REVOKED';
-
-    public const STATUS_SUPERSEDED = 'SUPERSEDED';
-
     /**
      * @param  array<string, mixed>  $attributes
      */
@@ -40,11 +29,11 @@ class SourceAuthorizationGrantService
             $grant = SourceAuthorizationGrant::create([
                 ...$attributes,
                 'country_code' => config('health_financing.instance.country_code'),
-                'status' => self::STATUS_DRAFT,
+                'status' => SourceAuthorizationGrantStatus::Draft,
                 'created_by_user_id' => $administrator->id,
             ]);
             $grant->authorizedUsers()->sync($authorizedUserIds);
-            $this->recordEvent($grant, $administrator, 'grant_created', null, self::STATUS_DRAFT, $attributes['reason'] ?? null);
+            $this->recordEvent($grant, $administrator, 'grant_created', null, SourceAuthorizationGrantStatus::Draft, $attributes['reason'] ?? null);
 
             return $grant;
         });
@@ -56,7 +45,7 @@ class SourceAuthorizationGrantService
     {
         $this->ensureAdministrator($administrator);
         $this->ensureGrantScope($grant);
-        $this->transition($grant, self::STATUS_DRAFT, self::STATUS_REVIEW, $administrator, 'submitted_for_review');
+        $this->transition($grant, SourceAuthorizationGrantStatus::Draft, SourceAuthorizationGrantStatus::Review, $administrator, 'submitted_for_review');
 
         return $grant->refresh();
     }
@@ -67,10 +56,10 @@ class SourceAuthorizationGrantService
         $this->ensureGrantScope($grant);
         DB::transaction(function () use ($grant, $administrator): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
-            abort_unless($grant->status === self::STATUS_REVIEW, 422, 'Only grants under review can be activated.');
+            abort_unless($this->statusOf($grant) === SourceAuthorizationGrantStatus::Review, 422, 'Only grants under review can be activated.');
             abort_unless(filled($grant->evidence_uri) || filled($grant->evidence_reference), 422, 'Source-owner evidence is required before activation.');
-            $grant->update(['status' => self::STATUS_ACTIVE, 'activated_by_user_id' => $administrator->id]);
-            $this->recordEvent($grant, $administrator, 'activated', self::STATUS_REVIEW, self::STATUS_ACTIVE, 'Grant activated after review.');
+            $grant->update(['status' => SourceAuthorizationGrantStatus::Active, 'activated_by_user_id' => $administrator->id]);
+            $this->recordEvent($grant, $administrator, 'activated', SourceAuthorizationGrantStatus::Review, SourceAuthorizationGrantStatus::Active, 'Grant activated after review.');
         });
 
         return $grant->refresh();
@@ -80,7 +69,7 @@ class SourceAuthorizationGrantService
     {
         $this->ensureAdministrator($administrator);
         $this->ensureGrantScope($grant);
-        $this->transition($grant, self::STATUS_ACTIVE, self::STATUS_EXPIRED, $administrator, 'expired');
+        $this->transition($grant, SourceAuthorizationGrantStatus::Active, SourceAuthorizationGrantStatus::Expired, $administrator, 'expired');
 
         return $grant->refresh();
     }
@@ -91,14 +80,14 @@ class SourceAuthorizationGrantService
         $this->ensureGrantScope($grant);
         DB::transaction(function () use ($grant, $administrator, $reason): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
-            abort_unless(in_array($grant->status, [self::STATUS_REVIEW, self::STATUS_ACTIVE], true), 422, 'Only review or active grants can be revoked.');
-            $fromStatus = $grant->status;
+            $fromStatus = $this->statusOf($grant);
+            abort_unless(in_array($fromStatus, [SourceAuthorizationGrantStatus::Review, SourceAuthorizationGrantStatus::Active], true), 422, 'Only review or active grants can be revoked.');
             $grant->update([
-                'status' => self::STATUS_REVOKED,
+                'status' => SourceAuthorizationGrantStatus::Revoked,
                 'revoked_by_user_id' => $administrator->id,
                 'revocation_reason' => $reason,
             ]);
-            $this->recordEvent($grant, $administrator, 'revoked', $fromStatus, self::STATUS_REVOKED, $reason);
+            $this->recordEvent($grant, $administrator, 'revoked', $fromStatus, SourceAuthorizationGrantStatus::Revoked, $reason);
         });
 
         return $grant->refresh();
@@ -113,13 +102,13 @@ class SourceAuthorizationGrantService
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
             $replacement = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($replacement->id);
             abort_unless($grant->id !== $replacement->id, 422, 'A grant cannot supersede itself.');
-            abort_unless(in_array($grant->status, [self::STATUS_ACTIVE, self::STATUS_EXPIRED], true), 422, 'Only active or expired grants can be superseded.');
+            $fromStatus = $this->statusOf($grant);
+            abort_unless(in_array($fromStatus, [SourceAuthorizationGrantStatus::Active, SourceAuthorizationGrantStatus::Expired], true), 422, 'Only active or expired grants can be superseded.');
             abort_unless($replacement->country_code === config('health_financing.instance.country_code'), 403);
-            abort_unless($replacement->status === self::STATUS_DRAFT, 422, 'The replacement grant must be a draft.');
+            abort_unless($this->statusOf($replacement) === SourceAuthorizationGrantStatus::Draft, 422, 'The replacement grant must be a draft.');
             abort_unless($replacement->source_owner_id === $grant->source_owner_id, 422, 'The replacement grant must retain source ownership.');
-            $fromStatus = $grant->status;
-            $grant->update(['status' => self::STATUS_SUPERSEDED, 'superseded_by_id' => $replacement->id]);
-            $this->recordEvent($grant, $administrator, 'superseded', $fromStatus, self::STATUS_SUPERSEDED, $reason, $replacement->id);
+            $grant->update(['status' => SourceAuthorizationGrantStatus::Superseded, 'superseded_by_id' => $replacement->id]);
+            $this->recordEvent($grant, $administrator, 'superseded', $fromStatus, SourceAuthorizationGrantStatus::Superseded, $reason, $replacement->id);
         });
 
         return $grant->refresh();
@@ -145,7 +134,7 @@ class SourceAuthorizationGrantService
         $grant = SourceAuthorizationGrant::query()
             ->whereKey($request['grant_id'])
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('status', self::STATUS_ACTIVE)
+            ->where('status', SourceAuthorizationGrantStatus::Active->value)
             ->where('effective_from', '<=', now())
             ->where(function ($query) {
                 $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
@@ -200,22 +189,27 @@ class SourceAuthorizationGrantService
         );
     }
 
-    private function transition(SourceAuthorizationGrant $grant, string $fromStatus, string $toStatus, User $administrator, string $eventType): void
+    private function transition(SourceAuthorizationGrant $grant, SourceAuthorizationGrantStatus $fromStatus, SourceAuthorizationGrantStatus $toStatus, User $administrator, string $eventType): void
     {
         DB::transaction(function () use ($grant, $fromStatus, $toStatus, $administrator, $eventType): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
-            abort_unless($grant->status === $fromStatus, 422, 'The source authorization grant cannot make that transition.');
-            $grant->update(['status' => $toStatus, 'reviewed_by_user_id' => $toStatus === self::STATUS_REVIEW ? $administrator->id : $grant->reviewed_by_user_id]);
+            abort_unless($this->statusOf($grant) === $fromStatus, 422, 'The source authorization grant cannot make that transition.');
+            $grant->update(['status' => $toStatus, 'reviewed_by_user_id' => $toStatus === SourceAuthorizationGrantStatus::Review ? $administrator->id : $grant->reviewed_by_user_id]);
             $this->recordEvent($grant, $administrator, $eventType, $fromStatus, $toStatus, null);
         });
+    }
+
+    private function statusOf(SourceAuthorizationGrant $grant): SourceAuthorizationGrantStatus
+    {
+        return SourceAuthorizationGrantStatus::from((string) $grant->getRawOriginal('status'));
     }
 
     private function recordEvent(
         SourceAuthorizationGrant $grant,
         User $administrator,
         string $eventType,
-        ?string $fromStatus,
-        ?string $toStatus,
+        ?SourceAuthorizationGrantStatus $fromStatus,
+        ?SourceAuthorizationGrantStatus $toStatus,
         ?string $reason,
         ?int $supersededById = null,
     ): void {
@@ -225,8 +219,8 @@ class SourceAuthorizationGrantService
             'actor_user_id' => $administrator->id,
             'country_code' => $grant->country_code,
             'event_type' => $eventType,
-            'from_status' => $fromStatus,
-            'to_status' => $toStatus,
+            'from_status' => $fromStatus?->value,
+            'to_status' => $toStatus?->value,
             'reason' => $reason,
             'evidence_uri' => $grant->evidence_uri,
             'superseded_by_id' => $supersededById,

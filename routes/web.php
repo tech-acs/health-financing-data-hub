@@ -26,10 +26,8 @@ Route::middleware([
     })->name('sources.index');
 
     Route::get('/administration/roles', function () {
-        abort_unless(auth()->user()?->hasRole('instance-administrator') && auth()->user()->hasPermissionTo('manage roles'), 403);
-
         return view('administration.roles');
-    })->name('administration.roles');
+    })->can('manage roles')->name('administration.roles');
 
     Route::get('/workspace/{section}', function (string $section) {
         return view('placeholder', ['title' => str($section)->replace('-', ' ')->title()]);

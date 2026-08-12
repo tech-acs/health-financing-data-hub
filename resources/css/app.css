@@ -2,6 +2,54 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+    --color-background: 246 247 245;
+    --color-surface: 255 255 255;
+    --color-surface-muted: 240 243 241;
+    --color-surface-elevated: 255 255 255;
+    --color-border: 216 222 218;
+    --color-foreground: 27 43 39;
+    --color-muted: 93 111 105;
+    --color-primary: 18 105 94;
+    --color-primary-strong: 12 77 69;
+    --color-primary-soft: 222 241 237;
+    --color-success: 28 115 76;
+    --color-warning: 154 99 15;
+    --color-danger: 176 57 57;
+    --color-info: 43 91 137;
+}
+
+html {
+    background: rgb(var(--color-background));
+}
+
+body {
+    color: rgb(var(--color-foreground));
+    background: rgb(var(--color-background));
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+::selection {
+    color: rgb(var(--color-surface));
+    background: rgb(var(--color-primary));
+}
+
 [x-cloak] {
-    display: none;
+    display: none !important;
+}
+
+*:focus-visible {
+    outline: 2px solid rgb(var(--color-primary));
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+    }
 }

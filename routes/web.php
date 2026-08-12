@@ -14,4 +14,16 @@ Route::middleware([
     Route::get('/dashboard', function () {
         return view('dashboard');
     })->name('dashboard');
+
+    Route::get('/design-system', function () {
+        return view('design-system');
+    })->name('design-system');
+
+    Route::get('/sources', function () {
+        return view('sources.index');
+    })->name('sources.index');
+
+    Route::get('/workspace/{section}', function (string $section) {
+        return view('placeholder', ['title' => str($section)->replace('-', ' ')->title()]);
+    })->where('section', 'scorecard|statistical-accounts|indicators|cross-walks|releases|governance|simulator|administration')->name('hub.placeholder');
 });

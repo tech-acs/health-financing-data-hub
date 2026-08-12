@@ -25,9 +25,9 @@ Route::middleware([
         return view('sources.index');
     })->name('sources.index');
 
-    Route::get('/administration/roles', function () {
-        return view('administration.roles');
-    })->can('manage roles')->name('administration.roles');
+    Route::view('/administration/roles', 'administration.roles')
+        ->can('manage roles')
+        ->name('administration.roles');
 
     Route::get('/workspace/{section}', function (string $section) {
         return view('placeholder', ['title' => str($section)->replace('-', ' ')->title()]);

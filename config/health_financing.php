@@ -33,4 +33,15 @@ return [
             'status' => 'reserved',
         ],
     ],
+
+    'roles' => [
+        'approver' => [
+            'actions' => [
+                'approve:source',
+                'approve:mapping',
+                'approve:review',
+                'approve:package',
+            ],
+        ],
+    ],
 ];

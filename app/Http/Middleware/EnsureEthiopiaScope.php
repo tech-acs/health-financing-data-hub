@@ -30,13 +30,15 @@ class EnsureEthiopiaScope
             abort(403);
         }
 
-        if ($request->session()->has('country_scope') && $request->session()->get('country_scope') !== $countryCode) {
+        if ($request->hasSession() && $request->session()->has('country_scope') && $request->session()->get('country_scope') !== $countryCode) {
             $this->recordAccessDecision($request, $user->id, $user->country_code, self::DECISION_DENIED, 'country_scope_mismatch');
 
             abort(403);
         }
 
-        $request->session()->put('country_scope', $countryCode);
+        if ($request->hasSession()) {
+            $request->session()->put('country_scope', $countryCode);
+        }
         $this->recordAccessDecision($request, $user->id, $countryCode, self::DECISION_ALLOWED, null);
 
         return $next($request);

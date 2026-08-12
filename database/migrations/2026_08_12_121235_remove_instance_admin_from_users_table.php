@@ -12,15 +12,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        User::query()
-            ->where('is_instance_admin', true)
-            ->get()
-            ->each(fn (User $user): mixed => $user->assignRole('instance-administrator'));
+        if (Schema::hasColumn('users', 'is_instance_admin')) {
+            User::query()
+                ->where('is_instance_admin', true)
+                ->get()
+                ->each(fn (User $user): mixed => $user->assignRole('instance-administrator'));
 
-        Schema::table('users', function (Blueprint $table) {
-            $table->dropIndex('users_is_instance_admin_index');
-            $table->dropColumn('is_instance_admin');
-        });
+            Schema::table('users', function (Blueprint $table) {
+                $table->dropIndex('users_is_instance_admin_index');
+                $table->dropColumn('is_instance_admin');
+            });
+        }
     }
 
     /**
@@ -28,8 +30,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            $table->boolean('is_instance_admin')->default(false)->after('country_code')->index();
-        });
+        if (! Schema::hasColumn('users', 'is_instance_admin')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->boolean('is_instance_admin')->default(false)->after('country_code')->index();
+            });
+        }
     }
 };

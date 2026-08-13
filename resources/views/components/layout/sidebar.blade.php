@@ -5,6 +5,7 @@
             'items' => [
                 ['label' => 'Sources', 'route' => 'sources.index', 'icon' => 'sources'],
                 ['label' => 'Source authorization', 'route' => 'sources.authorization', 'icon' => 'governance'],
+                ['label' => 'Source decisions', 'route' => 'sources.decisions', 'icon' => 'review'],
                 ['label' => 'Cross-walks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => ['Mapping workspace', 'Review queue', 'Approved mappings', 'Retired mappings', 'Mapping history']],
             ],
         ],

@@ -1,6 +1,6 @@
 @php
     $module = match (true) {
-        request()->routeIs('sources.index') || request()->route('section') === 'cross-walks' => 'Data Ingestion',
+        request()->routeIs('sources.*') || request()->route('section') === 'cross-walks' => 'Data Ingestion',
         request()->route('section') === 'statistical-accounts' => 'Health Accounts Engine',
         request()->route('section') === 'simulator' => 'Simulator',
         default => 'Analytics & Publication',

@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureEthiopiaScope;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceDecision;
 use App\Models\SourceSubmission;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +25,10 @@ Route::middleware([
     Route::view('/sources/authorization', 'sources.authorization')
         ->can('viewAny', SourceAuthorizationGrant::class)
         ->name('sources.authorization');
+
+    Route::view('/sources/decisions', 'sources.decisions')
+        ->can('viewAny', SourceDecision::class)
+        ->name('sources.decisions');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

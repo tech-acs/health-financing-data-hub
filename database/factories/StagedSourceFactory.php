@@ -24,7 +24,11 @@ class StagedSourceFactory extends Factory
         return [
             'staged_source_id' => (string) Str::uuid(),
             'source_submission_id' => SourceSubmission::factory(),
-            'source_authorization_grant_id' => SourceAuthorizationGrant::factory(),
+            'source_authorization_grant_id' => SourceAuthorizationGrant::factory()->state([
+                'status' => 'ACTIVE',
+                'effective_from' => now()->subDay(),
+                'effective_until' => now()->addYear(),
+            ]),
             'source_owner_id' => SourceOwner::factory(),
             'country_code' => config('health_financing.instance.country_code'),
             'checksum' => hash('sha256', 'staged-source'),
@@ -47,7 +51,7 @@ class StagedSourceFactory extends Factory
             'retention_terms' => 'Retain for seven years',
             'retention_until' => now()->addYears(7),
             'authorization_snapshot' => ['grant_id' => 1],
-            'payload_manifest' => ['metadata' => ['concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national']],
+            'payload_manifest' => ['metadata' => ['concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total']],
             'correction_of_submission_id' => null,
         ];
     }

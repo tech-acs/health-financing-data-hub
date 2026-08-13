@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\ShaAccountStatus;
+use Database\Factories\ShaAccountFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class ShaAccount extends Model
+{
+    /** @use HasFactory<ShaAccountFactory> */
+    use HasFactory;
+
+    protected $fillable = ['account_id', 'country_code', 'period', 'geography', 'grain', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'source_lineage', 'mapping_lineage'];
+
+    protected function casts(): array
+    {
+        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array'];
+    }
+
+    public function rows(): HasMany
+    {
+        return $this->hasMany(ShaAccountRow::class);
+    }
+
+    public function reconciliationChecks(): HasMany
+    {
+        return $this->hasMany(ShaReconciliationCheck::class);
+    }
+
+    public function balancingAdjustments(): HasMany
+    {
+        return $this->hasMany(ShaBalancingAdjustment::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewer_user_id');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approver_user_id');
+    }
+}

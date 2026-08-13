@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureEthiopiaScope;
+use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
@@ -39,6 +40,10 @@ Route::middleware([
         ->where('crosswalkView', 'mapping-workspace|review-queue|approved-mappings|retired-mappings|mapping-history')
         ->can('viewAny', SourceMappingRule::class)
         ->name('sources.crosswalks.view');
+
+    Route::view('/workspace/statistical-accounts', 'accounts.statistical-accounts')
+        ->can('viewAny', ShaAccount::class)
+        ->name('sha.accounts');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

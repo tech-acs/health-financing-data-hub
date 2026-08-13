@@ -20,7 +20,7 @@
         [
             'label' => 'Health Accounts Engine',
             'items' => [
-                ['label' => 'Statistical Accounts', 'section' => 'statistical-accounts', 'icon' => 'accounts', 'children' => ['SHA accounts', 'Account releases', 'Reconciliation checks', 'Balancing adjustments', 'Methodological notes']],
+                ['label' => 'Statistical Accounts', 'route' => 'sha.accounts', 'section' => 'statistical-accounts', 'icon' => 'accounts', 'children' => ['SHA accounts', 'Account releases', 'Reconciliation checks', 'Balancing adjustments', 'Methodological notes']],
             ],
         ],
         [

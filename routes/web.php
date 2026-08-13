@@ -7,6 +7,7 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\SourceSubmission;
+use App\Models\StatisticalReleasePackage;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome');
@@ -59,6 +60,15 @@ Route::middleware([
         ->where('indicatorView', 'catalogue|contracts|reference-inputs|review-queue|approved-contracts|domain-gaps|derived-results')
         ->can('viewAny', IndicatorContract::class)
         ->name('analytics.indicators.view');
+
+    Route::view('/workspace/releases', 'releases.statistical-releases')
+        ->can('viewAny', StatisticalReleasePackage::class)
+        ->name('releases.index');
+
+    Route::view('/workspace/releases/{releaseView}', 'releases.statistical-releases')
+        ->where('releaseView', 'catalogue|draft-packages|review-queue|current-package|release-manifests')
+        ->can('viewAny', StatisticalReleasePackage::class)
+        ->name('releases.view');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

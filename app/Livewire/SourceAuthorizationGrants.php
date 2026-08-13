@@ -74,7 +74,7 @@ class SourceAuthorizationGrants extends Component
 
     public function createGrant(): void
     {
-        $this->ensureAdministrator();
+        $this->authorize('create', SourceAuthorizationGrant::class);
 
         $validated = Validator::make([
             'sourceOwnerId' => $this->sourceOwnerId,
@@ -142,7 +142,7 @@ class SourceAuthorizationGrants extends Component
 
     public function createOwner(): void
     {
-        $this->ensureAdministrator();
+        $this->authorize('create', SourceAuthorizationGrant::class);
 
         $validated = Validator::make([
             'ownerType' => $this->ownerType,
@@ -173,33 +173,38 @@ class SourceAuthorizationGrants extends Component
 
     public function submitForReview(int $grantId): void
     {
-        $this->ensureAdministrator();
-        $this->grantService->submitForReview($this->grant($grantId), auth()->user());
+        $grant = $this->grant($grantId);
+        $this->authorize('update', $grant);
+        $this->grantService->submitForReview($grant, auth()->user());
     }
 
     public function activateGrant(int $grantId): void
     {
-        $this->ensureAdministrator();
-        $this->grantService->activate($this->grant($grantId), auth()->user());
+        $grant = $this->grant($grantId);
+        $this->authorize('update', $grant);
+        $this->grantService->activate($grant, auth()->user());
     }
 
     public function expireGrant(int $grantId): void
     {
-        $this->ensureAdministrator();
-        $this->grantService->expire($this->grant($grantId), auth()->user());
+        $grant = $this->grant($grantId);
+        $this->authorize('update', $grant);
+        $this->grantService->expire($grant, auth()->user());
     }
 
     public function revokeGrant(int $grantId, ?string $reason = null): void
     {
-        $this->ensureAdministrator();
+        $grant = $this->grant($grantId);
+        $this->authorize('update', $grant);
         $reason ??= $this->revocationReasons[$grantId] ?? null;
         $reason = Validator::make(['reason' => $reason], ['reason' => ['required', 'string', 'max:2000']])->validate()['reason'];
-        $this->grantService->revoke($this->grant($grantId), auth()->user(), $reason);
+        $this->grantService->revoke($grant, auth()->user(), $reason);
     }
 
     public function supersedeGrant(int $grantId, ?int $replacementId = null, ?string $reason = null): void
     {
-        $this->ensureAdministrator();
+        $grant = $this->grant($grantId);
+        $this->authorize('update', $grant);
         $replacementId ??= $this->supersedeReplacementIds[$grantId] ?? null;
         $reason ??= $this->supersedeReasons[$grantId] ?? null;
         $validated = Validator::make([
@@ -212,12 +217,14 @@ class SourceAuthorizationGrants extends Component
             'reason' => ['required', 'string', 'max:2000'],
         ])->validate();
 
-        $this->grantService->supersede($this->grant($grantId), $this->grant($validated['replacementId']), auth()->user(), $validated['reason']);
+        $replacement = $this->grant($validated['replacementId']);
+        $this->authorize('update', $replacement);
+        $this->grantService->supersede($grant, $replacement, auth()->user(), $validated['reason']);
     }
 
     public function render(): View
     {
-        abort_unless($this->isAdministrator(), 403);
+        $this->authorize('viewAny', SourceAuthorizationGrant::class);
 
         return view('livewire.source-authorization-grants', [
             'grants' => SourceAuthorizationGrant::query()->with('sourceOwner')->where('country_code', config('health_financing.instance.country_code'))->latest()->get(),
@@ -243,18 +250,5 @@ class SourceAuthorizationGrants extends Component
     private function grant(int $grantId): SourceAuthorizationGrant
     {
         return SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($grantId);
-    }
-
-    private function ensureAdministrator(): void
-    {
-        abort_unless($this->isAdministrator(), 403);
-    }
-
-    private function isAdministrator(): bool
-    {
-        $user = auth()->user();
-
-        return $user?->hasRole('instance-administrator') === true
-            && $user->hasPermissionTo('manage source grants');
     }
 }

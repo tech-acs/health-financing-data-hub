@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureEthiopiaScope;
+use App\Models\SourceAuthorizationGrant;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome');
@@ -18,7 +19,7 @@ Route::middleware([
     Route::view('/sources', 'sources.index')->name('sources.index');
 
     Route::view('/sources/authorization', 'sources.authorization')
-        ->can('manage source grants')
+        ->can('viewAny', SourceAuthorizationGrant::class)
         ->name('sources.authorization');
 
     Route::view('/administration/roles', 'administration.roles')

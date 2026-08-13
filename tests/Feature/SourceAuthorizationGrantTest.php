@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\SourceAuthorizationGrantStatus;
+use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Livewire\SourceAuthorizationGrants;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
@@ -138,4 +139,47 @@ test('source authorization grant events are immutable', function () {
     expect(fn () => $event->update(['reason' => 'Changed']))->toThrow(LogicException::class)
         ->and(fn () => $event->delete())->toThrow(LogicException::class)
         ->and($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft);
+});
+
+test('the grant service rejects unauthorized administrators and out of scope grants', function () {
+    $service = app(SourceAuthorizationGrantService::class);
+    $user = User::factory()->create();
+    $owner = SourceOwner::factory()->create();
+
+    expect(fn () => $service->create($user, [
+        'source_owner_id' => $owner->id,
+        'source_name' => 'Unauthorized source',
+        'source_family' => 'treasury',
+        'concepts' => ['total_health_expenditure'],
+        'periods' => ['2024'],
+        'geographies' => ['national'],
+        'operations' => ['staging'],
+        'authorized_user_ids' => [$user->id],
+        'retention_terms' => 'Seven years',
+        'reuse_terms' => 'Internal',
+        'publication_terms' => 'Restricted',
+        'effective_from' => '2024-01-01',
+        'effective_until' => '2026-12-31',
+        'reason' => 'Should be denied',
+    ]))->toThrow(AuthorizationException::class);
+
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $outOfScopeOwner = SourceOwner::factory()->create(['country_code' => 'UGA']);
+    $outOfScopeGrant = SourceAuthorizationGrant::factory()->create([
+        'created_by_user_id' => $administrator->id,
+        'source_owner_id' => $outOfScopeOwner->id,
+        'country_code' => 'UGA',
+        'status' => SourceAuthorizationGrantStatus::Active,
+    ]);
+
+    expect(fn () => $service->revoke($outOfScopeGrant, $administrator, 'Should be denied'))
+        ->toThrow(AuthorizationException::class);
+});
+
+test('invalid grant lifecycle transitions throw a domain exception', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
+
+    expect(fn () => app(SourceAuthorizationGrantService::class)->activate($grant, $administrator))
+        ->toThrow(SourceAuthorizationGrantTransitionException::class);
 });

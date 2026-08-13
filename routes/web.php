@@ -35,6 +35,11 @@ Route::middleware([
         ->can('viewAny', SourceMappingRule::class)
         ->name('sources.crosswalks');
 
+    Route::view('/sources/cross-walks/{crosswalkView}', 'sources.cross-walks')
+        ->where('crosswalkView', 'mapping-workspace|review-queue|approved-mappings|retired-mappings|mapping-history')
+        ->can('viewAny', SourceMappingRule::class)
+        ->name('sources.crosswalks.view');
+
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')
         ->name('administration.roles');

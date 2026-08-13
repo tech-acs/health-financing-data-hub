@@ -8,7 +8,13 @@
                     ['label' => 'Authorization grants', 'route' => 'sources.authorization'],
                     ['label' => 'Source decisions', 'route' => 'sources.decisions'],
                 ]],
-                ['label' => 'Cross-walks', 'route' => 'sources.crosswalks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => ['Mapping workspace', 'Review queue', 'Approved mappings', 'Retired mappings', 'Mapping history']],
+                ['label' => 'Cross-walks', 'route' => 'sources.crosswalks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => [
+                    ['label' => 'Mapping workspace', 'route' => 'sources.crosswalks.view', 'params' => ['crosswalkView' => 'mapping-workspace']],
+                    ['label' => 'Review queue', 'route' => 'sources.crosswalks.view', 'params' => ['crosswalkView' => 'review-queue']],
+                    ['label' => 'Approved mappings', 'route' => 'sources.crosswalks.view', 'params' => ['crosswalkView' => 'approved-mappings']],
+                    ['label' => 'Retired mappings', 'route' => 'sources.crosswalks.view', 'params' => ['crosswalkView' => 'retired-mappings']],
+                    ['label' => 'Mapping history', 'route' => 'sources.crosswalks.view', 'params' => ['crosswalkView' => 'mapping-history']],
+                ]],
             ],
         ],
         [
@@ -61,7 +67,11 @@
                     </a>
                 @else
                     @php
-                        $childRouteActive = collect($item['children'])->contains(fn (array|string $child): bool => is_array($child) && request()->routeIs($child['route']));
+                        $childRouteActive = collect($item['children'])->contains(function (array|string $child): bool {
+                            return is_array($child)
+                                && request()->routeIs($child['route'])
+                                && (! isset($child['params']['crosswalkView']) || request()->route('crosswalkView') === $child['params']['crosswalkView']);
+                        });
                         $sectionActive = (isset($item['route']) && request()->routeIs($item['route'])) || $childRouteActive || (isset($item['section']) && request()->routeIs('hub.placeholder') && request()->route('section') === $item['section']);
                     @endphp
                     <div x-data="{ expanded: {{ ($sectionActive || $item['section'] === 'scorecard') ? 'true' : 'false' }} }" class="space-y-1">
@@ -78,9 +88,9 @@
                             @foreach ($item['children'] as $child)
                                 @php
                                     $childLabel = is_array($child) ? $child['label'] : $child;
-                                    $childRoute = is_array($child) && isset($child['route']) ? route($child['route']) : route('hub.placeholder', $item['section']).'?view='.str()->slug($childLabel);
+                                    $childRoute = is_array($child) && isset($child['route']) ? route($child['route'], $child['params'] ?? []) : route('hub.placeholder', $item['section']).'?view='.str()->slug($childLabel);
                                     $childActive = is_array($child) && isset($child['route'])
-                                        ? request()->routeIs($child['route'])
+                                        ? request()->routeIs($child['route']) && (! isset($child['params']['crosswalkView']) || request()->route('crosswalkView') === $child['params']['crosswalkView'])
                                         : request()->routeIs($item['route'] ?? '') && request()->query('view', 'mapping-workspace') === str()->slug($childLabel);
                                 @endphp
                                 <a href="{{ $childRoute }}" @class(['block rounded px-3 py-1.5 text-xs transition-colors', 'bg-primary-soft font-semibold text-primary-strong' => $childActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $childActive])>{{ $childLabel }}</a>

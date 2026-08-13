@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class SourceSubmission extends Model
 {
@@ -65,6 +66,11 @@ class SourceSubmission extends Model
     public function duplicateOf(): BelongsTo
     {
         return $this->belongsTo(self::class, 'duplicate_of_id');
+    }
+
+    public function stagedSource(): HasOne
+    {
+        return $this->hasOne(StagedSource::class, 'source_submission_id');
     }
 
     public function scopeStaged(Builder $query): Builder

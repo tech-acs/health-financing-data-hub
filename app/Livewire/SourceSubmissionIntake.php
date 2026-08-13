@@ -6,6 +6,8 @@ use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceSubmission;
+use App\Models\StagedSource;
+use App\Services\SourceReplayService;
 use App\Services\SourceSubmissionService;
 use Illuminate\View\View;
 use Livewire\Component;
@@ -20,6 +22,8 @@ class SourceSubmissionIntake extends Component
     public ?string $successMessage = null;
 
     public ?string $warningMessage = null;
+
+    public ?string $replayMessage = null;
 
     public string $channel = 'file';
 
@@ -63,9 +67,12 @@ class SourceSubmissionIntake extends Component
 
     private SourceSubmissionService $submissionService;
 
-    public function boot(SourceSubmissionService $submissionService): void
+    private SourceReplayService $replayService;
+
+    public function boot(SourceSubmissionService $submissionService, SourceReplayService $replayService): void
     {
         $this->submissionService = $submissionService;
+        $this->replayService = $replayService;
     }
 
     public function mount(): void
@@ -79,6 +86,7 @@ class SourceSubmissionIntake extends Component
         $this->resetValidation();
         $this->successMessage = null;
         $this->warningMessage = null;
+        $this->replayMessage = null;
         $this->extractedAt = now()->format('Y-m-d\TH:i');
         $this->view = 'create';
     }
@@ -89,6 +97,7 @@ class SourceSubmissionIntake extends Component
         $this->resetForm();
         $this->successMessage = null;
         $this->warningMessage = null;
+        $this->replayMessage = null;
         $this->view = 'index';
     }
 
@@ -129,6 +138,17 @@ class SourceSubmissionIntake extends Component
         $this->view = 'create';
     }
 
+    public function requestReplay(int $stagedSourceId): void
+    {
+        $stagedSource = StagedSource::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->findOrFail($stagedSourceId);
+        $replay = $this->replayService->request(auth()->user(), $stagedSource);
+        $this->replayMessage = $replay->getRawOriginal('status') === 'BLOCKED'
+            ? 'Replay blocked: '.$replay->blocked_reason
+            : 'Replay verified against the pinned payload checksum and version bundle.';
+    }
+
     public function submit(): void
     {
         $this->authorize('create', SourceSubmission::class);
@@ -160,6 +180,7 @@ class SourceSubmissionIntake extends Component
         $this->channel = SourceSubmissionChannel::File->value;
         $this->successMessage = $submission->getRawOriginal('status') === SourceSubmissionStatus::Staged->value ? 'Source submitted and staged successfully.' : null;
         $this->warningMessage = $submission->getRawOriginal('status') === SourceSubmissionStatus::Quarantined->value ? 'Source submission quarantined. Review the recorded findings before correcting it.' : null;
+        $this->replayMessage = null;
         $this->view = 'index';
     }
 
@@ -179,7 +200,7 @@ class SourceSubmissionIntake extends Component
                 ->limit(100)
                 ->get(),
             'submissions' => SourceSubmission::query()
-                ->with(['sourceOwner', 'submitter', 'duplicateOf', 'correctedSubmission'])
+                ->with(['sourceOwner', 'submitter', 'duplicateOf', 'correctedSubmission', 'stagedSource.replays'])
                 ->where('country_code', config('health_financing.instance.country_code'))
                 ->when(! $canViewAll, fn ($query) => $query->whereBelongsTo($user, 'submitter'))
                 ->latest()
@@ -200,6 +221,7 @@ class SourceSubmissionIntake extends Component
         $this->reset('file', 'grantId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'period', 'geography', 'grain', 'format', 'units', 'currencyBasis', 'vintage', 'contact', 'provenanceUri', 'externalReference', 'correctsSubmissionId');
         $this->channel = SourceSubmissionChannel::File->value;
         $this->extractedAt = now()->format('Y-m-d\TH:i');
+        $this->replayMessage = null;
     }
 
     /**

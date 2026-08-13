@@ -186,6 +186,14 @@ class SourceAuthorizationGrantService
         return $this->authorize($actor, [...$request, 'operation' => 'staging']);
     }
 
+    /**
+     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
+     */
+    public function authorizeForReplay(User $actor, array $request): SourceAuthorizationGrant
+    {
+        return $this->authorize($actor, [...$request, 'operation' => 'replay']);
+    }
+
     private function transition(SourceAuthorizationGrant $grant, SourceAuthorizationGrantStatus $fromStatus, SourceAuthorizationGrantStatus $toStatus, User $administrator, SourceAuthorizationGrantEventType $eventType): void
     {
         DB::transaction(function () use ($grant, $fromStatus, $toStatus, $administrator, $eventType): void {

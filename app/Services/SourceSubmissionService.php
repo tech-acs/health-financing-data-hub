@@ -18,7 +18,10 @@ use Throwable;
 
 class SourceSubmissionService
 {
-    public function __construct(private readonly SourceAuthorizationGrantService $grantService) {}
+    public function __construct(
+        private readonly SourceAuthorizationGrantService $grantService,
+        private readonly StageSourceSubmissionService $stagingService,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $attributes
@@ -91,14 +94,14 @@ class SourceSubmissionService
         }
 
         $correction = $this->correction($actor, $attributes['corrects_submission_id'] ?? null, $findings);
-        $storedPath = $file?->isValid() ? $file->store('source-submissions') : null;
+        $storedPath = $file !== null ? $file->store('source-submissions', config('filesystems.default')) : null;
         $checksum = $this->checksum($file, $attributes);
         $duplicate = $this->duplicate($checksum, $attributes['provenance_uri'] ?? null, $correction?->id, $findings);
         $status = $findings === [] ? SourceSubmissionStatus::Staged : SourceSubmissionStatus::Quarantined;
 
         try {
-            return DB::transaction(function () use ($actor, $attributes, $channel, $grant, $correction, $storedPath, $checksum, $duplicate, $findings, $status, $file): SourceSubmission {
-                return SourceSubmission::create([
+            $submission = DB::transaction(function () use ($actor, $attributes, $channel, $grant, $correction, $storedPath, $checksum, $duplicate, $findings, $status, $file): SourceSubmission {
+                $submission = SourceSubmission::create([
                     'submission_id' => (string) Str::uuid(),
                     'source_authorization_grant_id' => $grant?->id,
                     'source_owner_id' => $grant?->source_owner_id,
@@ -131,7 +134,15 @@ class SourceSubmissionService
                     'corrects_submission_id' => $correction?->id,
                     'duplicate_of_id' => $duplicate?->id,
                 ]);
+
+                if ($status === SourceSubmissionStatus::Staged) {
+                    $this->stagingService->stage($submission, $actor);
+                }
+
+                return $submission;
             });
+
+            return $submission;
         } catch (Throwable $exception) {
             if ($storedPath !== null) {
                 Storage::delete($storedPath);
@@ -189,7 +200,7 @@ class SourceSubmissionService
             return;
         }
 
-        if (! $file->isValid() || $file->getSize() === 0) {
+        if (! is_file($file->getRealPath()) || $file->getSize() === 0) {
             $this->addFinding($findings, 'payload_unreadable', 'file', 'The uploaded payload is unreadable or empty.');
 
             return;
@@ -227,7 +238,7 @@ class SourceSubmissionService
 
     private function checksum(?UploadedFile $file, array $attributes): string
     {
-        if ($file !== null && $file->isValid()) {
+        if ($file !== null && is_file($file->getRealPath())) {
             return hash_file('sha256', $file->getRealPath()) ?: hash('sha256', $file->getClientOriginalName());
         }
 

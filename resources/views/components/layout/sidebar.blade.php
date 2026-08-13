@@ -20,7 +20,13 @@
         [
             'label' => 'Health Accounts Engine',
             'items' => [
-                ['label' => 'Statistical Accounts', 'route' => 'sha.accounts', 'section' => 'statistical-accounts', 'icon' => 'accounts', 'children' => ['SHA accounts', 'Account releases', 'Reconciliation checks', 'Balancing adjustments', 'Methodological notes']],
+                ['label' => 'Statistical Accounts', 'route' => 'sha.accounts', 'section' => 'statistical-accounts', 'icon' => 'accounts', 'children' => [
+                    ['label' => 'SHA accounts', 'route' => 'sha.accounts.view', 'params' => ['shaView' => 'sha-accounts']],
+                    ['label' => 'Account releases', 'route' => 'sha.accounts.view', 'params' => ['shaView' => 'account-releases']],
+                    ['label' => 'Reconciliation checks', 'route' => 'sha.accounts.view', 'params' => ['shaView' => 'reconciliation-checks']],
+                    ['label' => 'Balancing adjustments', 'route' => 'sha.accounts.view', 'params' => ['shaView' => 'balancing-adjustments']],
+                    ['label' => 'Methodological notes', 'route' => 'sha.accounts.view', 'params' => ['shaView' => 'methodological-notes']],
+                ]],
             ],
         ],
         [
@@ -68,9 +74,12 @@
                 @else
                     @php
                         $childRouteActive = collect($item['children'])->contains(function (array|string $child): bool {
-                            return is_array($child)
-                                && request()->routeIs($child['route'])
-                                && (! isset($child['params']['crosswalkView']) || request()->route('crosswalkView') === $child['params']['crosswalkView']);
+                            if (! is_array($child) || ! request()->routeIs($child['route'])) {
+                                return false;
+                            }
+                            $parameter = array_key_first($child['params'] ?? []);
+
+                            return $parameter === null || request()->route($parameter) === $child['params'][$parameter];
                         });
                         $sectionActive = (isset($item['route']) && request()->routeIs($item['route'])) || $childRouteActive || (isset($item['section']) && request()->routeIs('hub.placeholder') && request()->route('section') === $item['section']);
                     @endphp
@@ -89,8 +98,9 @@
                                 @php
                                     $childLabel = is_array($child) ? $child['label'] : $child;
                                     $childRoute = is_array($child) && isset($child['route']) ? route($child['route'], $child['params'] ?? []) : route('hub.placeholder', $item['section']).'?view='.str()->slug($childLabel);
+                                    $childParameter = is_array($child) ? array_key_first($child['params'] ?? []) : null;
                                     $childActive = is_array($child) && isset($child['route'])
-                                        ? request()->routeIs($child['route']) && (! isset($child['params']['crosswalkView']) || request()->route('crosswalkView') === $child['params']['crosswalkView'])
+                                        ? request()->routeIs($child['route']) && ($childParameter === null || request()->route($childParameter) === $child['params'][$childParameter])
                                         : request()->routeIs($item['route'] ?? '') && request()->query('view', 'mapping-workspace') === str()->slug($childLabel);
                                 @endphp
                                 <a href="{{ $childRoute }}" @class(['block rounded px-3 py-1.5 text-xs transition-colors', 'bg-primary-soft font-semibold text-primary-strong' => $childActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $childActive])>{{ $childLabel }}</a>

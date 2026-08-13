@@ -82,9 +82,19 @@ test('SHA account workspace is accessible and index first', function () {
 
     Livewire::actingAs($analyst)
         ->test(ShaAccountWorkspace::class)
-        ->assertSet('view', 'index')
+        ->assertSet('view', 'sha-accounts')
         ->assertSee('SHA accounts')
         ->call('create')
         ->assertSet('view', 'create')
         ->assertSee('Assemble SHA account');
+});
+
+test('statistical account submenu views are distinct and contextual', function () {
+    $analyst = shaAnalyst();
+
+    $this->actingAs($analyst)->get('/workspace/statistical-accounts/sha-accounts')->assertSuccessful()->assertSee('SHA accounts')->assertSee('Assemble account');
+    $this->actingAs($analyst)->get('/workspace/statistical-accounts/account-releases')->assertSuccessful()->assertSee('Account releases')->assertDontSee('Assemble account');
+    $this->actingAs($analyst)->get('/workspace/statistical-accounts/reconciliation-checks')->assertSuccessful()->assertSee('Reconciliation checks')->assertDontSee('Assemble account');
+    $this->actingAs($analyst)->get('/workspace/statistical-accounts/balancing-adjustments')->assertSuccessful()->assertSee('Balancing adjustments')->assertDontSee('Assemble account');
+    $this->actingAs($analyst)->get('/workspace/statistical-accounts/methodological-notes')->assertSuccessful()->assertSee('Methodological notes')->assertDontSee('Assemble account');
 });

@@ -25,6 +25,14 @@ class ShaAccountWorkspace extends Component
 
     private ShaAccountService $accountService;
 
+    public function mount(): void
+    {
+        $requestedView = (string) (request()->route('shaView') ?? request()->query('view', 'sha-accounts'));
+        $this->view = in_array($requestedView, ['sha-accounts', 'account-releases', 'reconciliation-checks', 'balancing-adjustments', 'methodological-notes'], true)
+            ? $requestedView
+            : 'sha-accounts';
+    }
+
     public function boot(ShaAccountService $accountService): void
     {
         $this->accountService = $accountService;
@@ -38,7 +46,7 @@ class ShaAccountWorkspace extends Component
 
     public function index(): void
     {
-        $this->view = 'index';
+        $this->view = 'sha-accounts';
     }
 
     public function assemble(): void

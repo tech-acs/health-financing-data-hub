@@ -45,6 +45,11 @@ Route::middleware([
         ->can('viewAny', ShaAccount::class)
         ->name('sha.accounts');
 
+    Route::view('/workspace/statistical-accounts/{shaView}', 'accounts.statistical-accounts')
+        ->where('shaView', 'sha-accounts|account-releases|reconciliation-checks|balancing-adjustments|methodological-notes')
+        ->can('viewAny', ShaAccount::class)
+        ->name('sha.accounts.view');
+
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')
         ->name('administration.roles');

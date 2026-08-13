@@ -17,7 +17,9 @@
             $page = $titles[$view] ?? $titles['mapping-workspace'];
         @endphp
         <x-layout.page-header eyebrow="Data ingestion" :title="$page[0]" :description="$page[1]">
-            <x-slot name="actions"><div class="flex flex-wrap gap-2"><x-ui.button type="button" wire:click="createRowView" variant="secondary">Add source row</x-ui.button><x-ui.button type="button" wire:click="create">New mapping rule</x-ui.button></div></x-slot>
+            @if ($view === 'mapping-workspace')
+                <x-slot name="actions"><div class="flex flex-wrap gap-2"><x-ui.button type="button" wire:click="createRowView" variant="secondary">Add source row</x-ui.button><x-ui.button type="button" wire:click="create">New mapping rule</x-ui.button></div></x-slot>
+            @endif
         </x-layout.page-header>
         @if ($message)<x-ui.alert variant="info" title="Cross-walk workspace">{{ $message }}</x-ui.alert>@endif
 

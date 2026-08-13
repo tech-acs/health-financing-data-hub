@@ -142,3 +142,19 @@ test('cross-walk submenu views resolve to distinct workspace states', function (
     $this->actingAs($reviewer)->get('/sources/cross-walks/retired-mappings')->assertSuccessful()->assertSee('Retired mappings')->assertDontSee('Canonical SHA facts');
     $this->actingAs($reviewer)->get('/sources/cross-walks/mapping-history')->assertSuccessful()->assertSee('Mapping history')->assertSee('Canonical SHA facts')->assertDontSee('Unmatched row review queue');
 });
+
+test('cross-walk creation actions appear only on the mapping workspace', function () {
+    $reviewer = crossWalkReviewer();
+
+    $this->actingAs($reviewer)
+        ->get('/sources/cross-walks/mapping-workspace')
+        ->assertSee('New mapping rule')
+        ->assertSee('Add source row');
+
+    foreach (['review-queue', 'approved-mappings', 'retired-mappings', 'mapping-history'] as $view) {
+        $this->actingAs($reviewer)
+            ->get('/sources/cross-walks/'.$view)
+            ->assertDontSee('New mapping rule')
+            ->assertDontSee('Add source row');
+    }
+});

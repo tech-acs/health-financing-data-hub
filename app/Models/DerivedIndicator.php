@@ -13,7 +13,7 @@ class DerivedIndicator extends Model
     /** @use HasFactory<DerivedIndicatorFactory> */
     use HasFactory;
 
-    protected $fillable = ['derived_indicator_id', 'country_code', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
+    protected $fillable = ['derived_indicator_id', 'country_code', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'is_restricted', 'restricted_artifact_type', 'restricted_artifact_id', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
 
     protected static function booted(): void
     {
@@ -23,7 +23,7 @@ class DerivedIndicator extends Model
 
     protected function casts(): array
     {
-        return ['quality_status' => DerivedIndicatorQualityStatus::class, 'value' => 'decimal:12', 'display_value' => 'decimal:6', 'numerator_value' => 'decimal:12', 'denominator_value' => 'decimal:12', 'limitations' => 'array', 'lineage' => 'array', 'dependency_manifest' => 'array', 'display_precision' => 'integer'];
+        return ['quality_status' => DerivedIndicatorQualityStatus::class, 'value' => 'decimal:12', 'display_value' => 'decimal:6', 'numerator_value' => 'decimal:12', 'denominator_value' => 'decimal:12', 'is_restricted' => 'boolean', 'limitations' => 'array', 'lineage' => 'array', 'dependency_manifest' => 'array', 'display_precision' => 'integer'];
     }
 
     public function contract(): BelongsTo

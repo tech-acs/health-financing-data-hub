@@ -3,10 +3,12 @@
 namespace App\Services;
 
 use App\Enums\DerivedIndicatorQualityStatus;
+use App\Enums\DisclosureClearanceDecision;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\ApprovalWork;
 use App\Models\DerivedIndicator;
+use App\Models\DisclosureClearance;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccount;
@@ -110,6 +112,7 @@ class StatisticalReleasePackageService
             if ($package->getAttribute('is_partial') && (empty($excludedOutputs) || empty($domainGaps) || empty($limitations))) {
                 throw ValidationException::withMessages(['scope' => 'Partial packages must list exclusions, domain gaps, and accepted limitations.']);
             }
+            $this->applyDisclosureOutcomes($package);
             DB::table($package->getTable())->where('country_code', $package->country_code)->where('reference_period', $package->reference_period)->where('is_current', true)->update(['is_current' => false, 'updated_at' => now()]);
             $package->update(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
 
@@ -164,7 +167,7 @@ class StatisticalReleasePackageService
 
     private function resolvedIndicator(DerivedIndicator $indicator): array
     {
-        return ['record' => ['output_type' => 'derived_indicator', 'sha_account_id' => null, 'derived_indicator_id' => $indicator->id, 'output_code' => $indicator->code, 'output_version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'lineage' => ['derived_indicator_id' => $indicator->derived_indicator_id, 'contract_version' => $indicator->contract_version, 'dependency_manifest' => $indicator->dependency_manifest]], 'output' => ['type' => 'derived_indicator', 'code' => $indicator->code, 'version' => $indicator->result_version], 'manifest' => ['type' => 'derived_indicator', 'id' => $indicator->id, 'version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'lineage' => $indicator->lineage]];
+        return ['record' => ['output_type' => 'derived_indicator', 'sha_account_id' => null, 'derived_indicator_id' => $indicator->id, 'output_code' => $indicator->code, 'output_version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'lineage' => ['derived_indicator_id' => $indicator->derived_indicator_id, 'contract_version' => $indicator->contract_version, 'is_restricted' => $indicator->is_restricted, 'dependency_manifest' => $indicator->dependency_manifest]], 'output' => ['type' => 'derived_indicator', 'code' => $indicator->code, 'version' => $indicator->result_version], 'manifest' => ['type' => 'derived_indicator', 'id' => $indicator->id, 'version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'is_restricted' => $indicator->is_restricted, 'lineage' => $indicator->lineage]];
     }
 
     private function itemIsEligible(ReleasePackageItem $item, StatisticalReleasePackage $package): bool
@@ -183,8 +186,17 @@ class StatisticalReleasePackageService
         $scope = $package->getAttribute('scope');
         $scope = is_array($scope) ? $scope : [];
         $contract = $indicator->contract;
+        if (! $contract instanceof IndicatorContract || $contract->getRawOriginal('status') !== 'APPROVED') {
+            return false;
+        }
+        $scopeAudience = $scope['audience'] ?? 'private';
+        if ($indicator->is_restricted && ! DisclosureClearance::query()->where('output_type', 'derived_indicator')->where('output_id', $indicator->id)->where('audience', $scopeAudience)->whereIn('decision', [DisclosureClearanceDecision::Cleared->value, DisclosureClearanceDecision::Generalized->value])->where(function ($query): void {
+            $query->whereNull('re_review_at')->orWhere('re_review_at', '>=', now());
+        })->exists()) {
+            return false;
+        }
 
-        return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && $contract instanceof IndicatorContract && $contract->getRawOriginal('status') === 'APPROVED' && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
+        return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
     }
 
     private function assertPartialScope(array $validated): void
@@ -192,5 +204,26 @@ class StatisticalReleasePackageService
         if (($validated['is_partial'] ?? false) && (empty($validated['excluded_outputs']) || empty($validated['domain_gaps']) || empty($validated['limitations']))) {
             throw ValidationException::withMessages(['scope' => 'Partial packages require excluded outputs, domain gaps, and limitations.']);
         }
+    }
+
+    private function applyDisclosureOutcomes(StatisticalReleasePackage $package): void
+    {
+        $included = $package->getAttribute('included_outputs');
+        $included = is_array($included) ? $included : [];
+        $limitations = $package->getAttribute('limitations');
+        $limitations = is_array($limitations) ? $limitations : [];
+        foreach ($package->items as $item) {
+            $indicator = $item instanceof ReleasePackageItem ? $item->derivedIndicator : null;
+            if (! $item instanceof ReleasePackageItem || $item->output_type !== 'derived_indicator' || ! $indicator instanceof DerivedIndicator || ! $indicator->getAttribute('is_restricted')) {
+                continue;
+            }
+            $scope = $package->getAttribute('scope');
+            $scope = is_array($scope) ? $scope : [];
+            $clearance = DisclosureClearance::query()->where('output_type', 'derived_indicator')->where('output_id', $item->derived_indicator_id)->where('audience', $scope['audience'] ?? 'private')->whereIn('decision', [DisclosureClearanceDecision::Cleared->value, DisclosureClearanceDecision::Generalized->value])->latest('reviewed_at')->first();
+            if ($clearance !== null && $clearance->getRawOriginal('decision') === DisclosureClearanceDecision::Generalized->value) {
+                $limitations[] = ['output_id' => $item->derived_indicator_id, 'disclosure' => 'GENERALIZED', 'transformation' => $clearance->transformation, 'limitation' => $clearance->limitations];
+            }
+        }
+        $package->update(['included_outputs' => $included, 'limitations' => $limitations]);
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureEthiopiaScope;
+use App\Models\DisclosureClearance;
 use App\Models\IndicatorContract;
 use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
@@ -69,6 +70,10 @@ Route::middleware([
         ->where('releaseView', 'catalogue|draft-packages|review-queue|current-package|release-manifests')
         ->can('viewAny', StatisticalReleasePackage::class)
         ->name('releases.view');
+
+    Route::view('/workspace/governance/disclosure-clearances', 'governance.disclosure-clearances')
+        ->can('viewAny', DisclosureClearance::class)
+        ->name('governance.disclosure-clearances');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

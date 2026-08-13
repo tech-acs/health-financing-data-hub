@@ -49,7 +49,14 @@
                     ['label' => 'Packages under review', 'route' => 'releases.view', 'params' => ['releaseView' => 'review-queue']],
                     ['label' => 'Release manifests', 'route' => 'releases.view', 'params' => ['releaseView' => 'release-manifests']],
                 ]],
-                ['label' => 'Governance', 'section' => 'governance', 'icon' => 'governance', 'children' => ['Review tasks', 'Disclosure clearances', 'Quality assessments', 'Approval history', 'Audit history', 'Role and access management']],
+                ['label' => 'Governance', 'section' => 'governance', 'icon' => 'governance', 'children' => [
+                    ['label' => 'Review tasks', 'section' => 'governance'],
+                    ['label' => 'Disclosure clearances', 'route' => 'governance.disclosure-clearances'],
+                    ['label' => 'Quality assessments', 'section' => 'governance'],
+                    ['label' => 'Approval history', 'section' => 'governance'],
+                    ['label' => 'Audit history', 'section' => 'governance'],
+                    ['label' => 'Role and access management', 'section' => 'governance'],
+                ]],
             ],
         ],
         [
@@ -88,7 +95,7 @@
                 @else
                     @php
                         $childRouteActive = collect($item['children'])->contains(function (array|string $child): bool {
-                            if (! is_array($child) || ! request()->routeIs($child['route'])) {
+                            if (! is_array($child) || ! isset($child['route']) || ! request()->routeIs($child['route'])) {
                                 return false;
                             }
                             $parameter = array_key_first($child['params'] ?? []);

@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\DisclosureClearanceDecision;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Livewire\StatisticalReleasePackageWorkspace;
@@ -9,6 +10,7 @@ use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use App\Services\DisclosureClearanceService;
 use App\Services\StatisticalReleasePackageService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
@@ -88,6 +90,23 @@ test('partial packages require explicit exclusions, gaps, and limitations', func
     $approved = $service->approve($package, packageApprover());
 
     expect($approved->is_partial)->toBeTrue();
+});
+
+test('restricted derived outputs require audience clearance before package approval', function () {
+    $steward = User::factory()->instanceAdministrator()->create();
+    $indicator = packageIndicator(['is_restricted' => true]);
+    $service = app(StatisticalReleasePackageService::class);
+    $package = $service->assemble($steward, packageAttributes(), [['type' => 'derived_indicator', 'id' => $indicator->id]]);
+    $service->submitForReview($package, $steward);
+    $approver = packageApprover();
+
+    expect(fn () => $service->approve($package, $approver))->toThrow(ValidationException::class);
+
+    $clearanceService = app(DisclosureClearanceService::class);
+    $clearance = $clearanceService->create($steward, ['artifact_type' => 'derived_indicator', 'artifact_id' => $indicator->id, 'output_type' => 'derived_indicator', 'output_id' => $indicator->id, 'audience' => 'private', 'assessment' => ['re_identification' => 'LOW', 'small_cell' => 'LOW', 'geography' => 'LOW', 'uniqueness' => 'LOW', 'sensitive_group' => 'LOW', 'differencing' => 'LOW', 'package_combination' => 'LOW', 'audience' => 'LOW', 'source_terms' => 'LOW'], 'source_terms' => ['publication_allowed' => true], 'manifest_linkage' => ['version' => $indicator->result_version]]);
+    $clearanceService->decide($clearance, $steward, DisclosureClearanceDecision::Cleared);
+
+    expect($service->approve($package, $approver)->status)->toBe(StatisticalReleasePackageStatus::Approved);
 });
 
 test('only one approved package is current for an Ethiopia reference period', function () {

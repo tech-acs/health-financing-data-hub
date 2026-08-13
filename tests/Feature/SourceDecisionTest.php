@@ -59,6 +59,20 @@ test('the source decision workspace is Ethiopia scoped and index first', functio
         ->assertForbidden();
 });
 
+test('source navigation groups the catalogue authorization and decision workspaces', function () {
+    $user = User::factory()->instanceAdministrator()->create();
+
+    $this->actingAs($user)
+        ->get('/sources/decisions')
+        ->assertSuccessful()
+        ->assertSee('Source catalogue')
+        ->assertSee('Authorization grants')
+        ->assertSee('Source decisions')
+        ->assertSee(route('sources.index'))
+        ->assertSee(route('sources.authorization'))
+        ->assertSee(route('sources.decisions'));
+});
+
 test('a source decision uses approval work and retains selected and corroborating evidence', function () {
     $reviewer = User::factory()->instanceAdministrator()->create();
     $approver = User::factory()->create();

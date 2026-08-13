@@ -3,9 +3,11 @@
         [
             'label' => 'Data Ingestion',
             'items' => [
-                ['label' => 'Sources', 'route' => 'sources.index', 'icon' => 'sources'],
-                ['label' => 'Source authorization', 'route' => 'sources.authorization', 'icon' => 'governance'],
-                ['label' => 'Source decisions', 'route' => 'sources.decisions', 'icon' => 'review'],
+                ['label' => 'Sources', 'route' => 'sources.index', 'section' => 'sources', 'icon' => 'sources', 'children' => [
+                    ['label' => 'Source catalogue', 'route' => 'sources.index'],
+                    ['label' => 'Authorization grants', 'route' => 'sources.authorization'],
+                    ['label' => 'Source decisions', 'route' => 'sources.decisions'],
+                ]],
                 ['label' => 'Cross-walks', 'route' => 'sources.crosswalks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => ['Mapping workspace', 'Review queue', 'Approved mappings', 'Retired mappings', 'Mapping history']],
             ],
         ],
@@ -58,7 +60,10 @@
                         <x-ui.icon :name="$item['icon']" size="4.5" />{{ $item['label'] }}
                     </a>
                 @else
-                    @php($sectionActive = (isset($item['route']) && request()->routeIs($item['route'])) || (isset($item['section']) && request()->routeIs('hub.placeholder') && request()->route('section') === $item['section']))
+                    @php
+                        $childRouteActive = collect($item['children'])->contains(fn (array|string $child): bool => is_array($child) && request()->routeIs($child['route']));
+                        $sectionActive = (isset($item['route']) && request()->routeIs($item['route'])) || $childRouteActive || (isset($item['section']) && request()->routeIs('hub.placeholder') && request()->route('section') === $item['section']);
+                    @endphp
                     <div x-data="{ expanded: {{ ($sectionActive || $item['section'] === 'scorecard') ? 'true' : 'false' }} }" class="space-y-1">
                         <div @class(['flex items-center rounded-md text-sm font-medium transition-colors', 'bg-primary-soft text-primary-strong' => $sectionActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $sectionActive])>
                             <a href="{{ isset($item['route']) ? route($item['route']) : route('hub.placeholder', $item['section']) }}" class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">
@@ -71,7 +76,12 @@
                         </div>
                         <div id="sidebar-{{ $item['section'] }}-children" x-cloak x-show="expanded" x-transition.opacity class="ml-7 space-y-0.5 border-l border-border pl-3">
                             @foreach ($item['children'] as $child)
-                                <a href="{{ isset($item['route']) ? route($item['route']).'?view='.str()->slug($child) : route('hub.placeholder', $item['section']).'?view='.str()->slug($child) }}" class="block rounded px-3 py-1.5 text-xs leading-5 text-muted transition-colors hover:bg-surface-muted hover:text-foreground">{{ is_array($child) ? $child['label'] : $child }}</a>
+                                @php
+                                    $childLabel = is_array($child) ? $child['label'] : $child;
+                                    $childRoute = is_array($child) && isset($child['route']) ? route($child['route']) : route('hub.placeholder', $item['section']).'?view='.str()->slug($childLabel);
+                                    $childActive = is_array($child) && isset($child['route']) && request()->routeIs($child['route']);
+                                @endphp
+                                <a href="{{ $childRoute }}" @class(['block rounded px-3 py-1.5 text-xs transition-colors', 'bg-primary-soft font-semibold text-primary-strong' => $childActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $childActive])>{{ $childLabel }}</a>
                             @endforeach
                         </div>
                     </div>

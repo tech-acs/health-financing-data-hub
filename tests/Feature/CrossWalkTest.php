@@ -117,18 +117,29 @@ test('cross-walk review is scoped to authorized Ethiopia reviewers', function ()
         ->assertForbidden();
 });
 
-test('cross-walk review defaults to the index and opens forms explicitly', function () {
+test('cross-walk review defaults to the mapping workspace and opens forms explicitly', function () {
     $reviewer = crossWalkReviewer();
 
     Livewire\Livewire::actingAs($reviewer)
         ->test(CrossWalkReview::class)
-        ->assertSet('view', 'index')
+        ->assertSet('view', 'mapping-workspace')
         ->assertSee('Mapping rules')
         ->assertDontSee('Mapping rule details')
         ->call('create')
         ->assertSet('view', 'create')
         ->assertSee('Mapping rule details')
         ->call('index')
-        ->assertSet('view', 'index')
+        ->assertSet('view', 'mapping-workspace')
         ->assertSee('Canonical SHA facts');
+});
+
+test('cross-walk submenu views resolve to distinct workspace states', function () {
+    $reviewer = crossWalkReviewer();
+
+    foreach (['mapping-workspace', 'review-queue', 'approved-mappings', 'retired-mappings', 'mapping-history'] as $view) {
+        $this->actingAs($reviewer)
+            ->get('/sources/cross-walks?view='.$view)
+            ->assertSuccessful()
+            ->assertSeeLivewire(CrossWalkReview::class);
+    }
 });

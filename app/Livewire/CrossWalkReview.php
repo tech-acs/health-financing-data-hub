@@ -14,7 +14,7 @@ use Livewire\Component;
 
 class CrossWalkReview extends Component
 {
-    public string $view = 'index';
+    public string $view = 'mapping-workspace';
 
     public string $sourceSystem = '';
 
@@ -50,6 +50,11 @@ class CrossWalkReview extends Component
 
     private CrossWalkService $crossWalkService;
 
+    public function mount(): void
+    {
+        $this->view = (string) request()->query('view', 'mapping-workspace');
+    }
+
     public function boot(CrossWalkService $crossWalkService): void
     {
         $this->crossWalkService = $crossWalkService;
@@ -72,7 +77,7 @@ class CrossWalkReview extends Component
     public function index(): void
     {
         $this->resetForm();
-        $this->view = 'index';
+        $this->view = 'mapping-workspace';
     }
 
     public function createRule(): void
@@ -89,7 +94,7 @@ class CrossWalkReview extends Component
         ]);
         $this->message = 'Mapping rule draft created.';
         $this->resetForm();
-        $this->view = 'index';
+        $this->view = 'mapping-workspace';
     }
 
     public function createRow(): void
@@ -106,7 +111,7 @@ class CrossWalkReview extends Component
         ]);
         $this->message = 'Unmapped source row added to the review queue.';
         $this->resetForm();
-        $this->view = 'index';
+        $this->view = 'mapping-workspace';
     }
 
     public function approveRule(int $ruleId): void

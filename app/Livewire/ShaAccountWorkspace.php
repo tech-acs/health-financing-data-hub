@@ -23,6 +23,8 @@ class ShaAccountWorkspace extends Component
 
     public ?string $message = null;
 
+    public string $rejectionReason = '';
+
     private ShaAccountService $accountService;
 
     public function mount(): void
@@ -79,12 +81,27 @@ class ShaAccountWorkspace extends Component
         $this->message = 'SHA account submitted for quality review.';
     }
 
+    public function approve(int $accountId): void
+    {
+        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $this->accountService->approveAccount($account, auth()->user());
+        $this->message = 'SHA account approved.';
+    }
+
+    public function reject(int $accountId): void
+    {
+        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $this->accountService->rejectAccount($account, auth()->user(), $this->rejectionReason);
+        $this->rejectionReason = '';
+        $this->message = 'SHA account rejected and preserved for rerun.';
+    }
+
     public function render(): View
     {
         $this->authorize('viewAny', ShaAccount::class);
 
         return view('livewire.sha-account-workspace', [
-            'accounts' => ShaAccount::query()->with(['rows', 'reconciliationChecks', 'balancingAdjustments'])->where('country_code', config('health_financing.instance.country_code'))->latest()->limit(50)->get(),
+            'accounts' => ShaAccount::query()->with(['rows', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])->where('country_code', config('health_financing.instance.country_code'))->latest()->limit(50)->get(),
         ]);
     }
 }

@@ -8,8 +8,10 @@ use App\Enums\ShaValueType;
 use App\Livewire\ShaAccountWorkspace;
 use App\Models\CanonicalShaFact;
 use App\Models\RoleAssignment;
+use App\Models\SourceMappingRule;
 use App\Models\User;
 use App\Services\ShaAccountService;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 function shaAnalyst(): User
@@ -87,6 +89,35 @@ test('SHA account workspace is accessible and index first', function () {
         ->call('create')
         ->assertSet('view', 'create')
         ->assertSee('Assemble SHA account');
+});
+
+test('critical quality findings block review when lineage or reconciliation fails', function () {
+    $analyst = shaAnalyst();
+    shaFactsForAccount();
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+
+    expect(fn () => app(ShaAccountService::class)->submitForReview($account, $analyst))->toThrow(ValidationException::class)
+        ->and($account->fresh()->qualityFindings()->where('severity', 'CRITICAL')->exists())->toBeTrue();
+});
+
+test('a fully lineage-backed account can be reviewed and approved by a separate approver', function () {
+    $analyst = shaAnalyst();
+    $approver = shaAnalyst();
+    $rule = SourceMappingRule::factory()->create(['created_by_user_id' => $analyst->id]);
+    CanonicalShaFact::factory()->create([
+        'mapping_rule_id' => $rule->id, 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'icha_dimensions' => ['health_care_function' => 'HC.1', 'expenditure_type' => 'CURRENT'],
+        'lineage' => ['source_row_id' => 1, 'staged_source_id' => 'stage-1', 'source_checksum' => 'checksum', 'mapping_rule_id' => $rule->id, 'source_decision_id' => 'decision-1', 'value_type' => 'REPORTED'],
+    ]);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    RoleAssignment::factory()->create(['user_id' => $approver->id, 'role' => 'approver', 'actions' => ['approve:review'], 'effective_from' => now()->subMinute(), 'effective_until' => now()->addDay()]);
+    $approver->assignRole('approver');
+
+    app(ShaAccountService::class)->submitForReview($account, $analyst);
+    $approved = app(ShaAccountService::class)->approveAccount($account->fresh(), $approver);
+
+    expect($approved->status)->toBe(ShaAccountStatus::Approved)
+        ->and($approved->approver_user_id)->toBe($approver->id);
 });
 
 test('statistical account submenu views are distinct and contextual', function () {

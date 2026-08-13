@@ -14,11 +14,11 @@ class ShaAccount extends Model
     /** @use HasFactory<ShaAccountFactory> */
     use HasFactory;
 
-    protected $fillable = ['account_id', 'country_code', 'period', 'geography', 'grain', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'source_lineage', 'mapping_lineage'];
+    protected $fillable = ['account_id', 'country_code', 'period', 'geography', 'grain', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'is_partial', 'partial_scope', 'limitations', 'rejection_reason', 'decided_at', 'source_lineage', 'mapping_lineage'];
 
     protected function casts(): array
     {
-        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array'];
+        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'decided_at' => 'datetime'];
     }
 
     public function rows(): HasMany
@@ -34,6 +34,11 @@ class ShaAccount extends Model
     public function balancingAdjustments(): HasMany
     {
         return $this->hasMany(ShaBalancingAdjustment::class);
+    }
+
+    public function qualityFindings(): HasMany
+    {
+        return $this->hasMany(ShaAccountQualityFinding::class);
     }
 
     public function creator(): BelongsTo

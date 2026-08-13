@@ -5,22 +5,27 @@ namespace App\Services;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaAdjustmentStatus;
 use App\Enums\ShaCoverageStatus;
+use App\Enums\ShaQualitySeverity;
 use App\Enums\ShaReconciliationStatus;
 use App\Enums\ShaValueType;
 use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
 use App\Models\ShaAccount;
+use App\Models\ShaAccountQualityFinding;
 use App\Models\ShaAccountRow;
 use App\Models\ShaBalancingAdjustment;
 use App\Models\ShaReconciliationCheck;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ShaAccountService
 {
+    public function __construct(private readonly ApprovalService $approvalService) {}
+
     public function assemble(User $analyst, array $attributes): ShaAccount
     {
         $validated = validator($attributes, [
@@ -28,6 +33,9 @@ class ShaAccountService
             'geography' => ['required', 'string', 'max:100'],
             'grain' => ['required', 'string', 'max:100'],
             'version' => ['required', 'string', 'max:50'],
+            'is_partial' => ['nullable', 'boolean'],
+            'partial_scope' => ['nullable', 'array'],
+            'limitations' => ['nullable', 'string', 'max:5000'],
         ])->validate();
         $facts = CanonicalShaFact::query()
             ->where('country_code', config('health_financing.instance.country_code'))
@@ -62,6 +70,9 @@ class ShaAccountService
                 'status' => ShaAccountStatus::Draft,
                 'method_version' => 'sha-account-method-v1',
                 'created_by_user_id' => $analyst->id,
+                'is_partial' => (bool) ($validated['is_partial'] ?? false),
+                'partial_scope' => $validated['partial_scope'] ?? null,
+                'limitations' => $validated['limitations'] ?? null,
                 'source_lineage' => $facts->pluck('lineage')->values()->all(),
                 'mapping_lineage' => $facts->pluck('mapping_rule_id')->unique()->values()->all(),
             ]);
@@ -116,9 +127,73 @@ class ShaAccountService
         if ($account->getRawOriginal('status') !== ShaAccountStatus::Draft->value) {
             throw ValidationException::withMessages(['account' => 'Only draft accounts can be submitted for review.']);
         }
-        $account->update(['status' => ShaAccountStatus::Review]);
+        $findings = $this->runQualityChecks($account);
+        if ($findings->where('severity', ShaQualitySeverity::Critical->value)->isNotEmpty()) {
+            throw ValidationException::withMessages(['quality' => 'Critical quality findings must be resolved before review.']);
+        }
+        $work = ApprovalWork::create(['work_type' => 'review', 'owner_id' => $account->created_by_user_id, 'country_code' => $account->country_code, 'release_context' => $account->version]);
+        $account->update(['status' => ShaAccountStatus::Review, 'approval_work_id' => $work->id, 'reviewer_user_id' => $analyst->id]);
 
         return $account->refresh();
+    }
+
+    public function approveAccount(ShaAccount $account, User $approver): ShaAccount
+    {
+        if ($account->getRawOriginal('status') !== ShaAccountStatus::Review->value || $account->approval_work_id === null) {
+            throw ValidationException::withMessages(['account' => 'Only accounts under review can be approved.']);
+        }
+        $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
+        if ($account->qualityFindings()->where('severity', ShaQualitySeverity::Critical->value)->where('resolved', false)->exists()) {
+            throw ValidationException::withMessages(['quality' => 'Critical quality findings block approval.']);
+        }
+        $account->update(['status' => ShaAccountStatus::Approved, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+
+        return $account->refresh();
+    }
+
+    public function rejectAccount(ShaAccount $account, User $approver, string $reason): ShaAccount
+    {
+        if ($account->getRawOriginal('status') !== ShaAccountStatus::Review->value || $account->approval_work_id === null) {
+            throw ValidationException::withMessages(['account' => 'Only accounts under review can be rejected.']);
+        }
+        $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
+        $account->update(['status' => ShaAccountStatus::Rejected, 'approver_user_id' => $approver->id, 'rejection_reason' => $reason, 'decided_at' => now()]);
+
+        return $account->refresh();
+    }
+
+    public function runQualityChecks(ShaAccount $account): Collection
+    {
+        $account->qualityFindings()->delete();
+        $findings = collect();
+        if ($account->rows()->count() === 0) {
+            $findings->push($this->finding($account, 'structure_missing_rows', ShaQualitySeverity::Critical, 'The account has no rows.'));
+        }
+        foreach ($account->rows()->get() as $row) {
+            $lineage = $row->getAttribute('lineage');
+            $lineage = is_array($lineage) ? $lineage : [];
+            foreach (['source_row_id', 'staged_source_id', 'source_checksum', 'mapping_rule_id', 'source_decision_id'] as $key) {
+                if (! filled($lineage[$key] ?? null)) {
+                    $findings->push($this->finding($account, 'lineage_missing_'.$key, ShaQualitySeverity::Critical, 'Row lineage is missing '.$key.'.'));
+                }
+            }
+            if ($row->getRawOriginal('value_type') === ShaValueType::Unknown->value) {
+                $findings->push($this->finding($account, 'unknown_value_type', ShaQualitySeverity::Warning, 'The account contains an unknown value type.'));
+            }
+        }
+        if ($account->reconciliationChecks()->latest()->first()?->getRawOriginal('status') === 'FAIL') {
+            $findings->push($this->finding($account, 'reconciliation_failed', ShaQualitySeverity::Critical, 'A reconciliation check has failed.'));
+        }
+        if ($account->balancingAdjustments()->where('status', ShaAdjustmentStatus::Pending->value)->exists()) {
+            $findings->push($this->finding($account, 'adjustment_pending', ShaQualitySeverity::Critical, 'A balancing adjustment is pending approval.'));
+        }
+
+        return $findings;
+    }
+
+    private function finding(ShaAccount $account, string $code, ShaQualitySeverity $severity, string $message): ShaAccountQualityFinding
+    {
+        return ShaAccountQualityFinding::create(['sha_account_id' => $account->id, 'code' => $code, 'severity' => $severity, 'message' => $message, 'scope' => ['period' => $account->period, 'geography' => $account->geography, 'grain' => $account->grain], 'details' => []]);
     }
 
     public function addAdjustment(ShaAccount $account, User $reviewer, array $attributes): ShaBalancingAdjustment

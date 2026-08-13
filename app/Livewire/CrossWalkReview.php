@@ -62,6 +62,13 @@ class CrossWalkReview extends Component
         $this->message = null;
     }
 
+    public function createRowView(): void
+    {
+        $this->authorize('create', SourceMappingRule::class);
+        $this->view = 'row';
+        $this->message = null;
+    }
+
     public function index(): void
     {
         $this->resetForm();

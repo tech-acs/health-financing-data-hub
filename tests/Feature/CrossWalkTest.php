@@ -116,3 +116,19 @@ test('cross-walk review is scoped to authorized Ethiopia reviewers', function ()
         ->get('/sources/cross-walks')
         ->assertForbidden();
 });
+
+test('cross-walk review defaults to the index and opens forms explicitly', function () {
+    $reviewer = crossWalkReviewer();
+
+    Livewire\Livewire::actingAs($reviewer)
+        ->test(CrossWalkReview::class)
+        ->assertSet('view', 'index')
+        ->assertSee('Mapping rules')
+        ->assertDontSee('Mapping rule details')
+        ->call('create')
+        ->assertSet('view', 'create')
+        ->assertSee('Mapping rule details')
+        ->call('index')
+        ->assertSet('view', 'index')
+        ->assertSee('Canonical SHA facts');
+});

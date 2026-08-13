@@ -6,8 +6,7 @@
                 ['label' => 'Sources', 'route' => 'sources.index', 'icon' => 'sources'],
                 ['label' => 'Source authorization', 'route' => 'sources.authorization', 'icon' => 'governance'],
                 ['label' => 'Source decisions', 'route' => 'sources.decisions', 'icon' => 'review'],
-                ['label' => 'Cross-walk review', 'route' => 'sources.crosswalks', 'icon' => 'crosswalks'],
-                ['label' => 'Cross-walks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => ['Mapping workspace', 'Review queue', 'Approved mappings', 'Retired mappings', 'Mapping history']],
+                ['label' => 'Cross-walks', 'route' => 'sources.crosswalks', 'section' => 'cross-walks', 'icon' => 'crosswalks', 'children' => ['Mapping workspace', 'Review queue', 'Approved mappings', 'Retired mappings', 'Mapping history']],
             ],
         ],
         [
@@ -54,15 +53,15 @@
                     </div>
                     <div class="space-y-1 border-l border-border/80 pl-2">
                     @foreach ($module['items'] as $item)
-                @if (isset($item['route']))
+                @if (isset($item['route']) && ! isset($item['children']))
                     <a href="{{ route($item['route']) }}" @class(['flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors', 'bg-primary-soft text-primary-strong' => request()->routeIs($item['route']), 'text-muted hover:bg-surface-muted hover:text-foreground' => ! request()->routeIs($item['route'])])>
                         <x-ui.icon :name="$item['icon']" size="4.5" />{{ $item['label'] }}
                     </a>
                 @else
-                    @php($sectionActive = request()->routeIs('hub.placeholder') && request()->route('section') === $item['section'])
+                    @php($sectionActive = (isset($item['route']) && request()->routeIs($item['route'])) || (isset($item['section']) && request()->routeIs('hub.placeholder') && request()->route('section') === $item['section']))
                     <div x-data="{ expanded: {{ ($sectionActive || $item['section'] === 'scorecard') ? 'true' : 'false' }} }" class="space-y-1">
                         <div @class(['flex items-center rounded-md text-sm font-medium transition-colors', 'bg-primary-soft text-primary-strong' => $sectionActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $sectionActive])>
-                            <a href="{{ route('hub.placeholder', $item['section']) }}" class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">
+                            <a href="{{ isset($item['route']) ? route($item['route']) : route('hub.placeholder', $item['section']) }}" class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">
                                 <x-ui.icon :name="$item['icon']" size="4.5" />
                                 <span class="truncate">{{ $item['label'] }}</span>
                             </a>
@@ -72,7 +71,7 @@
                         </div>
                         <div id="sidebar-{{ $item['section'] }}-children" x-cloak x-show="expanded" x-transition.opacity class="ml-7 space-y-0.5 border-l border-border pl-3">
                             @foreach ($item['children'] as $child)
-                                <a href="{{ route('hub.placeholder', $item['section']) }}?view={{ str()->slug($child) }}" class="block rounded px-3 py-1.5 text-xs leading-5 text-muted transition-colors hover:bg-surface-muted hover:text-foreground">{{ $child }}</a>
+                                <a href="{{ isset($item['route']) ? route($item['route']).'?view='.str()->slug($child) : route('hub.placeholder', $item['section']).'?view='.str()->slug($child) }}" class="block rounded px-3 py-1.5 text-xs leading-5 text-muted transition-colors hover:bg-surface-muted hover:text-foreground">{{ is_array($child) ? $child['label'] : $child }}</a>
                             @endforeach
                         </div>
                     </div>

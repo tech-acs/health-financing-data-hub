@@ -1,0 +1,370 @@
+<?php
+
+use App\Contracts\SimulatorRunner;
+use App\Enums\CanonicalShaFactType;
+use App\Enums\DisclosureClearanceDecision;
+use App\Enums\IndicatorContractStatus;
+use App\Enums\ShaAccountStatus;
+use App\Enums\ShaValueType;
+use App\Enums\SimulatorRunStatus;
+use App\Enums\SourceDecisionCandidateClassification;
+use App\Enums\SourceSubmissionStatus;
+use App\Enums\StatisticalReleasePackageStatus;
+use App\Jobs\ProcessSimulatorRun;
+use App\Models\CanonicalShaFact;
+use App\Models\DerivedIndicator;
+use App\Models\IndicatorContract;
+use App\Models\ReleasePackageItem;
+use App\Models\RoleAssignment;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceDecisionCandidate;
+use App\Models\StagedSource;
+use App\Models\StatisticalReleasePackage;
+use App\Models\User;
+use App\Services\CrossWalkService;
+use App\Services\DerivedIndicatorService;
+use App\Services\DisclosureClearanceService;
+use App\Services\IndicatorContractService;
+use App\Services\ScorecardService;
+use App\Services\ShaAccountService;
+use App\Services\SimulatorRunService;
+use App\Services\SourceDecisionService;
+use App\Services\SourceSubmissionService;
+use App\Services\StatisticalReleasePackageService;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+use function Pest\Laravel\mock;
+
+function tracerAdmin(): User
+{
+    return User::factory()->instanceAdministrator()->create();
+}
+
+function tracerApprover(array $actions): User
+{
+    $approver = User::factory()->create();
+    RoleAssignment::factory()->create([
+        'user_id' => $approver->id,
+        'actions' => $actions,
+    ]);
+    $approver->assignRole('approver');
+
+    return $approver;
+}
+
+function tracerSubmissionAttributes(int $grantId, string $sourceName, string $sourceSystem, string $provenance): array
+{
+    return [
+        'channel' => 'manual_fallback',
+        'grant_id' => $grantId,
+        'publisher' => $sourceSystem === 'IFMIS' ? 'Ministry of Finance' : 'Ministry of Health',
+        'source_name' => $sourceName,
+        'source_system' => $sourceSystem,
+        'concepts' => ['total_health_expenditure'],
+        'period' => '2024',
+        'period_type' => 'calendar_year',
+        'geography' => 'national',
+        'grain' => 'national_total',
+        'format' => 'JSON',
+        'units' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'vintage' => '2024-release',
+        'extracted_at' => '2025-01-15 12:00:00',
+        'contact' => 'health-financing@example.test',
+        'provenance_uri' => $provenance,
+        'value' => 10000000,
+    ];
+}
+
+function tracerDecisionAttributes(array $candidateIds): array
+{
+    return [
+        'concept' => 'total_health_expenditure',
+        'period' => '2024',
+        'geography' => 'national',
+        'grain' => 'national_total',
+        'staged_source_ids' => $candidateIds,
+        'assessments' => [
+            $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high', 'value' => 10000000],
+            $candidateIds[1] => ['authority' => 'medium', 'authorization' => 'medium', 'fit' => 'medium', 'method' => 'medium', 'completeness' => 'medium', 'type' => 'medium', 'uncertainty' => 'medium', 'timeliness' => 'medium', 'reproducibility' => 'medium', 'value' => 9000000],
+        ],
+        'discrepancy_type' => 'SOURCE',
+        'decision_notes' => 'Select IFMIS as source of record and retain DHIS2 as corroborating evidence.',
+        'limitations' => 'National scope only.',
+        'dissent' => null,
+    ];
+}
+
+test('the Ethiopia product contract runs from authorized source to published scorecard and isolated simulator baseline', function () {
+    Queue::fake();
+    $submitter = User::factory()->create();
+    $reviewer = tracerAdmin();
+    $analyst = tracerAdmin();
+    $mappingReviewer = tracerAdmin();
+    $approver = tracerApprover(['approve:source', 'approve:review', 'approve:reference', 'approve:indicator', 'approve:package']);
+    $analyst->givePermissionTo(['view scorecard', 'export scorecard']);
+
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addYear(),
+        'operations' => ['access', 'staging'],
+        'concepts' => ['total_health_expenditure'],
+        'periods' => ['2024'],
+        'geographies' => ['national'],
+    ]);
+    $grant->authorizedUsers()->attach($submitter);
+
+    $sourceService = app(SourceSubmissionService::class);
+    $ifmis = $sourceService->create($submitter, tracerSubmissionAttributes($grant->id, 'Ethiopia IFMIS export', 'IFMIS', 'https://example.test/ifmis'));
+    $dhis = $sourceService->create($submitter, tracerSubmissionAttributes($grant->id, 'Ethiopia DHIS2 result', 'DHIS2', 'https://example.test/dhis2'));
+
+    expect($ifmis->status)->toBe(SourceSubmissionStatus::Staged)
+        ->and($dhis->status)->toBe(SourceSubmissionStatus::Staged);
+    $ifmisStaged = $ifmis->stagedSource;
+    $dhisStaged = $dhis->stagedSource;
+    expect($ifmisStaged)->toBeInstanceOf(StagedSource::class)
+        ->and($ifmisStaged->payload_manifest['checksum'])->toBe($ifmis->checksum)
+        ->and($ifmisStaged->authorization_snapshot['grant_id'])->toBe($grant->id);
+
+    $decisionService = app(SourceDecisionService::class);
+    $decision = $decisionService->create($reviewer, tracerDecisionAttributes([$ifmisStaged->id, $dhisStaged->id]));
+    $decisionService->submitForReview($decision, $reviewer);
+    $decisionService->decide($decision, $approver, [
+        'outcome' => 'approved',
+        'selected_staged_source_id' => $ifmisStaged->id,
+        'corroborating_staged_source_ids' => [$dhisStaged->id],
+    ]);
+
+    expect(SourceDecisionCandidate::query()->where('classification', SourceDecisionCandidateClassification::Selected)->where('staged_source_id', $ifmisStaged->id)->exists())->toBeTrue()
+        ->and(SourceDecisionCandidate::query()->where('classification', SourceDecisionCandidateClassification::Corroborating)->where('staged_source_id', $dhisStaged->id)->exists())->toBeTrue();
+
+    $crossWalk = app(CrossWalkService::class);
+    $rule = $crossWalk->createRule($analyst, [
+        'source_system' => 'IFMIS',
+        'source_label' => 'Hospital medicines',
+        'source_code' => 'MEDICINES',
+        'icha_dimensions' => ['health_care_function' => 'medicines', 'expenditure_type' => 'CURRENT'],
+        'split_ratio' => 1,
+    ]);
+    $crossWalk->approveRule($rule, $mappingReviewer);
+    $row = $crossWalk->createRow($analyst, [
+        'staged_source_id' => $ifmisStaged->id,
+        'source_code' => 'MEDICINES',
+        'source_label' => 'Hospital medicines',
+        'value' => 10000000,
+        'unit' => 'ETB',
+        'period' => '2024',
+        'geography' => 'national',
+        'grain' => 'national_total',
+    ]);
+    $fact = $crossWalk->mapRow($row, $rule->fresh(), $mappingReviewer);
+
+    expect($fact)->toBeInstanceOf(CanonicalShaFact::class)
+        ->and($fact->fact_type)->toBe(CanonicalShaFactType::Observed)
+        ->and($fact->lineage['source_decision_id'])->toBe($decision->decision_id);
+
+    $accountService = app(ShaAccountService::class);
+    $account = $accountService->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-tracer-v1']);
+    $accountService->submitForReview($account, $analyst);
+    $account = $accountService->approveAccount($account, $approver);
+
+    expect($account->status)->toBe(ShaAccountStatus::Approved)
+        ->and($account->rows)->toHaveCount(1)
+        ->and($account->rows->first()->value_type)->toBe(ShaValueType::Reported);
+
+    $reference = app(IndicatorContractService::class)->createReferenceInput($analyst, [
+        'series_key' => 'GDP_CURRENT_ETB',
+        'label' => 'Gross domestic product',
+        'source_name' => 'Ethiopian Statistics Service',
+        'source_path' => 'https://example.test/ess/gdp',
+        'vintage' => '2024',
+        'period' => '2024',
+        'value' => 400000,
+        'unit' => 'ETB',
+        'currency_basis' => 'current prices',
+        'data_type' => 'REPORTED',
+        'checksum' => hash('sha256', 'tracer-reference'),
+        'lineage' => ['source' => 'ESS'],
+        'approval_context' => ['review' => 'tracer'],
+        'version' => 'reference-tracer-v1',
+    ]);
+    $indicatorService = app(IndicatorContractService::class);
+    $indicatorService->submitReferenceForReview($reference, $analyst);
+    $reference = $indicatorService->approveReferenceInput($reference, $approver);
+    $contract = $indicatorService->createContract($analyst, [
+        'code' => 'CHE_GDP',
+        'version' => 'contract-tracer-v1',
+        'title' => 'Current health expenditure as % of GDP',
+        'domain' => 'Fiscal space',
+        'definition' => 'Current health expenditure divided by GDP.',
+        'numerator' => 'Approved SHA account total.',
+        'denominator' => 'Approved ESS GDP reference.',
+        'unit' => 'PERCENT',
+        'period' => '2024',
+        'source_path' => 'https://example.test/indicator/che-gdp',
+        'calculation_method' => 'Numerator / denominator * 100.',
+        'quality_rules' => ['display_precision' => 2],
+    ], [
+        ['type' => 'sha_account', 'id' => $account->id, 'role' => 'numerator'],
+        ['type' => 'reference_input', 'id' => $reference->id, 'role' => 'denominator'],
+    ]);
+    $indicatorService->submitContractForReview($contract, $analyst);
+    $contract = $indicatorService->approveContract($contract, $approver);
+    $indicator = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national');
+
+    expect($contract->status)->toBe(IndicatorContractStatus::Approved)
+        ->and($indicator->dependency_manifest)->toHaveCount(2);
+
+    $packageService = app(StatisticalReleasePackageService::class);
+    $package = $packageService->assemble($analyst, [
+        'reference_period' => '2024',
+        'reference_periods' => ['2024'],
+        'version' => 'release-tracer-v1',
+        'scope' => ['geography' => 'national', 'audience' => 'private'],
+        'quality_assessment' => ['status' => 'PASS'],
+        'limitations' => ['statement' => 'Tracer-bullet acceptance fixture.'],
+    ], [
+        ['type' => 'sha_account', 'id' => $account->id],
+        ['type' => 'derived_indicator', 'id' => $indicator->id],
+    ]);
+    $packageService->submitForReview($package, $analyst);
+    $package = $packageService->approve($package, $approver);
+
+    expect($package->status)->toBe(StatisticalReleasePackageStatus::Approved)
+        ->and($package->is_current)->toBeTrue()
+        ->and($package->dependency_manifest)->not->toBeEmpty();
+
+    expect(app(ScorecardService::class)->packageFor($analyst, 'published')?->id)->toBe($package->id);
+    $export = app(ScorecardService::class)->export($analyst);
+    ob_start();
+    $export->sendContent();
+    $csv = ob_get_clean();
+    expect($export)->toBeInstanceOf(StreamedResponse::class)
+        ->and($csv)->toContain('release-tracer-v1', $indicator->code)
+        ->and($csv)->not->toContain('raw_metadata');
+
+    $runner = mock(SimulatorRunner::class);
+    $runner->shouldReceive('run')->once()->andReturn([
+        'result_version' => 'tracer-result-v1',
+        'payload' => ['cells' => [['code' => $indicator->code, 'value' => 2500]]],
+        'lineage' => ['package_id' => $package->package_id],
+    ]);
+    $run = app(SimulatorRunService::class)->submit($analyst, [
+        'baseline_package_id' => $package->id,
+        'selected_cells' => [$indicator->code],
+        'external_inputs' => [['key' => $reference->series_key, 'version' => $reference->version]],
+        'parameters' => ['scenario' => 'baseline', 'unit' => 'ETB'],
+        'model_version' => 'model-tracer-v1',
+        'calibration_version' => 'calibration-tracer-v1',
+        'horizon' => '2025-2030',
+        'contract_version' => 'simulator-contract-v1',
+        'environment' => 'testing',
+    ]);
+    Queue::assertPushed(ProcessSimulatorRun::class, fn (ProcessSimulatorRun $job): bool => $job->runId === $run->id);
+    expect($run->baseline_package_id)->toBe($package->package_id)
+        ->and($run->baseline_version)->toBe($package->version)
+        ->and($run->baseline_manifest)->toBe($package->dependency_manifest)
+        ->and($run->selected_cells)->toBe([$indicator->code])
+        ->and($run->external_inputs[0]['version'])->toBe($reference->version)
+        ->and($run->parameters['scenario'])->toBe('baseline')
+        ->and($run->model_version)->toBe('model-tracer-v1')
+        ->and($run->calibration_version)->toBe('calibration-tracer-v1')
+        ->and($run->horizon)->toBe('2025-2030')
+        ->and($run->contract_version)->toBe('simulator-contract-v1')
+        ->and($run->country_code)->toBe('ETH')
+        ->and($run->environment)->toBe('testing');
+    (new ProcessSimulatorRun($run->id))->handle($runner);
+
+    expect($run->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
+        ->and($run->fresh()->result->data_type)->toBe('MODELED')
+        ->and($run->fresh()->result->value_type)->toBe('PROJECTED')
+        ->and($run->fresh()->result->lineage['bundle_fingerprint'])->toBe($run->bundle_fingerprint)
+        ->and($run->fresh()->result->lineage['baseline_package_id'])->toBe($package->package_id)
+        ->and(ReleasePackageItem::query()->where('output_type', 'simulator_result')->exists())->toBeFalse();
+
+    $replacement = $packageService->assemble($analyst, [
+        'reference_period' => '2024',
+        'reference_periods' => ['2024'],
+        'version' => 'release-tracer-v2',
+        'scope' => ['geography' => 'national', 'audience' => 'private'],
+        'quality_assessment' => ['status' => 'PASS'],
+    ], [
+        ['type' => 'sha_account', 'id' => $account->id],
+        ['type' => 'derived_indicator', 'id' => $indicator->id],
+    ]);
+    $packageService->submitForReview($replacement, $analyst);
+    $replacement = $packageService->approve($replacement, $approver);
+    $packageService->supersede($analyst, $approver, $package, $replacement, [
+        'reason' => 'Tracer replacement release.',
+        'affected_scope' => ['geography' => 'national'],
+        'impact' => ['scorecard' => 'replacement'],
+        'affected_dependencies' => $package->dependency_manifest,
+    ]);
+
+    expect($run->fresh()->baseline_version)->toBe('release-tracer-v1')
+        ->and(app(ScorecardService::class)->packageFor($analyst, 'published')?->id)->toBe($replacement->id)
+        ->and(collect(app(ScorecardService::class)->history($analyst))->pluck('id'))->toContain($package->id);
+});
+
+test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {
+    $submitter = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addYear(),
+    ]);
+    $grant->authorizedUsers()->attach($submitter);
+    $attributes = tracerSubmissionAttributes($grant->id, 'Malformed IFMIS export', 'IFMIS', 'https://example.test/malformed');
+    $attributes['publisher'] = null;
+    $quarantined = app(SourceSubmissionService::class)->create($submitter, $attributes);
+
+    expect($quarantined->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and(StagedSource::query()->where('source_submission_id', $quarantined->id)->exists())->toBeFalse();
+
+    $admin = tracerAdmin();
+    $contract = IndicatorContract::factory()->create(['status' => IndicatorContractStatus::Approved]);
+    $restricted = DerivedIndicator::factory()->create(['indicator_contract_id' => $contract->id, 'is_restricted' => true]);
+    $packageService = app(StatisticalReleasePackageService::class);
+    $draft = $packageService->assemble($admin, [
+        'reference_period' => $restricted->period,
+        'reference_periods' => [$restricted->period],
+        'version' => 'release-restricted-tracer-v1',
+        'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
+        'quality_assessment' => ['status' => 'PASS'],
+    ], [['type' => 'derived_indicator', 'id' => $restricted->id]]);
+    $packageService->submitForReview($draft, $admin);
+    $approver = tracerApprover(['approve:package']);
+
+    expect(fn () => $packageService->approve($draft, $approver))->toThrow(ValidationException::class)
+        ->and($draft->fresh()->status)->toBe(StatisticalReleasePackageStatus::Review)
+        ->and(StatisticalReleasePackage::query()->where('status', StatisticalReleasePackageStatus::Approved)->where('is_current', true)->whereKey($draft->id)->exists())->toBeFalse();
+
+    $clearance = app(DisclosureClearanceService::class)->create($admin, [
+        'artifact_type' => 'derived_indicator',
+        'artifact_id' => $restricted->id,
+        'output_type' => 'derived_indicator',
+        'output_id' => $restricted->id,
+        'audience' => 'private',
+        'assessment' => array_fill_keys(['re_identification', 'small_cell', 'geography', 'uniqueness', 'sensitive_group', 'differencing', 'package_combination', 'audience', 'source_terms'], 'LOW'),
+        'source_terms' => ['publication_allowed' => true],
+        'manifest_linkage' => ['indicator_id' => $restricted->derived_indicator_id],
+    ]);
+    $clearance = app(DisclosureClearanceService::class)->decide($clearance, $admin, DisclosureClearanceDecision::Cleared);
+
+    $clearedPackage = $packageService->assemble($admin, [
+        'reference_period' => $restricted->period,
+        'reference_periods' => [$restricted->period],
+        'version' => 'release-restricted-tracer-v2',
+        'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
+        'quality_assessment' => ['status' => 'PASS'],
+    ], [['type' => 'derived_indicator', 'id' => $restricted->id]]);
+    $packageService->submitForReview($clearedPackage, $admin);
+    $clearedPackage = $packageService->approve($clearedPackage, $approver);
+
+    expect($clearance->decision)->toBe(DisclosureClearanceDecision::Cleared)
+        ->and($clearedPackage->status)->toBe(StatisticalReleasePackageStatus::Approved)
+        ->and($clearedPackage->is_current)->toBeTrue();
+});

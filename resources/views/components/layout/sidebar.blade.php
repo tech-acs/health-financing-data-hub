@@ -33,7 +33,14 @@
             'label' => 'Analytics & Publication',
             'items' => [
                 ['label' => 'Scorecard', 'section' => 'scorecard', 'icon' => 'scorecard', 'children' => ['Published view', 'Review view', 'Working view', 'Indicator catalogue', 'Release history']],
-                ['label' => 'Indicators', 'section' => 'indicators', 'icon' => 'indicators', 'children' => ['Fiscal space', 'Equity and financial protection', 'Efficiency and value for money', 'Resilience', 'Indicator contracts', 'Domain gaps and limitations']],
+                ['label' => 'Indicators', 'route' => 'analytics.indicators', 'section' => 'indicators', 'icon' => 'indicators', 'children' => [
+                    ['label' => 'Indicator catalogue', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'catalogue']],
+                    ['label' => 'Contract versions', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'contracts']],
+                    ['label' => 'Reference inputs', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'reference-inputs']],
+                    ['label' => 'Review queue', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'review-queue']],
+                    ['label' => 'Approved contracts', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'approved-contracts']],
+                    ['label' => 'Domain gaps and limitations', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'domain-gaps']],
+                ]],
                 ['label' => 'Releases', 'section' => 'releases', 'icon' => 'releases', 'children' => ['Current statistical release package', 'Draft packages', 'Packages under review', 'Superseded releases', 'Withdrawn releases', 'Release manifests']],
                 ['label' => 'Governance', 'section' => 'governance', 'icon' => 'governance', 'children' => ['Review tasks', 'Disclosure clearances', 'Quality assessments', 'Approval history', 'Audit history', 'Role and access management']],
             ],

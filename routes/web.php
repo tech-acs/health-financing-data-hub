@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureEthiopiaScope;
+use App\Models\IndicatorContract;
 use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
@@ -49,6 +50,15 @@ Route::middleware([
         ->where('shaView', 'sha-accounts|account-releases|reconciliation-checks|balancing-adjustments|methodological-notes')
         ->can('viewAny', ShaAccount::class)
         ->name('sha.accounts.view');
+
+    Route::view('/workspace/indicators', 'analytics.indicators')
+        ->can('viewAny', IndicatorContract::class)
+        ->name('analytics.indicators');
+
+    Route::view('/workspace/indicators/{indicatorView}', 'analytics.indicators')
+        ->where('indicatorView', 'catalogue|contracts|reference-inputs|review-queue|approved-contracts|domain-gaps')
+        ->can('viewAny', IndicatorContract::class)
+        ->name('analytics.indicators.view');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

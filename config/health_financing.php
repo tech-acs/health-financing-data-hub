@@ -41,6 +41,8 @@ return [
                 'approve:mapping',
                 'approve:review',
                 'approve:package',
+                'approve:indicator',
+                'approve:reference',
             ],
         ],
     ],

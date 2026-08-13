@@ -4,6 +4,7 @@ use App\Http\Middleware\EnsureEthiopiaScope;
 use App\Models\DisclosureClearance;
 use App\Models\IndicatorContract;
 use App\Models\ShaAccount;
+use App\Models\SimulatorRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
@@ -79,6 +80,14 @@ Route::middleware([
     Route::view('/workspace/scorecard/{scorecardView}', 'scorecard.index')
         ->where('scorecardView', 'published|review|working|history')
         ->name('scorecard.view');
+
+    Route::view('/workspace/simulator', 'simulator.index')
+        ->can('viewAny', SimulatorRun::class)
+        ->name('simulator.index');
+    Route::view('/workspace/simulator/{simulatorView}', 'simulator.index')
+        ->where('simulatorView', 'baselines|runs|status|results')
+        ->can('viewAny', SimulatorRun::class)
+        ->name('simulator.view');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

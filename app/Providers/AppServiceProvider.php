@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Contracts\SimulatorRunner;
 use App\Models\User;
+use App\Services\UnavailableSimulatorRunner;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -14,7 +16,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(SimulatorRunner::class, UnavailableSimulatorRunner::class);
     }
 
     /**

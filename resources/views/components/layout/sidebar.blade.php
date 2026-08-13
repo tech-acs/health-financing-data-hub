@@ -67,7 +67,12 @@
         [
             'label' => 'Simulator',
             'items' => [
-                ['label' => 'Scenario workspace', 'section' => 'simulator', 'icon' => 'simulator', 'children' => ['Approved baselines', 'Scenario runs', 'Run status', 'Modeled results']],
+                ['label' => 'Scenario workspace', 'route' => 'simulator.index', 'section' => 'simulator', 'icon' => 'simulator', 'children' => [
+                    ['label' => 'Approved baselines', 'route' => 'simulator.view', 'params' => ['simulatorView' => 'baselines']],
+                    ['label' => 'Scenario runs', 'route' => 'simulator.view', 'params' => ['simulatorView' => 'runs']],
+                    ['label' => 'Run status', 'route' => 'simulator.view', 'params' => ['simulatorView' => 'status']],
+                    ['label' => 'Modeled results', 'route' => 'simulator.view', 'params' => ['simulatorView' => 'results']],
+                ]],
             ],
         ],
     ];

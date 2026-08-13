@@ -1,0 +1,148 @@
+<?php
+
+use App\Contracts\SimulatorRunner;
+use App\Enums\SimulatorRunStatus;
+use App\Jobs\ProcessSimulatorRun;
+use App\Models\SimulatorResult;
+use App\Models\StatisticalReleasePackage;
+use App\Models\User;
+use App\Services\SimulatorRunService;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
+
+use function Pest\Laravel\mock;
+
+function simulatorUser(): User
+{
+    $user = User::factory()->create();
+    $user->givePermissionTo(['view simulator', 'create simulator runs', 'cancel simulator runs', 'view modeled results']);
+
+    return $user;
+}
+
+function currentSimulatorBaseline(array $attributes = []): StatisticalReleasePackage
+{
+    return StatisticalReleasePackage::factory()->create(array_merge([
+        'status' => 'APPROVED',
+        'is_current' => true,
+        'included_outputs' => [['type' => 'derived_indicator', 'code' => 'CHE_TOTAL', 'version' => 'result-v1']],
+        'dependency_manifest' => [['type' => 'sha_account', 'id' => 1, 'version' => 'sha-v1']],
+    ], $attributes));
+}
+
+function simulatorAttributes(StatisticalReleasePackage $package): array
+{
+    return [
+        'baseline_package_id' => $package->id,
+        'selected_cells' => ['CHE_TOTAL'],
+        'external_inputs' => [['key' => 'gdp', 'version' => 'reference-v1']],
+        'parameters' => ['scenario' => 'baseline', 'unit' => 'ETB'],
+        'model_version' => 'model-v1',
+        'calibration_version' => 'calibration-v1',
+        'horizon' => '2025-2030',
+        'contract_version' => 'simulator-contract-v1',
+        'environment' => 'testing',
+    ];
+}
+
+test('an authorized user queues a run with an immutable release baseline', function () {
+    Queue::fake();
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+
+    $run = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+
+    expect($run->status)->toBe(SimulatorRunStatus::Queued)
+        ->and($run->baseline_package_id)->toBe($package->package_id)
+        ->and($run->baseline_manifest)->toBe($package->dependency_manifest)
+        ->and($run->bundle_fingerprint)->toHaveLength(64);
+    expect($run->getRawOriginal('status'))->toBe(SimulatorRunStatus::Queued->value);
+    Queue::assertPushed(ProcessSimulatorRun::class, fn (ProcessSimulatorRun $job): bool => $job->runId === $run->id);
+});
+
+test('only an approved current Ethiopia package can be selected as a baseline', function () {
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline(['status' => 'REVIEW', 'is_current' => false]);
+
+    expect(fn () => app(SimulatorRunService::class)->submit($user, simulatorAttributes($package)))
+        ->toThrow(ValidationException::class);
+});
+
+test('selected cells must belong to the pinned package', function () {
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+
+    expect(fn () => app(SimulatorRunService::class)->submit($user, array_merge(simulatorAttributes($package), ['selected_cells' => ['NOT_IN_PACKAGE']])))
+        ->toThrow(ValidationException::class);
+});
+
+test('a deterministic runner creates modeled results without touching observed release data', function () {
+    Queue::fake();
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+    $run = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+    $runner = mock(SimulatorRunner::class);
+    $runner->shouldReceive('run')->once()->andReturn([
+        'result_version' => 'result-v1',
+        'payload' => ['cells' => [['code' => 'CHE_TOTAL', 'value' => 123.45]]],
+        'lineage' => ['bundle_fingerprint' => $run->bundle_fingerprint],
+    ]);
+
+    (new ProcessSimulatorRun($run->id))->handle($runner);
+
+    expect($run->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
+        ->and(SimulatorResult::query()->whereBelongsTo($run, 'run')->count())->toBe(1)
+        ->and($run->fresh()->result->data_type)->toBe('MODELED')
+        ->and($run->fresh()->result->value_type)->toBe('PROJECTED');
+    expect(StatisticalReleasePackage::query()->findOrFail($package->id)->included_outputs)->toHaveCount(1);
+});
+
+test('the unavailable adapter records explicit incompatibility and no result', function () {
+    Queue::fake();
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+    $run = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+
+    (new ProcessSimulatorRun($run->id))->handle(app(SimulatorRunner::class));
+
+    expect($run->fresh()->status)->toBe(SimulatorRunStatus::Failed)
+        ->and($run->fresh()->failure_code)->toBe('simulator_adapter_unavailable')
+        ->and(SimulatorResult::query()->whereBelongsTo($run, 'run')->exists())->toBeFalse();
+});
+
+test('a queued run can be cancelled without running the adapter', function () {
+    Queue::fake();
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+    $run = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+
+    app(SimulatorRunService::class)->cancel($user, $run);
+
+    expect($run->fresh()->status)->toBe(SimulatorRunStatus::Cancelled);
+});
+
+test('a matching completed bundle reuses the prior modeled result', function () {
+    Queue::fake();
+    $user = simulatorUser();
+    $package = currentSimulatorBaseline();
+    $firstRun = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+    $runner = mock(SimulatorRunner::class);
+    $runner->shouldReceive('run')->once()->andReturn(['result_version' => 'result-v1', 'payload' => ['value' => 123], 'lineage' => []]);
+    (new ProcessSimulatorRun($firstRun->id))->handle($runner);
+
+    $secondRun = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
+    (new ProcessSimulatorRun($secondRun->id))->handle(mock(SimulatorRunner::class));
+
+    expect($secondRun->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
+        ->and($secondRun->fresh()->result->payload)->toBe($firstRun->fresh()->result->payload);
+});
+
+test('the simulator workspace is country and permission scoped', function () {
+    $user = simulatorUser();
+
+    $this->actingAs($user)->get(route('simulator.index'))->assertSuccessful();
+
+    $user->revokePermissionTo('view simulator');
+
+    $this->actingAs($user)->get(route('simulator.index'))->assertForbidden();
+});

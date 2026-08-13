@@ -1,0 +1,170 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\SimulatorRunStatus;
+use App\Jobs\ProcessSimulatorRun;
+use App\Models\SimulatorResult;
+use App\Models\SimulatorRun;
+use App\Models\StatisticalReleasePackage;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class SimulatorRunService
+{
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function submit(User $user, array $attributes): SimulatorRun
+    {
+        Gate::forUser($user)->authorize('create', SimulatorRun::class);
+        $validated = validator($attributes, [
+            'baseline_package_id' => ['required', 'integer'],
+            'selected_cells' => ['required', 'array', 'min:1'],
+            'selected_cells.*' => ['required', 'string', 'max:255'],
+            'external_inputs' => ['required', 'array'],
+            'parameters' => ['required', 'array'],
+            'model_version' => ['required', 'string', 'max:100'],
+            'calibration_version' => ['required', 'string', 'max:100'],
+            'horizon' => ['required', 'string', 'max:100'],
+            'contract_version' => ['required', 'string', 'max:100'],
+            'environment' => ['required', 'string', 'max:255'],
+        ])->validate();
+
+        $package = StatisticalReleasePackage::query()
+            ->whereKey($validated['baseline_package_id'])
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'APPROVED')
+            ->where('is_current', true)
+            ->first();
+
+        if ($package === null) {
+            throw ValidationException::withMessages(['baseline_package_id' => 'Select an approved current Ethiopia release package.']);
+        }
+
+        $includedCodes = collect($package->included_outputs ?? [])->pluck('code')->filter()->values();
+        if (collect($validated['selected_cells'])->diff($includedCodes)->isNotEmpty()) {
+            throw ValidationException::withMessages(['selected_cells' => 'Every selected cell must belong to the baseline package.']);
+        }
+
+        $bundle = [
+            'country_code' => config('health_financing.instance.country_code'),
+            'baseline_package_id' => $package->package_id,
+            'baseline_version' => $package->version,
+            'baseline_manifest' => $package->dependency_manifest,
+            'selected_cells' => array_values($validated['selected_cells']),
+            'external_inputs' => $validated['external_inputs'],
+            'parameters' => $validated['parameters'],
+            'model_version' => $validated['model_version'],
+            'calibration_version' => $validated['calibration_version'],
+            'horizon' => $validated['horizon'],
+            'contract_version' => $validated['contract_version'],
+            'environment' => $validated['environment'],
+        ];
+
+        $fingerprint = hash('sha256', json_encode($this->canonicalize($bundle), JSON_THROW_ON_ERROR));
+
+        return DB::transaction(function () use ($user, $package, $bundle, $fingerprint): SimulatorRun {
+            $run = SimulatorRun::create([
+                'run_id' => (string) Str::uuid(),
+                'country_code' => $bundle['country_code'],
+                'statistical_release_package_id' => $package->id,
+                'baseline_package_id' => $bundle['baseline_package_id'],
+                'baseline_version' => $bundle['baseline_version'],
+                'baseline_manifest' => $bundle['baseline_manifest'],
+                'selected_cells' => $bundle['selected_cells'],
+                'external_inputs' => $bundle['external_inputs'],
+                'parameters' => $bundle['parameters'],
+                'model_version' => $bundle['model_version'],
+                'calibration_version' => $bundle['calibration_version'],
+                'horizon' => $bundle['horizon'],
+                'contract_version' => $bundle['contract_version'],
+                'environment' => $bundle['environment'],
+                'bundle_fingerprint' => $fingerprint,
+                'status' => SimulatorRunStatus::Queued,
+                'submitted_by_user_id' => $user->id,
+            ]);
+
+            ProcessSimulatorRun::dispatch($run->id)->afterCommit();
+
+            return $run;
+        });
+    }
+
+    public function cancel(User $user, SimulatorRun $run): SimulatorRun
+    {
+        Gate::forUser($user)->authorize('cancel', $run);
+        $updated = SimulatorRun::query()->whereKey($run->id)->whereIn('status', [SimulatorRunStatus::Queued->value, SimulatorRunStatus::Running->value])->update([
+            'status' => SimulatorRunStatus::Cancelled,
+            'cancelled_at' => now(),
+            'completed_at' => now(),
+        ]);
+
+        if ($updated === 0) {
+            throw ValidationException::withMessages(['run' => 'The run is no longer available for cancellation.']);
+        }
+
+        return $run->refresh();
+    }
+
+    /** @return array<int, StatisticalReleasePackage> */
+    public function availableBaselines(User $user): array
+    {
+        Gate::forUser($user)->authorize('viewAny', SimulatorRun::class);
+
+        return StatisticalReleasePackage::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'APPROVED')
+            ->where('is_current', true)
+            ->latest()
+            ->limit(50)
+            ->get()
+            ->all();
+    }
+
+    /** @return array<int, SimulatorRun> */
+    public function runs(User $user): array
+    {
+        Gate::forUser($user)->authorize('viewAny', SimulatorRun::class);
+
+        return SimulatorRun::query()
+            ->with(['package', 'result'])
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereBelongsTo($user, 'submitter')
+            ->latest()
+            ->limit(100)
+            ->get()
+            ->all();
+    }
+
+    /** @return array<int, SimulatorResult> */
+    public function results(User $user): array
+    {
+        Gate::forUser($user)->authorize('viewResults', SimulatorRun::class);
+
+        return SimulatorResult::query()
+            ->with('run.package')
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereHas('run', fn ($query) => $query->whereBelongsTo($user, 'submitter'))
+            ->latest()
+            ->limit(100)
+            ->get()
+            ->all();
+    }
+
+    /** @param array<string, mixed> $value @return array<string, mixed> */
+    private function canonicalize(array $value): array
+    {
+        ksort($value);
+        foreach ($value as $key => $item) {
+            if (is_array($item)) {
+                $value[$key] = $this->canonicalize($item);
+            }
+        }
+
+        return $value;
+    }
+}

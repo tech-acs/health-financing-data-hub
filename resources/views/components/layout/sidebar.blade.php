@@ -39,6 +39,7 @@
                     ['label' => 'Reference inputs', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'reference-inputs']],
                     ['label' => 'Review queue', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'review-queue']],
                     ['label' => 'Approved contracts', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'approved-contracts']],
+                    ['label' => 'Derived results', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'derived-results']],
                     ['label' => 'Domain gaps and limitations', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'domain-gaps']],
                 ]],
                 ['label' => 'Releases', 'section' => 'releases', 'icon' => 'releases', 'children' => ['Current statistical release package', 'Draft packages', 'Packages under review', 'Superseded releases', 'Withdrawn releases', 'Release manifests']],

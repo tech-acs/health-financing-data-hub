@@ -56,7 +56,7 @@ Route::middleware([
         ->name('analytics.indicators');
 
     Route::view('/workspace/indicators/{indicatorView}', 'analytics.indicators')
-        ->where('indicatorView', 'catalogue|contracts|reference-inputs|review-queue|approved-contracts|domain-gaps')
+        ->where('indicatorView', 'catalogue|contracts|reference-inputs|review-queue|approved-contracts|domain-gaps|derived-results')
         ->can('viewAny', IndicatorContract::class)
         ->name('analytics.indicators.view');
 

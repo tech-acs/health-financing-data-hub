@@ -18,7 +18,7 @@ class ShaAccount extends Model
 
     protected function casts(): array
     {
-        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'decided_at' => 'datetime'];
+        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'limitations' => 'array', 'decided_at' => 'datetime'];
     }
 
     public function rows(): HasMany

@@ -97,6 +97,13 @@ test('self approval is blocked for indicator contracts', function () {
     expect(fn () => $service->approveContract($contract, $steward))->toThrow(AuthorizationException::class);
 });
 
+test('unsupported indicator contract codes are rejected before calculation', function () {
+    $steward = User::factory()->instanceAdministrator()->create();
+
+    expect(fn () => app(IndicatorContractService::class)->createContract($steward, [...contractAttributes(), 'code' => 'UNSUPPORTED_PROXY'], []))
+        ->toThrow(ValidationException::class);
+});
+
 test('indicator workspace is country scoped and exposes the contract registry', function () {
     $user = User::factory()->instanceAdministrator()->create();
 

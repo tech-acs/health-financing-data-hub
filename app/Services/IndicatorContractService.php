@@ -15,6 +15,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class IndicatorContractService
@@ -83,7 +84,7 @@ class IndicatorContractService
     {
         Gate::forUser($steward)->authorize('create', IndicatorContract::class);
         $validated = validator($attributes, [
-            'code' => ['required', 'string', 'max:100'], 'version' => ['required', 'string', 'max:50'], 'title' => ['required', 'string', 'max:255'],
+            'code' => ['required', 'string', Rule::in(array_keys($this->candidateDefinitions()))], 'version' => ['required', 'string', 'max:50'], 'title' => ['required', 'string', 'max:255'],
             'domain' => ['required', 'string', 'max:100'], 'definition' => ['required', 'string', 'max:5000'], 'numerator' => ['required', 'string', 'max:5000'],
             'denominator' => ['required', 'string', 'max:5000'], 'unit' => ['required', 'string', 'max:100'], 'period' => ['required', 'string', 'max:100'],
             'source_path' => ['required', 'string', 'max:500'], 'calculation_method' => ['required', 'string', 'max:5000'],

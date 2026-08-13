@@ -47,6 +47,12 @@ class IndicatorContractPolicy
             && ($indicatorContract->created_by_user_id === $user->id || $user->hasPermissionTo('approve:indicator'));
     }
 
+    public function calculate(User $user, IndicatorContract $indicatorContract): bool
+    {
+        return $this->canManage($user)
+            && $indicatorContract->country_code === config('health_financing.instance.country_code');
+    }
+
     /**
      * Determine whether the user can delete the model.
      */

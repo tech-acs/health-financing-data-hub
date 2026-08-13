@@ -3,9 +3,11 @@
 namespace App\Livewire;
 
 use App\Enums\ReferenceInputDataType;
+use App\Models\DerivedIndicator;
 use App\Models\IndicatorContract;
 use App\Models\ReferenceInput;
 use App\Models\ShaAccount;
+use App\Services\DerivedIndicatorService;
 use App\Services\IndicatorContractService;
 use Illuminate\View\View;
 use Livewire\Component;
@@ -15,6 +17,10 @@ class IndicatorContractWorkspace extends Component
     public string $view = 'catalogue';
 
     public ?string $message = null;
+
+    public string $calculationPeriod = '2024';
+
+    public string $calculationGeography = 'national';
 
     public string $code = '';
 
@@ -78,15 +84,18 @@ class IndicatorContractWorkspace extends Component
 
     private IndicatorContractService $contractService;
 
+    private DerivedIndicatorService $derivedIndicatorService;
+
     public function mount(): void
     {
         $requestedView = (string) (request()->route('indicatorView') ?? request()->query('view', 'catalogue'));
-        $this->view = in_array($requestedView, ['catalogue', 'contracts', 'reference-inputs', 'review-queue', 'approved-contracts', 'domain-gaps'], true) ? $requestedView : 'catalogue';
+        $this->view = in_array($requestedView, ['catalogue', 'contracts', 'reference-inputs', 'review-queue', 'approved-contracts', 'domain-gaps', 'derived-results'], true) ? $requestedView : 'catalogue';
     }
 
-    public function boot(IndicatorContractService $contractService): void
+    public function boot(IndicatorContractService $contractService, DerivedIndicatorService $derivedIndicatorService): void
     {
         $this->contractService = $contractService;
+        $this->derivedIndicatorService = $derivedIndicatorService;
     }
 
     public function index(): void
@@ -176,6 +185,15 @@ class IndicatorContractWorkspace extends Component
         $this->message = 'Indicator contract retired. Create a new version for changes.';
     }
 
+    public function calculate(int $contractId): void
+    {
+        $contract = IndicatorContract::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($contractId);
+        $this->authorize('calculate', $contract);
+        $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography);
+        $this->message = 'Derived indicator calculated from approved dependencies.';
+        $this->view = 'derived-results';
+    }
+
     public function render(): View
     {
         $this->authorize('viewAny', IndicatorContract::class);
@@ -191,6 +209,7 @@ class IndicatorContractWorkspace extends Component
             'contracts' => $contractQuery->latest()->limit(100)->get(),
             'references' => ReferenceInput::query()->where('country_code', config('health_financing.instance.country_code'))->latest()->limit(100)->get(),
             'approvedAccounts' => ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'APPROVED')->latest()->limit(100)->get(),
+            'results' => DerivedIndicator::query()->with('contract')->where('country_code', config('health_financing.instance.country_code'))->latest()->limit(100)->get(),
             'candidates' => $this->contractService->candidateDefinitions(),
             'dataTypes' => ReferenceInputDataType::cases(),
         ]);

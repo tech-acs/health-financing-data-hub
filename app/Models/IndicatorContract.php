@@ -40,6 +40,11 @@ class IndicatorContract extends Model
         return $this->hasMany(IndicatorContractDependency::class);
     }
 
+    public function derivedIndicators(): HasMany
+    {
+        return $this->hasMany(DerivedIndicator::class, 'indicator_contract_id');
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_user_id');

@@ -14,12 +14,18 @@ class StatisticalReleasePackage extends Model
     /** @use HasFactory<StatisticalReleasePackageFactory> */
     use HasFactory;
 
-    protected $fillable = ['package_id', 'country_code', 'reference_period', 'reference_periods', 'version', 'scope', 'is_partial', 'included_outputs', 'excluded_outputs', 'domain_gaps', 'quality_assessment', 'limitations', 'methods', 'adjustments', 'provenance', 'dependency_manifest', 'status', 'is_current', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'release_context', 'decided_at', 'rejection_reason'];
+    protected $fillable = ['package_id', 'country_code', 'reference_period', 'reference_periods', 'version', 'scope', 'is_partial', 'included_outputs', 'excluded_outputs', 'domain_gaps', 'quality_assessment', 'limitations', 'methods', 'adjustments', 'provenance', 'dependency_manifest', 'status', 'is_current', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'release_context', 'decided_at', 'rejection_reason', 'superseded_by_id', 'withdrawn_at', 'withdrawal_reason', 'withdrawal_scope', 'affected_dependencies'];
 
     protected static function booted(): void
     {
         static::updating(function (StatisticalReleasePackage $package): void {
-            if ($package->getRawOriginal('status') === StatisticalReleasePackageStatus::Approved->value) {
+            if (in_array($package->getRawOriginal('status'), [StatisticalReleasePackageStatus::Superseded->value, StatisticalReleasePackageStatus::Withdrawn->value], true)) {
+                throw new \LogicException('Governed release packages are immutable.');
+            }
+            $governanceTransition = $package->getRawOriginal('status') === StatisticalReleasePackageStatus::Approved->value
+                && in_array($package->getAttribute('status'), [StatisticalReleasePackageStatus::Superseded, StatisticalReleasePackageStatus::Withdrawn], true)
+                && array_diff(array_keys($package->getDirty()), ['status', 'is_current', 'superseded_by_id', 'withdrawn_at', 'withdrawal_reason', 'withdrawal_scope', 'affected_dependencies', 'updated_at']) === [];
+            if ($package->getRawOriginal('status') === StatisticalReleasePackageStatus::Approved->value && ! $governanceTransition) {
                 throw new \LogicException('Approved release packages are immutable.');
             }
         });
@@ -32,7 +38,7 @@ class StatisticalReleasePackage extends Model
 
     protected function casts(): array
     {
-        return ['status' => StatisticalReleasePackageStatus::class, 'reference_periods' => 'array', 'scope' => 'array', 'is_partial' => 'boolean', 'included_outputs' => 'array', 'excluded_outputs' => 'array', 'domain_gaps' => 'array', 'quality_assessment' => 'array', 'limitations' => 'array', 'methods' => 'array', 'adjustments' => 'array', 'provenance' => 'array', 'dependency_manifest' => 'array', 'is_current' => 'boolean', 'decided_at' => 'datetime'];
+        return ['status' => StatisticalReleasePackageStatus::class, 'reference_periods' => 'array', 'scope' => 'array', 'is_partial' => 'boolean', 'included_outputs' => 'array', 'excluded_outputs' => 'array', 'domain_gaps' => 'array', 'quality_assessment' => 'array', 'limitations' => 'array', 'methods' => 'array', 'adjustments' => 'array', 'provenance' => 'array', 'dependency_manifest' => 'array', 'is_current' => 'boolean', 'decided_at' => 'datetime', 'withdrawn_at' => 'datetime', 'withdrawal_scope' => 'array', 'affected_dependencies' => 'array'];
     }
 
     public function items(): HasMany

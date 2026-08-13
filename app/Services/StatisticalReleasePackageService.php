@@ -11,6 +11,8 @@ use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
+use App\Models\ReleaseSupersession;
+use App\Models\ReleaseWithdrawal;
 use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -127,6 +129,42 @@ class StatisticalReleasePackageService
         }
         $this->approvalService->check($approver, ['work_id' => $package->approval_work_id, 'action' => 'approve:package']);
         $package->update(['status' => StatisticalReleasePackageStatus::Rejected, 'rejection_reason' => $reason, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+
+        return $package->refresh();
+    }
+
+    /** @param array<string, mixed> $attributes */
+    public function supersede(User $steward, User $approver, StatisticalReleasePackage $oldPackage, StatisticalReleasePackage $replacement, array $attributes): ReleaseSupersession
+    {
+        Gate::forUser($steward)->authorize('supersede', $oldPackage);
+        $validated = validator($attributes, ['reason' => ['required', 'string', 'max:5000'], 'affected_scope' => ['required', 'array', 'min:1'], 'impact' => ['required', 'array', 'min:1'], 'affected_dependencies' => ['required', 'array']])->validate();
+        if ($oldPackage->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value || $replacement->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value || $oldPackage->country_code !== config('health_financing.instance.country_code') || $replacement->country_code !== $oldPackage->country_code || $replacement->reference_period !== $oldPackage->reference_period || $replacement->version === $oldPackage->version) {
+            throw ValidationException::withMessages(['package' => 'Only a distinct approved Ethiopia package version for the same period can supersede the current package.']);
+        }
+        $this->approvalService->check($approver, ['work_id' => $oldPackage->approval_work_id, 'action' => 'approve:package']);
+
+        return DB::transaction(function () use ($steward, $approver, $oldPackage, $replacement, $validated): ReleaseSupersession {
+            $oldPackage = StatisticalReleasePackage::query()->lockForUpdate()->findOrFail($oldPackage->id);
+            $replacement = StatisticalReleasePackage::query()->lockForUpdate()->findOrFail($replacement->id);
+            if ($oldPackage->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value || $replacement->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value) {
+                throw ValidationException::withMessages(['package' => 'Release state changed while governance was being approved.']);
+            }
+            $oldPackage->update(['status' => StatisticalReleasePackageStatus::Superseded, 'is_current' => false, 'superseded_by_id' => $replacement->id, 'affected_dependencies' => $validated['affected_dependencies']]);
+            DB::table($replacement->getTable())->where('id', $replacement->id)->update(['is_current' => true, 'updated_at' => now()]);
+
+            return ReleaseSupersession::create(['supersession_id' => (string) Str::uuid(), 'superseded_package_id' => $oldPackage->id, 'replacement_package_id' => $replacement->id, 'country_code' => $oldPackage->country_code, 'reference_period' => $oldPackage->reference_period, 'reason' => $validated['reason'], 'affected_scope' => $validated['affected_scope'], 'old_manifest' => $oldPackage->dependency_manifest, 'new_manifest' => $replacement->dependency_manifest, 'impact' => $validated['impact'], 'affected_dependencies' => $validated['affected_dependencies'], 'reviewer_user_id' => $steward->id, 'approver_user_id' => $approver->id, 'effective_at' => now()]);
+        });
+    }
+
+    public function withdraw(User $steward, User $approver, StatisticalReleasePackage $package, string $reason, array $scope, array $affectedDependencies = []): StatisticalReleasePackage
+    {
+        Gate::forUser($steward)->authorize('withdraw', $package);
+        if ($package->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value || blank($reason)) {
+            throw ValidationException::withMessages(['package' => 'Only approved packages with a withdrawal reason can be withdrawn.']);
+        }
+        $this->approvalService->check($approver, ['work_id' => $package->approval_work_id, 'action' => 'approve:package']);
+        $package->update(['status' => StatisticalReleasePackageStatus::Withdrawn, 'is_current' => false, 'withdrawn_at' => now(), 'withdrawal_reason' => $reason, 'withdrawal_scope' => $scope, 'affected_dependencies' => $affectedDependencies]);
+        ReleaseWithdrawal::create(['withdrawal_id' => (string) Str::uuid(), 'package_id' => $package->id, 'country_code' => $package->country_code, 'reference_period' => $package->reference_period, 'reason' => $reason, 'scope' => $scope, 'manifest' => $package->dependency_manifest, 'affected_dependencies' => $affectedDependencies, 'reviewer_user_id' => $steward->id, 'approver_user_id' => $approver->id, 'effective_at' => now()]);
 
         return $package->refresh();
     }

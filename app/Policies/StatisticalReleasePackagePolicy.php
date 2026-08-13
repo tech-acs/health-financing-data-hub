@@ -39,6 +39,16 @@ class StatisticalReleasePackagePolicy
         return $this->canManage($user) && $statisticalReleasePackage->country_code === config('health_financing.instance.country_code') && ($statisticalReleasePackage->created_by_user_id === $user->id || $user->hasPermissionTo('approve:package'));
     }
 
+    public function supersede(User $user, StatisticalReleasePackage $statisticalReleasePackage): bool
+    {
+        return $this->canManage($user) && $statisticalReleasePackage->country_code === config('health_financing.instance.country_code');
+    }
+
+    public function withdraw(User $user, StatisticalReleasePackage $statisticalReleasePackage): bool
+    {
+        return $this->canManage($user) && $statisticalReleasePackage->country_code === config('health_financing.instance.country_code');
+    }
+
     /**
      * Determine whether the user can delete the model.
      */

@@ -8,4 +8,6 @@ enum StatisticalReleasePackageStatus: string
     case Review = 'REVIEW';
     case Approved = 'APPROVED';
     case Rejected = 'REJECTED';
+    case Superseded = 'SUPERSEDED';
+    case Withdrawn = 'WITHDRAWN';
 }

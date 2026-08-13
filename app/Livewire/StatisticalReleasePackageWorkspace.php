@@ -6,6 +6,7 @@ use App\Models\DerivedIndicator;
 use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
 use App\Services\StatisticalReleasePackageService;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Component;
 
@@ -36,6 +37,10 @@ class StatisticalReleasePackageWorkspace extends Component
     public array $selectedIndicators = [];
 
     public string $rejectionReason = '';
+
+    public string $governanceReason = '';
+
+    public ?int $replacementPackageId = null;
 
     private StatisticalReleasePackageService $packageService;
 
@@ -97,6 +102,31 @@ class StatisticalReleasePackageWorkspace extends Component
         $this->packageService->reject($package, auth()->user(), $this->rejectionReason);
         $this->rejectionReason = '';
         $this->message = 'Release package rejected and preserved for audit.';
+    }
+
+    public function withdraw(int $packageId): void
+    {
+        $package = $this->package($packageId);
+        $scope = $package->getAttribute('scope');
+        $scope = is_array($scope) ? $scope : [];
+        $this->packageService->withdraw(auth()->user(), auth()->user(), $package, $this->governanceReason, ['geography' => $scope['geography'] ?? 'national']);
+        $this->governanceReason = '';
+        $this->message = 'Release package withdrawn and removed from current eligibility.';
+    }
+
+    public function supersede(int $packageId): void
+    {
+        if ($this->replacementPackageId === null) {
+            throw ValidationException::withMessages(['replacementPackageId' => 'Select an approved replacement package.']);
+        }
+        $package = $this->package($packageId);
+        $replacement = StatisticalReleasePackage::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($this->replacementPackageId);
+        $scope = $package->getAttribute('scope');
+        $scope = is_array($scope) ? $scope : [];
+        $this->packageService->supersede(auth()->user(), auth()->user(), $package, $replacement, ['reason' => $this->governanceReason, 'affected_scope' => ['geography' => $scope['geography'] ?? 'national'], 'impact' => ['replacement_required' => true], 'affected_dependencies' => $package->getAttribute('dependency_manifest')]);
+        $this->governanceReason = '';
+        $this->replacementPackageId = null;
+        $this->message = 'Release package superseded and replacement marked current.';
     }
 
     public function render(): View

@@ -1,0 +1,57 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\SourceSubmissionChannel;
+use App\Enums\SourceSubmissionStatus;
+use Database\Factories\SourceSubmissionFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class SourceSubmission extends Model
+{
+    /** @use HasFactory<SourceSubmissionFactory> */
+    use HasFactory;
+
+    protected $fillable = [
+        'submission_id', 'source_authorization_grant_id', 'source_owner_id', 'submitted_by_user_id',
+        'country_code', 'channel', 'status', 'publisher', 'source_name', 'source_system', 'concepts',
+        'period', 'period_type', 'geography', 'grain', 'format', 'units', 'currency_basis', 'vintage',
+        'extracted_at', 'submitted_at', 'contact', 'provenance_uri', 'external_reference', 'file_path',
+        'original_filename', 'checksum', 'findings',
+    ];
+
+    protected static function booted(): void
+    {
+        static::updating(fn (): never => throw new \LogicException('Source submissions are immutable.'));
+        static::deleting(fn (): never => throw new \LogicException('Source submissions are immutable.'));
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'channel' => SourceSubmissionChannel::class,
+            'status' => SourceSubmissionStatus::class,
+            'concepts' => 'array',
+            'findings' => 'array',
+            'extracted_at' => 'datetime',
+            'submitted_at' => 'datetime',
+        ];
+    }
+
+    public function authorizationGrant(): BelongsTo
+    {
+        return $this->belongsTo(SourceAuthorizationGrant::class, 'source_authorization_grant_id');
+    }
+
+    public function sourceOwner(): BelongsTo
+    {
+        return $this->belongsTo(SourceOwner::class);
+    }
+
+    public function submitter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'submitted_by_user_id');
+    }
+}

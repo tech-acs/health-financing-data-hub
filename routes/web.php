@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureEthiopiaScope;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceSubmission;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome');
@@ -16,7 +17,9 @@ Route::middleware([
 
     Route::view('/design-system', 'design-system')->name('design-system');
 
-    Route::view('/sources', 'sources.index')->name('sources.index');
+    Route::view('/sources', 'sources.index')
+        ->can('viewAny', SourceSubmission::class)
+        ->name('sources.index');
 
     Route::view('/sources/authorization', 'sources.authorization')
         ->can('viewAny', SourceAuthorizationGrant::class)

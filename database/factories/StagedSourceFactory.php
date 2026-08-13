@@ -51,7 +51,7 @@ class StagedSourceFactory extends Factory
             'retention_terms' => 'Retain for seven years',
             'retention_until' => now()->addYears(7),
             'authorization_snapshot' => ['grant_id' => 1],
-            'payload_manifest' => ['metadata' => ['concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total']],
+            'payload_manifest' => ['metadata' => ['source_system' => 'IFMIS', 'concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total']],
             'correction_of_submission_id' => null,
         ];
     }

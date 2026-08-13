@@ -3,6 +3,7 @@
 use App\Http\Middleware\EnsureEthiopiaScope;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
+use App\Models\SourceMappingRule;
 use App\Models\SourceSubmission;
 use Illuminate\Support\Facades\Route;
 
@@ -29,6 +30,10 @@ Route::middleware([
     Route::view('/sources/decisions', 'sources.decisions')
         ->can('viewAny', SourceDecision::class)
         ->name('sources.decisions');
+
+    Route::view('/sources/cross-walks', 'sources.cross-walks')
+        ->can('viewAny', SourceMappingRule::class)
+        ->name('sources.crosswalks');
 
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')

@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\SourceMappingRuleStatus;
+use Database\Factories\SourceMappingRuleFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class SourceMappingRule extends Model
+{
+    /** @use HasFactory<SourceMappingRuleFactory> */
+    use HasFactory;
+
+    protected $fillable = [
+        'rule_id', 'country_code', 'source_system', 'source_code', 'source_label', 'icha_dimensions', 'split_ratio', 'split_basis',
+        'status', 'version', 'created_by_user_id', 'approved_by_user_id', 'effective_from', 'effective_until', 'retired_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'status' => SourceMappingRuleStatus::class,
+            'icha_dimensions' => 'array',
+            'split_ratio' => 'decimal:8',
+            'effective_from' => 'datetime',
+            'effective_until' => 'datetime',
+            'retired_at' => 'datetime',
+        ];
+    }
+
+    public function rows(): HasMany
+    {
+        return $this->hasMany(SourceRow::class, 'mapping_rule_id');
+    }
+
+    public function canonicalFacts(): HasMany
+    {
+        return $this->hasMany(CanonicalShaFact::class, 'mapping_rule_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by_user_id');
+    }
+}

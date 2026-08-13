@@ -136,10 +136,9 @@ test('cross-walk review defaults to the mapping workspace and opens forms explic
 test('cross-walk submenu views resolve to distinct workspace states', function () {
     $reviewer = crossWalkReviewer();
 
-    foreach (['mapping-workspace', 'review-queue', 'approved-mappings', 'retired-mappings', 'mapping-history'] as $view) {
-        $this->actingAs($reviewer)
-            ->get('/sources/cross-walks?view='.$view)
-            ->assertSuccessful()
-            ->assertSeeLivewire(CrossWalkReview::class);
-    }
+    $this->actingAs($reviewer)->get('/sources/cross-walks?view=mapping-workspace')->assertSuccessful()->assertSee('Mapping workspace')->assertSee('Unmatched row review queue');
+    $this->actingAs($reviewer)->get('/sources/cross-walks?view=review-queue')->assertSuccessful()->assertSee('Review queue')->assertSee('Unmatched row review queue')->assertDontSee('Canonical SHA facts');
+    $this->actingAs($reviewer)->get('/sources/cross-walks?view=approved-mappings')->assertSuccessful()->assertSee('Approved mappings')->assertDontSee('Unmatched row review queue');
+    $this->actingAs($reviewer)->get('/sources/cross-walks?view=retired-mappings')->assertSuccessful()->assertSee('Retired mappings')->assertDontSee('Canonical SHA facts');
+    $this->actingAs($reviewer)->get('/sources/cross-walks?view=mapping-history')->assertSuccessful()->assertSee('Mapping history')->assertSee('Canonical SHA facts')->assertDontSee('Unmatched row review queue');
 });

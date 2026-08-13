@@ -79,7 +79,9 @@
                                 @php
                                     $childLabel = is_array($child) ? $child['label'] : $child;
                                     $childRoute = is_array($child) && isset($child['route']) ? route($child['route']) : route('hub.placeholder', $item['section']).'?view='.str()->slug($childLabel);
-                                    $childActive = is_array($child) && isset($child['route']) && request()->routeIs($child['route']);
+                                    $childActive = is_array($child) && isset($child['route'])
+                                        ? request()->routeIs($child['route'])
+                                        : request()->routeIs($item['route'] ?? '') && request()->query('view', 'mapping-workspace') === str()->slug($childLabel);
                                 @endphp
                                 <a href="{{ $childRoute }}" @class(['block rounded px-3 py-1.5 text-xs transition-colors', 'bg-primary-soft font-semibold text-primary-strong' => $childActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $childActive])>{{ $childLabel }}</a>
                             @endforeach

@@ -52,7 +52,10 @@ class CrossWalkReview extends Component
 
     public function mount(): void
     {
-        $this->view = (string) request()->query('view', 'mapping-workspace');
+        $requestedView = (string) request()->query('view', 'mapping-workspace');
+        $this->view = in_array($requestedView, ['mapping-workspace', 'review-queue', 'approved-mappings', 'retired-mappings', 'mapping-history'], true)
+            ? $requestedView
+            : 'mapping-workspace';
     }
 
     public function boot(CrossWalkService $crossWalkService): void

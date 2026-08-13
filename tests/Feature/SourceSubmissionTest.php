@@ -150,6 +150,9 @@ test('the intake workspace can submit through Livewire', function () {
 
     Livewire::actingAs($submitter)
         ->test(SourceSubmissionIntake::class)
+        ->assertSet('view', 'index')
+        ->call('create')
+        ->assertSet('view', 'create')
         ->set('grantId', $grant->id)
         ->set('publisher', $attributes['publisher'])
         ->set('sourceName', $attributes['source_name'])
@@ -167,9 +170,27 @@ test('the intake workspace can submit through Livewire', function () {
         ->set('file', UploadedFile::fake()->create('livewire.csv', 2, 'text/csv'))
         ->call('submit')
         ->assertHasNoErrors()
-        ->assertDispatched('source-submitted');
+        ->assertSet('view', 'index')
+        ->assertSet('successMessage', 'Source submitted and staged successfully.');
 
     expect(SourceSubmission::query()->where('source_name', $attributes['source_name'])->exists())->toBeTrue();
+});
+
+test('the intake workspace defaults to the index and opens the form explicitly', function () {
+    $submitter = User::factory()->create();
+
+    Livewire::actingAs($submitter)
+        ->test(SourceSubmissionIntake::class)
+        ->assertSet('view', 'index')
+        ->assertSee('Intake workspace')
+        ->assertDontSee('Source submission')
+        ->call('create')
+        ->assertSet('view', 'create')
+        ->assertSee('Source submission')
+        ->call('index')
+        ->assertSet('view', 'index')
+        ->assertSee('Intake workspace')
+        ->assertDontSee('Source submission');
 });
 
 test('staged source submissions are immutable', function () {

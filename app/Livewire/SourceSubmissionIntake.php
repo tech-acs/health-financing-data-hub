@@ -14,6 +14,10 @@ class SourceSubmissionIntake extends Component
 {
     use WithFileUploads;
 
+    public string $view = 'index';
+
+    public ?string $successMessage = null;
+
     public string $channel = 'file';
 
     public $file = null;
@@ -64,6 +68,23 @@ class SourceSubmissionIntake extends Component
         $this->extractedAt = now()->format('Y-m-d\TH:i');
     }
 
+    public function create(): void
+    {
+        $this->authorize('create', SourceSubmission::class);
+        $this->resetValidation();
+        $this->successMessage = null;
+        $this->extractedAt = now()->format('Y-m-d\TH:i');
+        $this->view = 'create';
+    }
+
+    public function index(): void
+    {
+        $this->resetValidation();
+        $this->resetForm();
+        $this->successMessage = null;
+        $this->view = 'index';
+    }
+
     public function submit(): void
     {
         $this->authorize('create', SourceSubmission::class);
@@ -91,7 +112,8 @@ class SourceSubmissionIntake extends Component
 
         $this->reset('file', 'grantId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'period', 'geography', 'grain', 'format', 'units', 'currencyBasis', 'vintage', 'contact', 'provenanceUri', 'externalReference');
         $this->channel = SourceSubmissionChannel::File->value;
-        $this->dispatch('source-submitted');
+        $this->successMessage = 'Source submitted and staged successfully.';
+        $this->view = 'index';
     }
 
     public function render(): View
@@ -118,6 +140,13 @@ class SourceSubmissionIntake extends Component
                 ->get(),
             'channels' => SourceSubmissionChannel::cases(),
         ]);
+    }
+
+    private function resetForm(): void
+    {
+        $this->reset('file', 'grantId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'period', 'geography', 'grain', 'format', 'units', 'currencyBasis', 'vintage', 'contact', 'provenanceUri', 'externalReference');
+        $this->channel = SourceSubmissionChannel::File->value;
+        $this->extractedAt = now()->format('Y-m-d\TH:i');
     }
 
     /**

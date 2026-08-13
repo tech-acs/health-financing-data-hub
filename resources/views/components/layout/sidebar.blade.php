@@ -32,7 +32,12 @@
         [
             'label' => 'Analytics & Publication',
             'items' => [
-                ['label' => 'Scorecard', 'section' => 'scorecard', 'icon' => 'scorecard', 'children' => ['Published view', 'Review view', 'Working view', 'Indicator catalogue', 'Release history']],
+                ['label' => 'Scorecard', 'route' => 'scorecard.index', 'section' => 'scorecard', 'icon' => 'scorecard', 'children' => [
+                    ['label' => 'Published view', 'route' => 'scorecard.view', 'params' => ['scorecardView' => 'published']],
+                    ['label' => 'Review view', 'route' => 'scorecard.view', 'params' => ['scorecardView' => 'review']],
+                    ['label' => 'Working view', 'route' => 'scorecard.view', 'params' => ['scorecardView' => 'working']],
+                    ['label' => 'Release history', 'route' => 'scorecard.view', 'params' => ['scorecardView' => 'history']],
+                ]],
                 ['label' => 'Indicators', 'route' => 'analytics.indicators', 'section' => 'indicators', 'icon' => 'indicators', 'children' => [
                     ['label' => 'Indicator catalogue', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'catalogue']],
                     ['label' => 'Contract versions', 'route' => 'analytics.indicators.view', 'params' => ['indicatorView' => 'contracts']],

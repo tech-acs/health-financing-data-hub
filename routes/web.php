@@ -75,6 +75,11 @@ Route::middleware([
         ->can('viewAny', DisclosureClearance::class)
         ->name('governance.disclosure-clearances');
 
+    Route::view('/workspace/scorecard', 'scorecard.index')->name('scorecard.index');
+    Route::view('/workspace/scorecard/{scorecardView}', 'scorecard.index')
+        ->where('scorecardView', 'published|review|working|history')
+        ->name('scorecard.view');
+
     Route::view('/administration/roles', 'administration.roles')
         ->can('manage roles')
         ->name('administration.roles');

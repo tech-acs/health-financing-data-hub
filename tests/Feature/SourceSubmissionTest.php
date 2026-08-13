@@ -7,10 +7,8 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceSubmission;
 use App\Models\User;
 use App\Services\SourceSubmissionService;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 function activeGrantFor(User $submitter): SourceAuthorizationGrant
@@ -90,19 +88,25 @@ test('an authorized submitter can stage an external reference and manual fallbac
         ->and($manual->checksum)->toHaveLength(64);
 });
 
-test('source submission requires the metadata envelope before authorization or storage', function () {
+test('source submission quarantines missing metadata with actionable findings', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
     $attributes = submissionAttributes($grant);
     unset($attributes['publisher']);
 
-    expect(fn () => app(SourceSubmissionService::class)->create($submitter, $attributes, UploadedFile::fake()->create('source.csv', 2, 'text/csv')))
-        ->toThrow(ValidationException::class);
+    $submission = app(SourceSubmissionService::class)->create($submitter, $attributes, UploadedFile::fake()->create('source.csv', 2, 'text/csv'));
 
-    expect(SourceSubmission::query()->count())->toBe(0);
+    expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and($submission->findings)->toContainEqual([
+            'code' => 'missing_metadata',
+            'field' => 'publisher',
+            'message' => 'The publisher field is required.',
+            'severity' => 'error',
+        ])
+        ->and(SourceSubmission::query()->count())->toBe(1);
 });
 
-test('source submission requires an active staging authorization grant', function () {
+test('source submission quarantines failed staging authorization', function () {
     $submitter = User::factory()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'status' => 'REVOKED',
@@ -110,10 +114,133 @@ test('source submission requires an active staging authorization grant', functio
         'effective_until' => now()->addYear(),
     ]);
 
-    expect(fn () => app(SourceSubmissionService::class)->create($submitter, submissionAttributes($grant), UploadedFile::fake()->create('source.csv', 2, 'text/csv')))
-        ->toThrow(AuthorizationException::class);
+    $submission = app(SourceSubmissionService::class)->create($submitter, submissionAttributes($grant), UploadedFile::fake()->create('source.csv', 2, 'text/csv'));
 
-    expect(SourceSubmission::query()->count())->toBe(0);
+    expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and($submission->findings[0]['code'])->toBe('authorization_failed')
+        ->and(SourceSubmission::query()->staged()->count())->toBe(0);
+});
+
+test('source submission quarantines invalid country period unit and currency metadata', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $attributes['country_code'] = 'UGA';
+    $attributes['period'] = 'not-a-period';
+    $attributes['units'] = 'unknown-unit';
+    $attributes['currency_basis'] = 'unknown-basis';
+
+    $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
+    $codes = collect($submission->findings)->pluck('code')->all();
+
+    expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and($codes)->toContain('invalid_country', 'invalid_period', 'invalid_units', 'invalid_currency_basis');
+});
+
+test('unreadable payloads are quarantined and preserved', function () {
+    Storage::fake(config('filesystems.default'));
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $attributes = submissionAttributes($grant);
+    $attributes['format'] = 'JSON';
+    $file = UploadedFile::fake()->create('broken.json', 2, 'application/json');
+
+    $submission = app(SourceSubmissionService::class)->create($submitter, $attributes, $file);
+
+    expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and(collect($submission->findings)->pluck('code')->all())->toContain('payload_unreadable');
+    Storage::disk(config('filesystems.default'))->assertExists($submission->file_path);
+});
+
+test('missing channel, file, and external reference failures are recorded independently', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $service = app(SourceSubmissionService::class);
+
+    $missingChannel = submissionAttributes($grant);
+    $missingChannel['channel'] = null;
+    $missingFile = submissionAttributes($grant);
+    $missingFile['channel'] = SourceSubmissionChannel::File->value;
+    $missingReference = submissionAttributes($grant, SourceSubmissionChannel::ExternalReference);
+    $missingReference['external_reference'] = null;
+
+    $channelSubmission = $service->create($submitter, $missingChannel);
+    $fileSubmission = $service->create($submitter, $missingFile);
+    $referenceSubmission = $service->create($submitter, $missingReference);
+
+    expect(collect($channelSubmission->findings)->pluck('code')->all())->toContain('missing_metadata', 'invalid_channel')
+        ->and(collect($fileSubmission->findings)->pluck('code')->all())->toContain('payload_missing')
+        ->and(collect($referenceSubmission->findings)->pluck('code')->all())->toContain('reference_missing');
+});
+
+test('unsupported payload types are quarantined', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+
+    $submission = app(SourceSubmissionService::class)->create(
+        $submitter,
+        submissionAttributes($grant),
+        UploadedFile::fake()->create('source.zip', 2, 'application/zip'),
+    );
+
+    expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and(collect($submission->findings)->pluck('code')->all())->toContain('payload_type_unsupported');
+});
+
+test('duplicate submissions are quarantined without discarding the attempt', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $service = app(SourceSubmissionService::class);
+
+    $first = $service->create($submitter, $attributes);
+    $duplicate = $service->create($submitter, $attributes);
+
+    expect($first->status)->toBe(SourceSubmissionStatus::Staged)
+        ->and($duplicate->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and($duplicate->duplicate_of_id)->toBe($first->id)
+        ->and(collect($duplicate->findings)->pluck('code')->all())->toContain('duplicate_identity');
+});
+
+test('corrected submissions link to quarantined attempts without editing them', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $invalid = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $invalid['publisher'] = null;
+    $service = app(SourceSubmissionService::class);
+    $quarantined = $service->create($submitter, $invalid);
+    $corrected = $service->create($submitter, submissionAttributes($grant, SourceSubmissionChannel::ManualFallback) + ['corrects_submission_id' => $quarantined->id]);
+
+    expect($quarantined->status)->toBe(SourceSubmissionStatus::Quarantined)
+        ->and($corrected->status)->toBe(SourceSubmissionStatus::Staged)
+        ->and($corrected->corrects_submission_id)->toBe($quarantined->id)
+        ->and($quarantined->fresh()->status)->toBe(SourceSubmissionStatus::Quarantined);
+});
+
+test('a corrected file submission can reuse the original bytes and provenance', function () {
+    Storage::fake(config('filesystems.default'));
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $invalid = submissionAttributes($grant);
+    $invalid['publisher'] = null;
+    $service = app(SourceSubmissionService::class);
+    $firstFile = UploadedFile::fake()->createWithContent('source.csv', "year,value\n2024,1\n");
+    $quarantined = $service->create($submitter, $invalid, $firstFile);
+    $corrected = $service->create($submitter, submissionAttributes($grant) + ['corrects_submission_id' => $quarantined->id], UploadedFile::fake()->createWithContent('source.csv', "year,value\n2024,1\n"));
+
+    expect($corrected->status)->toBe(SourceSubmissionStatus::Staged)
+        ->and($corrected->corrects_submission_id)->toBe($quarantined->id);
+});
+
+test('quarantined submissions are excluded from the staged source boundary', function () {
+    $submitter = User::factory()->create();
+    $grant = activeGrantFor($submitter);
+    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $attributes['publisher'] = null;
+
+    $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
+
+    expect(SourceSubmission::query()->staged()->whereKey($submission->id)->exists())->toBeFalse();
 });
 
 test('submitters see their own intake records and administrators see the Ethiopia queue', function () {

@@ -7,6 +7,9 @@
         @if ($successMessage)
             <x-ui.alert variant="success" title="Source submitted">{{ $successMessage }}</x-ui.alert>
         @endif
+        @if ($warningMessage)
+            <x-ui.alert variant="warning" title="Review required">{{ $warningMessage }}</x-ui.alert>
+        @endif
 
         <x-ui.panel title="Intake workspace" description="Staged submissions remain linked to their authorization grant and submitting actor.">
             @if ($submissions->isEmpty())
@@ -15,17 +18,17 @@
                 <x-data.table class="hidden rounded-none border-0 md:block">
                     <table class="min-w-full divide-y divide-border text-left">
                         <caption class="sr-only">Source submissions</caption>
-                        <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted sm:px-6">Source</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Channel</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Submitter</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Status</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Identity</th></tr></thead>
+                        <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted sm:px-6">Source</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Channel</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Submitter</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Status</th><th scope="col" class="px-5 py-3 text-xs font-bold uppercase tracking-wider text-muted">Identity</th><th scope="col" class="px-5 py-3"><span class="sr-only">Actions</span></th></tr></thead>
                         <tbody class="divide-y divide-border">
                             @foreach ($submissions as $submission)
-                                <tr wire:key="submission-{{ $submission->id }}"><td class="px-5 py-4 sm:px-6"><p class="text-sm font-semibold text-foreground">{{ $submission->source_name }}</p><p class="mt-1 text-xs text-muted">{{ $submission->publisher }} · {{ $submission->period }}</p></td><td class="px-5 py-4 text-sm text-muted">{{ str($submission->channel->name)->headline() }}</td><td class="px-5 py-4 text-sm text-muted">{{ $submission->submitter->name }}</td><td class="px-5 py-4"><x-ui.badge variant="success">{{ $submission->status->value }}</x-ui.badge></td><td class="px-5 py-4 text-xs text-muted"><span class="block">{{ $submission->submission_id }}</span>@if ($submission->checksum)<span class="mt-1 block">SHA-256 {{ $submission->checksum }}</span>@endif</td></tr>
+                                <tr wire:key="submission-{{ $submission->id }}"><td class="px-5 py-4 sm:px-6"><p class="text-sm font-semibold text-foreground">{{ $submission->source_name ?? 'Incomplete source submission' }}</p><p class="mt-1 text-xs text-muted">{{ $submission->publisher ?? 'Publisher not recorded' }} · {{ $submission->period ?? 'Period not recorded' }}</p></td><td class="px-5 py-4 text-sm text-muted">{{ str($submission->channel->name)->headline() }}</td><td class="px-5 py-4 text-sm text-muted">{{ $submission->submitter->name }}</td><td class="px-5 py-4"><x-ui.badge :variant="$submission->status->value === 'STAGED' ? 'success' : 'warning'">{{ $submission->status->value }}</x-ui.badge>@if ($submission->findings)<p class="mt-1 text-xs text-warning">{{ count($submission->findings) }} finding(s)</p>@endif</td><td class="px-5 py-4 text-xs text-muted"><span class="block">{{ $submission->submission_id }}</span>@if ($submission->checksum)<span class="mt-1 block">SHA-256 {{ $submission->checksum }}</span>@endif@if ($submission->findings)<details class="mt-2"><summary class="cursor-pointer font-semibold text-primary">View findings</summary><ul class="mt-2 list-disc space-y-1 pl-4">@foreach ($submission->findings as $finding)<li>{{ $finding['message'] }}</li>@endforeach</ul></details>@endif</td><td class="px-5 py-4 text-right">@if ($submission->status->value === 'QUARANTINED' && $submission->submitted_by_user_id === auth()->id())<x-ui.button size="sm" variant="secondary" type="button" wire:click="correct({{ $submission->id }})">Correct</x-ui.button>@endif</td></tr>
                             @endforeach
                         </tbody>
                     </table>
                 </x-data.table>
                 <div class="divide-y divide-border md:hidden">
                     @foreach ($submissions as $submission)
-                        <article wire:key="mobile-submission-{{ $submission->id }}" class="space-y-3 p-5"><div class="flex items-start justify-between gap-3"><div><h3 class="text-sm font-semibold text-foreground">{{ $submission->source_name }}</h3><p class="mt-1 text-xs text-muted">{{ $submission->publisher }} · {{ $submission->period }}</p></div><x-ui.badge variant="success">{{ $submission->status->value }}</x-ui.badge></div><dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Channel</dt><dd class="mt-1 font-medium text-foreground">{{ str($submission->channel->name)->headline() }}</dd></div><div><dt class="text-muted">Submitter</dt><dd class="mt-1 font-medium text-foreground">{{ $submission->submitter->name }}</dd></div><div class="col-span-2"><dt class="text-muted">Submission identity</dt><dd class="mt-1 break-all font-medium text-foreground">{{ $submission->submission_id }}</dd></div></dl></article>
+                        <article wire:key="mobile-submission-{{ $submission->id }}" class="space-y-3 p-5"><div class="flex items-start justify-between gap-3"><div><h3 class="text-sm font-semibold text-foreground">{{ $submission->source_name ?? 'Incomplete source submission' }}</h3><p class="mt-1 text-xs text-muted">{{ $submission->publisher ?? 'Publisher not recorded' }}</p></div><x-ui.badge :variant="$submission->status->value === 'STAGED' ? 'success' : 'warning'">{{ $submission->status->value }}</x-ui.badge></div><dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Channel</dt><dd class="mt-1 font-medium text-foreground">{{ str($submission->channel->name)->headline() }}</dd></div><div><dt class="text-muted">Submitter</dt><dd class="mt-1 font-medium text-foreground">{{ $submission->submitter->name }}</dd></div><div class="col-span-2"><dt class="text-muted">Submission identity</dt><dd class="mt-1 break-all font-medium text-foreground">{{ $submission->submission_id }}</dd></div>@if ($submission->findings)<div class="col-span-2"><dt class="text-muted">Findings</dt><dd class="mt-1 text-warning"><details><summary class="cursor-pointer font-semibold text-primary">{{ count($submission->findings) }} issue(s) recorded</summary><ul class="mt-2 list-disc space-y-1 pl-4">@foreach ($submission->findings as $finding)<li>{{ $finding['message'] }}</li>@endforeach</ul></details></dd></div>@endif</dl>@if ($submission->status->value === 'QUARANTINED' && $submission->submitted_by_user_id === auth()->id())<x-ui.button size="sm" variant="secondary" type="button" wire:click="correct({{ $submission->id }})">Correct submission</x-ui.button>@endif</article>
                     @endforeach
                 </div>
             @endif
@@ -79,6 +82,16 @@
                     </x-ui.select>
                     <x-ui.input id="publisher" label="Publisher" wire:model="publisher" required />
                 </div>
+
+                @if ($corrections->isNotEmpty())
+                    <x-ui.select id="correction-of" label="Correction of" wire:model="correctsSubmissionId">
+                        <option value="">New submission</option>
+                        @foreach ($corrections as $correction)
+                            <option value="{{ $correction->id }}">{{ $correction->source_name ?? 'Incomplete submission' }} · {{ $correction->submission_id }}</option>
+                        @endforeach
+                    </x-ui.select>
+                    <p class="-mt-4 text-xs text-muted">Corrections create a new linked submission; the quarantined attempt remains immutable.</p>
+                @endif
 
                 <div class="grid gap-4 md:grid-cols-2">
                     <x-ui.input id="source-name" label="Source or dataset identity" wire:model="sourceName" required />

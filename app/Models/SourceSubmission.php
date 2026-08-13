@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use Database\Factories\SourceSubmissionFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,7 +20,7 @@ class SourceSubmission extends Model
         'country_code', 'channel', 'status', 'publisher', 'source_name', 'source_system', 'concepts',
         'period', 'period_type', 'geography', 'grain', 'format', 'units', 'currency_basis', 'vintage',
         'extracted_at', 'submitted_at', 'contact', 'provenance_uri', 'external_reference', 'file_path',
-        'original_filename', 'checksum', 'findings',
+        'original_filename', 'checksum', 'findings', 'raw_metadata', 'corrects_submission_id', 'duplicate_of_id',
     ];
 
     protected static function booted(): void
@@ -35,6 +36,7 @@ class SourceSubmission extends Model
             'status' => SourceSubmissionStatus::class,
             'concepts' => 'array',
             'findings' => 'array',
+            'raw_metadata' => 'array',
             'extracted_at' => 'datetime',
             'submitted_at' => 'datetime',
         ];
@@ -53,5 +55,20 @@ class SourceSubmission extends Model
     public function submitter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'submitted_by_user_id');
+    }
+
+    public function correctedSubmission(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'corrects_submission_id');
+    }
+
+    public function duplicateOf(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'duplicate_of_id');
+    }
+
+    public function scopeStaged(Builder $query): Builder
+    {
+        return $query->where('status', SourceSubmissionStatus::Staged);
     }
 }

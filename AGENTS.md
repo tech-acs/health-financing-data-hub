@@ -1,3 +1,9 @@
+## Important resources
+- The source of truth from which all the specs and plans was derived is the OKF: /home/nahom/Documents/Health-Financing-Wiki
+- The specs are here: /home/nahom/Documents/Health-Financing-Specs
+- The issues/tickets from which this app was developed are here: https://github.com/amestsantim/health-financing-wiki/issues
+
+
 # Health Financing Data Hub UI Rules
 
 These rules apply to all future product UI work in this repository.
@@ -326,8 +332,3 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
 <!-- CODEGRAPH_END -->
 
-
-## Important resources
-- The source of truth from which all the specs and plans was derived is the OKF: /home/nahom/Documents/Health-Financing-Wiki
-- The specs are here: /home/nahom/Documents/Health-Financing-Specs
-- The issue/ticket store is here: https://github.com/amestsantim/health-financing-wiki/issues

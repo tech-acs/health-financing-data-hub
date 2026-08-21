@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\IndicatorContractStatus;
 use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
@@ -9,9 +10,11 @@ use App\Enums\ShaAccountStatus;
 use App\Models\ApprovalWork;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
+use App\Models\IndicatorContractPreset;
 use App\Models\ReferenceInput;
 use App\Models\ShaAccount;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -23,18 +26,108 @@ class IndicatorContractService
     public function __construct(private readonly ApprovalService $approvalService) {}
 
     /**
-     * @return array<string, array<string, string>>
+     * @return array<string, array<string, mixed>>
      */
     public function candidateDefinitions(): array
     {
+        $availableDependencies = $this->availableDependencies();
+
+        return $this->presets()
+            ->mapWithKeys(function (IndicatorContractPreset $preset) use ($availableDependencies): array {
+                return [$preset->code => [
+                    ...$preset->only(['title', 'domain', 'unit', 'dependency_requirements']),
+                    'readiness' => $this->readinessFor($preset, $availableDependencies),
+                ]];
+            })
+            ->all();
+    }
+
+    /**
+     * @return array{ready: bool, missing: array<int, string>, sha_account_ids: array<int, int>, reference_input_id: ?int}
+     */
+    public function presetReadiness(IndicatorContractPreset $preset): array
+    {
+        return $this->readinessFor($preset, $this->availableDependencies());
+    }
+
+    /**
+     * @param  array{sha_account_ids: array<int, int>, reference_input_id: ?int}  $availableDependencies
+     * @return array{ready: bool, missing: array<int, string>, sha_account_ids: array<int, int>, reference_input_id: ?int}
+     */
+    private function readinessFor(IndicatorContractPreset $preset, array $availableDependencies): array
+    {
+        $approvedShaAccountIds = $availableDependencies['sha_account_ids'];
+        $approvedReferenceInputId = $availableDependencies['reference_input_id'];
+        $missing = [];
+        $shaAccountIds = [];
+        $requirements = $preset->getAttribute('dependency_requirements');
+
+        if (is_string($requirements)) {
+            $requirements = json_decode($requirements, true);
+        }
+
+        if (! is_array($requirements)) {
+            return [
+                'ready' => false,
+                'missing' => ['valid dependency requirements'],
+                'sha_account_ids' => [],
+                'reference_input_id' => null,
+            ];
+        }
+
+        foreach ($requirements as $requirement) {
+            if (! is_array($requirement)) {
+                continue;
+            }
+
+            $type = $requirement['type'] ?? '';
+            $label = $requirement['label'] ?? 'the required dependency';
+
+            if ($type === 'sha_account') {
+                $candidateId = $approvedShaAccountIds[count($shaAccountIds)] ?? null;
+                if ($candidateId === null) {
+                    $missing[] = $label;
+                } else {
+                    $shaAccountIds[] = $candidateId;
+                }
+            } elseif ($type === 'reference_input') {
+                if ($approvedReferenceInputId === null) {
+                    $missing[] = $label;
+                }
+            } elseif ($type === 'authorized_evidence_path') {
+                $missing[] = $label;
+            }
+        }
+
         return [
-            'CHE_GDP' => ['title' => 'Current health expenditure as % of GDP', 'domain' => 'Fiscal space', 'unit' => 'PERCENT'],
-            'GGHE_GGE' => ['title' => 'Government health expenditure as % of government expenditure', 'domain' => 'Fiscal space', 'unit' => 'PERCENT'],
-            'CHE_PC' => ['title' => 'Current health expenditure per capita', 'domain' => 'Fiscal space', 'unit' => 'USD_PER_CAPITA'],
-            'OOP_CHE' => ['title' => 'Out-of-pocket expenditure as % of current health expenditure', 'domain' => 'Financial protection', 'unit' => 'PERCENT'],
-            'BUDGET_EXECUTION' => ['title' => 'Budget execution', 'domain' => 'Efficiency', 'unit' => 'PERCENT'],
-            'WORKFORCE_POPULATION' => ['title' => 'Health workforce per population', 'domain' => 'Resilience', 'unit' => 'PER_1000'],
-            'PREPAREDNESS_SPENDING' => ['title' => 'Emergency preparedness spending', 'domain' => 'Resilience', 'unit' => 'CURRENCY'],
+            'ready' => $missing === [],
+            'missing' => $missing,
+            'sha_account_ids' => $shaAccountIds,
+            'reference_input_id' => $approvedReferenceInputId,
+        ];
+    }
+
+    /**
+     * @return array{sha_account_ids: array<int, int>, reference_input_id: ?int}
+     */
+    private function availableDependencies(): array
+    {
+        $approvedShaAccountIds = ShaAccount::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', ShaAccountStatus::Approved)
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+        $approvedReferenceInputId = ReferenceInput::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', ReferenceInputStatus::Approved)
+            ->oldest('id')
+            ->value('id');
+
+        return [
+            'sha_account_ids' => $approvedShaAccountIds,
+            'reference_input_id' => $approvedReferenceInputId !== null ? (int) $approvedReferenceInputId : null,
         ];
     }
 
@@ -53,7 +146,7 @@ class IndicatorContractService
         ])->validate();
         ReferenceInputDataType::from($validated['data_type']);
 
-        return ReferenceInput::create([...$validated, 'reference_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'status' => ReferenceInputStatus::Draft, 'created_by_user_id' => $steward->id, 'release_context' => '2026.2']);
+        return ReferenceInput::create([...$validated, 'reference_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'status' => ReferenceInputStatus::Draft, 'created_by_user_id' => $steward->id]);
     }
 
     public function submitReferenceForReview(ReferenceInput $input, User $steward): ReferenceInput
@@ -62,7 +155,15 @@ class IndicatorContractService
         if ($input->country_code !== config('health_financing.instance.country_code') || $input->getRawOriginal('status') !== ReferenceInputStatus::Draft->value) {
             throw ValidationException::withMessages(['reference' => 'Only Ethiopia-scoped draft reference inputs can be submitted.']);
         }
-        $work = ApprovalWork::create(['work_type' => 'reference', 'owner_id' => $input->created_by_user_id, 'country_code' => $input->country_code, 'release_context' => $input->release_context]);
+        $work = ApprovalWork::create([
+            'work_type' => 'reference',
+            'owner_id' => $input->created_by_user_id,
+            'country_code' => $input->country_code,
+            'subject_type' => $input->getMorphClass(),
+            'subject_id' => $input->id,
+            'action' => 'approve:reference',
+            'submitted_by_user_id' => $steward->id,
+        ]);
         $input->update(['status' => ReferenceInputStatus::Review, 'approval_work_id' => $work->id, 'reviewer_user_id' => $steward->id]);
 
         return $input->refresh();
@@ -75,6 +176,7 @@ class IndicatorContractService
         }
         $this->approvalService->check($approver, ['work_id' => $input->approval_work_id, 'action' => 'approve:reference']);
         $input->update(['status' => ReferenceInputStatus::Approved, 'approver_user_id' => $approver->id, 'approved_at' => now()]);
+        $this->approvalService->complete($input->approvalWork, $approver, ApprovalWorkStatus::Approved);
 
         return $input->refresh();
     }
@@ -99,7 +201,7 @@ class IndicatorContractService
         }
 
         return DB::transaction(function () use ($steward, $validated, $dependencies): IndicatorContract {
-            $contract = IndicatorContract::create([...$validated, 'contract_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'status' => IndicatorContractStatus::Draft, 'created_by_user_id' => $steward->id, 'release_context' => '2026.2']);
+            $contract = IndicatorContract::create([...$validated, 'contract_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'status' => IndicatorContractStatus::Draft, 'created_by_user_id' => $steward->id]);
             foreach ($dependencies as $dependency) {
                 if ($dependency['type'] === 'sha_account') {
                     $target = ShaAccount::query()->findOrFail($dependency['id']);
@@ -130,7 +232,15 @@ class IndicatorContractService
         if ($contract->dependencies()->count() === 0) {
             throw ValidationException::withMessages(['dependencies' => 'An indicator contract requires at least one pinned dependency.']);
         }
-        $work = ApprovalWork::create(['work_type' => 'indicator', 'owner_id' => $contract->created_by_user_id, 'country_code' => $contract->country_code, 'release_context' => $contract->release_context]);
+        $work = ApprovalWork::create([
+            'work_type' => 'indicator',
+            'owner_id' => $contract->created_by_user_id,
+            'country_code' => $contract->country_code,
+            'subject_type' => $contract->getMorphClass(),
+            'subject_id' => $contract->id,
+            'action' => 'approve:indicator',
+            'submitted_by_user_id' => $steward->id,
+        ]);
         $contract->update(['status' => IndicatorContractStatus::Review, 'approval_work_id' => $work->id, 'reviewer_user_id' => $steward->id]);
 
         return $contract->refresh();
@@ -154,6 +264,7 @@ class IndicatorContractService
             throw ValidationException::withMessages(['dependencies' => 'Every contract dependency must be an approved, Ethiopia-scoped, version-matched SHA account or reference input.']);
         }
         $contract->update(['status' => IndicatorContractStatus::Approved, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+        $this->approvalService->complete($contract->approvalWork, $approver, ApprovalWorkStatus::Approved);
 
         return $contract->refresh();
     }
@@ -195,5 +306,13 @@ class IndicatorContractService
         }
 
         return $dependency->referenceInput !== null && $dependency->referenceInput->getAttribute('country_code') === config('health_financing.instance.country_code') && $dependency->referenceInput->getRawOriginal('status') === ReferenceInputStatus::Approved->value && $dependency->referenceInput->getAttribute('version') === $dependency->version_snapshot;
+    }
+
+    /**
+     * @return Collection<int, IndicatorContractPreset>
+     */
+    private function presets(): Collection
+    {
+        return IndicatorContractPreset::query()->where('is_active', true)->orderBy('code')->get();
     }
 }

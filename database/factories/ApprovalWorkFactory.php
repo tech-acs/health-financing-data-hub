@@ -19,7 +19,9 @@ class ApprovalWorkFactory extends Factory
             'work_type' => 'package',
             'owner_id' => User::factory(),
             'country_code' => config('health_financing.instance.country_code'),
-            'release_context' => '2026.2',
+            'action' => 'approve:package',
+            'status' => 'PENDING',
+            'submitted_by_user_id' => null,
         ];
     }
 }

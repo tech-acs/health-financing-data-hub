@@ -1,5 +1,10 @@
 <?php
 
+use App\Enums\CurrencyBasis;
+use App\Enums\SourceAuthorizationOperation;
+use App\Enums\SourceFormat;
+use App\Enums\SourcePeriodType;
+
 return [
     'instance' => [
         'id' => 'ethiopia',
@@ -34,29 +39,24 @@ return [
         ],
     ],
 
-    'roles' => [
-        'approver' => [
-            'actions' => [
-                'approve:source',
-                'approve:mapping',
-                'approve:review',
-                'approve:package',
-                'approve:indicator',
-                'approve:reference',
-            ],
-        ],
+    'governance' => [
+        'allow_self_approval' => env('APP_ENV', 'production') === 'local',
+    ],
+
+    'display' => [
+        'decimal_places' => 3,
+        'currency_decimal_places' => 2,
     ],
 
     'source_authorization' => [
-        'owner_types' => ['MoF', 'MoH', 'ESS', 'ExternalReference'],
-        'operations' => ['access', 'staging', 'replay', 'review', 'transformation', 'retention', 'reuse', 'publication'],
+        'operations' => array_map(static fn (SourceAuthorizationOperation $operation): string => $operation->value, SourceAuthorizationOperation::cases()),
     ],
 
     'source_submission' => [
-        'formats' => ['CSV', 'XLSX', 'JSON', 'PDF'],
-        'period_types' => ['calendar_year', 'fiscal_year', 'quarter', 'month'],
+        'formats' => array_map(static fn (SourceFormat $format): string => $format->value, SourceFormat::cases()),
+        'period_types' => array_map(static fn (SourcePeriodType $type): string => $type->value, SourcePeriodType::cases()),
         'units' => ['ETB', 'USD', '%', 'count', 'ratio'],
-        'currency_bases' => ['current_local_currency', 'constant_local_currency', 'current_usd', 'constant_usd', 'not_applicable'],
+        'currency_bases' => array_map(static fn (CurrencyBasis $basis): string => $basis->value, CurrencyBasis::cases()),
     ],
 
     'ingestion' => [
@@ -65,6 +65,7 @@ return [
         'code_list_version' => 'ethiopia-source-codes-v1',
         'adapters' => [
             'file' => ['name' => 'generic-file', 'version' => '1.0.0'],
+            'api' => ['name' => 'api-result', 'version' => '1.0.0'],
             'external_reference' => ['name' => 'labelled-reference', 'version' => '1.0.0'],
             'manual_fallback' => ['name' => 'manual-envelope', 'version' => '1.0.0'],
             'unknown' => ['name' => 'unknown', 'version' => '0.0.0'],

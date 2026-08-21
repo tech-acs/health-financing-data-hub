@@ -14,7 +14,7 @@ return new class extends Migration
         Schema::create('indicator_contracts', function (Blueprint $table) {
             $table->id();
             $table->uuid('contract_id')->unique();
-            $table->string('country_code', 2)->index();
+            $table->string('country_code', 3)->index();
             $table->string('code', 100);
             $table->string('version', 50);
             $table->string('title', 255);
@@ -33,7 +33,6 @@ return new class extends Migration
             $table->foreignId('reviewer_user_id')->nullable()->constrained('users');
             $table->foreignId('approver_user_id')->nullable()->constrained('users');
             $table->foreignId('approval_work_id')->nullable()->constrained('approval_works');
-            $table->string('release_context', 100);
             $table->timestamp('decided_at')->nullable();
             $table->timestamp('retired_at')->nullable();
             $table->foreignId('supersedes_id')->nullable()->constrained('indicator_contracts');

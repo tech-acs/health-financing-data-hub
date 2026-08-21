@@ -38,7 +38,6 @@ class IndicatorContractFactory extends Factory
             'limitations' => ['impact' => 'Reference vintage may differ from the account period.', 'evidence_status' => 'not_assessed'],
             'status' => IndicatorContractStatus::Draft,
             'created_by_user_id' => User::factory(),
-            'release_context' => '2026.2',
         ];
     }
 }

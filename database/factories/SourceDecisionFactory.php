@@ -40,7 +40,6 @@ class SourceDecisionFactory extends Factory
             'limitations' => null,
             'dissent' => null,
             'blocked_reason' => null,
-            'release_context' => '2026.2',
             'decided_at' => null,
         ];
     }

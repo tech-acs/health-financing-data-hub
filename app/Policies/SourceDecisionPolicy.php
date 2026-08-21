@@ -38,7 +38,7 @@ class SourceDecisionPolicy
     {
         return $this->canReview($user)
             && $sourceDecision->country_code === config('health_financing.instance.country_code')
-            && ($sourceDecision->created_by_user_id === $user->id || $user->hasPermissionTo('approve:source'));
+            && ($sourceDecision->created_by_user_id === $user->id || $user->activeApprovalAssignmentFor('approve:source') !== null);
     }
 
     /**
@@ -68,6 +68,7 @@ class SourceDecisionPolicy
     private function canReview(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && $user->hasPermissionTo('review source decisions');
+            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                || $user->activeApprovalAssignmentFor('approve:source') !== null);
     }
 }

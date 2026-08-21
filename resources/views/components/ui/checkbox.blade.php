@@ -1,2 +1,3 @@
 @props(['label' => null])
-<label class="inline-flex items-center gap-2 text-sm text-foreground"><input type="checkbox" {{ $attributes->merge(['class' => 'rounded border-border text-primary focus:ring-primary']) }}> @if ($label)<span>{{ $label }}</span>@endif</label>
+@php($isRequired = $attributes->has('required') && ($attributes->has('wire:model') || $attributes->has('wire:model.live') || $attributes->has('wire:model.live.debounce.300ms')))
+<label {{ $attributes->only('class')->merge(['class' => 'inline-flex items-center gap-2 text-sm text-foreground']) }}><input type="checkbox" {{ $attributes->except(['label', 'class'])->merge(['class' => 'rounded border-border text-primary focus:ring-primary']) }}> @if ($label)<span>{{ $label }}@if ($isRequired) <span aria-hidden="true" class="text-danger">*</span><span class="sr-only">(required)</span>@endif</span>@endif</label>

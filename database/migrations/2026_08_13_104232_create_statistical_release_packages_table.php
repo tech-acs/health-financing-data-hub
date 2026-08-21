@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -35,12 +36,24 @@ return new class extends Migration
             $table->foreignId('reviewer_user_id')->nullable()->constrained('users');
             $table->foreignId('approver_user_id')->nullable()->constrained('users');
             $table->foreignId('approval_work_id')->nullable()->constrained('approval_works');
-            $table->string('release_context', 100);
             $table->timestamp('decided_at')->nullable();
             $table->text('rejection_reason')->nullable();
+            $table->foreignId('superseded_by_id')->nullable()->constrained('statistical_release_packages');
+            $table->timestamp('withdrawn_at')->nullable();
+            $table->text('withdrawal_reason')->nullable();
+            $table->json('withdrawal_scope')->nullable();
+            $table->json('affected_dependencies')->nullable();
             $table->unique(['country_code', 'reference_period', 'version']);
+            $table->index(
+                ['country_code', 'status', 'is_current', 'decided_at'],
+                'statistical_release_packages_current_release_lookup_index',
+            );
             $table->timestamps();
         });
+
+        if (in_array(DB::getDriverName(), ['pgsql', 'sqlite'], true)) {
+            DB::statement('CREATE UNIQUE INDEX statistical_release_packages_one_current_per_period ON statistical_release_packages (country_code, reference_period) WHERE is_current = true');
+        }
     }
 
     /**

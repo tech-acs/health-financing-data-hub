@@ -17,10 +17,10 @@ class SourceSubmission extends Model
     use HasFactory;
 
     protected $fillable = [
-        'submission_id', 'source_authorization_grant_id', 'source_owner_id', 'submitted_by_user_id',
+        'submission_id', 'data_source_id', 'source_authorization_grant_id', 'source_owner_id', 'submitted_by_user_id',
         'country_code', 'channel', 'status', 'publisher', 'source_name', 'source_system', 'concepts',
         'period', 'period_type', 'geography', 'grain', 'format', 'units', 'currency_basis', 'vintage',
-        'extracted_at', 'submitted_at', 'contact', 'provenance_uri', 'external_reference', 'file_path',
+        'extracted_at', 'submitted_at', 'contact', 'provenance_uri', 'external_reference', 'file_path', 'payload_content',
         'original_filename', 'checksum', 'findings', 'raw_metadata', 'corrects_submission_id', 'duplicate_of_id',
     ];
 
@@ -46,6 +46,11 @@ class SourceSubmission extends Model
     public function authorizationGrant(): BelongsTo
     {
         return $this->belongsTo(SourceAuthorizationGrant::class, 'source_authorization_grant_id');
+    }
+
+    public function dataSource(): BelongsTo
+    {
+        return $this->belongsTo(DataSource::class);
     }
 
     public function sourceOwner(): BelongsTo

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\SourceAuthorizationGrantStatus;
 use App\Enums\SourceDecisionCandidateClassification;
 use App\Enums\SourceDecisionDiscrepancyType;
@@ -77,7 +78,6 @@ class SourceDecisionService
                 'decision_notes' => $validated['decision_notes'] ?? null,
                 'limitations' => $validated['limitations'] ?? null,
                 'dissent' => $validated['dissent'] ?? null,
-                'release_context' => '2026.2',
             ]);
             foreach ($sources as $source) {
                 $assessment = $validated['assessments'][$source->id] ?? [];
@@ -103,7 +103,7 @@ class SourceDecisionService
     {
         Gate::forUser($reviewer)->authorize('update', $decision);
 
-        return DB::transaction(function () use ($decision): SourceDecision {
+        return DB::transaction(function () use ($decision, $reviewer): SourceDecision {
             $decision = SourceDecision::query()->lockForUpdate()->with('candidates')->findOrFail($decision->id);
             if ($decision->getRawOriginal('status') !== SourceDecisionStatus::Draft->value) {
                 throw ValidationException::withMessages(['decision' => 'Only draft source decisions can be submitted for review.']);
@@ -113,7 +113,10 @@ class SourceDecisionService
                 'work_type' => 'source',
                 'owner_id' => $decision->created_by_user_id,
                 'country_code' => $decision->country_code,
-                'release_context' => $decision->release_context,
+                'subject_type' => $decision->getMorphClass(),
+                'subject_id' => $decision->id,
+                'action' => 'approve:source',
+                'submitted_by_user_id' => $reviewer->id,
             ]);
             $decision->update(['status' => SourceDecisionStatus::Review, 'approval_work_id' => $work->id]);
 
@@ -167,6 +170,7 @@ class SourceDecisionService
                 'blocked_reason' => $status === SourceDecisionStatus::Blocked ? $attributes['blocked_reason'] : null,
                 'decided_at' => now(),
             ]);
+            $this->approvalService->complete($decision->approvalWork, $approver, $status === SourceDecisionStatus::Approved ? ApprovalWorkStatus::Approved : ApprovalWorkStatus::Rejected, $status === SourceDecisionStatus::Blocked ? $attributes['blocked_reason'] : null);
 
             return $decision->refresh();
         });

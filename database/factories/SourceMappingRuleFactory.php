@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Enums\SourceMappingRuleStatus;
+use App\Models\DataSource;
 use App\Models\SourceMappingRule;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -22,11 +23,12 @@ class SourceMappingRuleFactory extends Factory
     {
         return [
             'rule_id' => (string) Str::uuid(),
+            'data_source_id' => DataSource::factory()->state(['code' => 'IFMIS']),
             'country_code' => config('health_financing.instance.country_code'),
             'source_system' => 'IFMIS',
             'source_code' => 'MED-001',
             'source_label' => 'Hospital medicines',
-            'icha_dimensions' => ['health_care_function' => 'medicines'],
+            'icha_dimensions' => ['HC' => 'HC.5.1'],
             'split_ratio' => 1,
             'split_basis' => null,
             'status' => SourceMappingRuleStatus::Approved,

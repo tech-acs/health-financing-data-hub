@@ -26,6 +26,12 @@ return new class extends Migration
             $table->foreignId('approver_user_id')->nullable()->constrained('users')->restrictOnDelete();
             $table->json('source_lineage');
             $table->json('mapping_lineage');
+            $table->foreignId('approval_work_id')->nullable()->constrained()->restrictOnDelete();
+            $table->boolean('is_partial')->default(false);
+            $table->json('partial_scope')->nullable();
+            $table->text('limitations')->nullable();
+            $table->text('rejection_reason')->nullable();
+            $table->timestamp('decided_at')->nullable();
             $table->timestamps();
 
             $table->unique(['country_code', 'period', 'geography', 'grain', 'version']);

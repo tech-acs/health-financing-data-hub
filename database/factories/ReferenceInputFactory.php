@@ -40,7 +40,6 @@ class ReferenceInputFactory extends Factory
             'status' => ReferenceInputStatus::Draft,
             'version' => 'reference-v1',
             'created_by_user_id' => User::factory(),
-            'release_context' => '2026.2',
         ];
     }
 }

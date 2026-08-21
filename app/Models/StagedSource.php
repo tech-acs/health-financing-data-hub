@@ -14,7 +14,7 @@ class StagedSource extends Model
     use HasFactory;
 
     protected $fillable = [
-        'staged_source_id', 'source_submission_id', 'source_authorization_grant_id', 'source_owner_id',
+        'staged_source_id', 'data_source_id', 'source_submission_id', 'source_authorization_grant_id', 'source_ingestion_pipeline_id', 'source_ingestion_pipeline_version', 'source_owner_id',
         'country_code', 'checksum', 'byte_size', 'storage_disk', 'file_path', 'original_filename',
         'detected_mime', 'channel', 'schema_version', 'adapter_name', 'adapter_version', 'parser_version',
         'validation_version', 'code_list_version', 'cross_walk_version', 'transformation_version', 'staged_at', 'retention_terms',
@@ -42,9 +42,19 @@ class StagedSource extends Model
         return $this->belongsTo(SourceSubmission::class, 'source_submission_id');
     }
 
+    public function dataSource(): BelongsTo
+    {
+        return $this->belongsTo(DataSource::class);
+    }
+
     public function authorizationGrant(): BelongsTo
     {
         return $this->belongsTo(SourceAuthorizationGrant::class, 'source_authorization_grant_id');
+    }
+
+    public function ingestionPipeline(): BelongsTo
+    {
+        return $this->belongsTo(SourceIngestionPipeline::class, 'source_ingestion_pipeline_id');
     }
 
     public function sourceOwner(): BelongsTo
@@ -60,5 +70,11 @@ class StagedSource extends Model
     public function replays(): HasMany
     {
         return $this->hasMany(SourceReplay::class)->latest('created_at');
+    }
+
+    /** @return HasMany<SourceRow, $this> */
+    public function rows(): HasMany
+    {
+        return $this->hasMany(SourceRow::class);
     }
 }

@@ -1,0 +1,157 @@
+<?php
+
+namespace App\View\Components\Layout;
+
+use App\Models\DataSource;
+use App\Models\DisclosureClearance;
+use App\Models\IndicatorContract;
+use App\Models\ShaAccount;
+use App\Models\SimulatorRun;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceDecision;
+use App\Models\SourceIngestionPipeline;
+use App\Models\SourceMappingRule;
+use App\Models\SourceOwner;
+use App\Models\SourceOwnerType;
+use App\Models\SourceSubmission;
+use App\Models\StatisticalReleasePackage;
+use App\Services\CurrentReleaseService;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\View\Component;
+use Illuminate\View\View;
+
+class Sidebar extends Component
+{
+    public readonly ?StatisticalReleasePackage $latestPublishedRelease;
+
+    public readonly bool $canViewReleasePackages;
+
+    public readonly bool $canViewApprovalInbox;
+
+    public readonly bool $canViewGovernanceAudit;
+
+    /** @var array<int, array{label: string, items: array<int, array<string, mixed>>}> */
+    public readonly array $modules;
+
+    /** @var array<int, array{label: string, section: string, icon: string, children: array<int, array<string, mixed>>}> */
+    public readonly array $systemGroups;
+
+    public function __construct(CurrentReleaseService $currentReleaseService)
+    {
+        $this->latestPublishedRelease = $currentReleaseService->latestPublishedForInstance();
+        $this->canViewReleasePackages = Gate::allows('viewAny', StatisticalReleasePackage::class);
+        $this->canViewApprovalInbox = Gate::allows('view approval inbox');
+        $this->canViewGovernanceAudit = Gate::allows('view governance audit');
+        $this->modules = $this->modules();
+        $this->systemGroups = $this->systemGroups();
+    }
+
+    /** @return array<int, array{label: string, items: array<int, array<string, mixed>>}> */
+    private function modules(): array
+    {
+        return array_values(array_filter([
+            [
+                'label' => 'Data Ingestion',
+                'items' => array_values(array_filter([
+                    $this->item('Sources', 'workspace.sources.index', 'sources', 'sources', [
+                        $this->child('Source datasets', 'workspace.sources.index', activeRoutes: ['workspace.sources.index', 'workspace.sources.create']),
+                        $this->child('Source-of-record decisions', 'workspace.sources.decisions', activeRoutes: ['workspace.sources.decisions', 'workspace.sources.decisions.create'], visible: Gate::allows('viewAny', SourceDecision::class)),
+                    ], visible: Gate::allows('viewAny', SourceSubmission::class)),
+                ], $this->visibleItem(...))),
+            ],
+            [
+                'label' => 'Health Accounts Engine',
+                'items' => array_values(array_filter([
+                    $this->item('ICHA cross-walks', 'workspace.sources.crosswalks', 'cross-walks', 'crosswalks', [
+                        $this->child('Dataset mapping', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-workspace'], ['workspace.sources.crosswalks', 'workspace.sources.crosswalks.view']),
+                        $this->child('Cross-walk rules', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], ['workspace.sources.crosswalks.view', 'workspace.sources.crosswalks.create']),
+                        $this->child('Mapping history', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history']),
+                    ], visible: Gate::allows('viewAny', SourceMappingRule::class)),
+                    $this->item('SHA 2011 accounts', 'workspace.sha.accounts', 'statistical-accounts', 'accounts', [
+                        $this->child('Accounts', 'workspace.sha.accounts.view', ['shaView' => 'sha-accounts'], ['workspace.sha.accounts', 'workspace.sha.accounts.view', 'workspace.sha.accounts.create']),
+                        $this->child('Reconciliation checks', 'workspace.sha.accounts.view', ['shaView' => 'reconciliation-checks']),
+                        $this->child('Balancing adjustments', 'workspace.sha.accounts.view', ['shaView' => 'balancing-adjustments']),
+                        $this->child('Release-ready accounts', 'workspace.sha.accounts.view', ['shaView' => 'account-releases']),
+                    ], visible: Gate::allows('viewAny', ShaAccount::class)),
+                ], $this->visibleItem(...))),
+            ],
+            [
+                'label' => 'Analytics & Publication',
+                'items' => array_values(array_filter([
+                    $this->item('Indicators', 'workspace.analytics.indicators', 'indicators', 'indicators', [
+                        $this->child('Indicator catalogue', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create', 'workspace.analytics.indicators.references.create']),
+                        $this->child('Reference inputs', 'workspace.analytics.indicators.view', ['indicatorView' => 'reference-inputs']),
+                        $this->child('Indicator contracts', 'workspace.analytics.indicators.view', ['indicatorView' => 'contracts'], ['workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create']),
+                        $this->child('Derived indicators', 'workspace.analytics.indicators.view', ['indicatorView' => 'derived-results']),
+                    ], visible: Gate::allows('viewAny', IndicatorContract::class)),
+                    $this->item('Publication', null, 'publication', 'releases', [
+                        $this->child('Disclosure clearances', 'workspace.governance.disclosure-clearances', visible: Gate::allows('viewAny', DisclosureClearance::class)),
+                        $this->child('Release packages', 'workspace.releases.view', ['releaseView' => 'catalogue'], ['workspace.releases.index', 'workspace.releases.view', 'workspace.releases.create'], visible: $this->canViewReleasePackages),
+                        $this->child('Release scorecard', 'workspace.scorecard.view', ['scorecardView' => 'published'], ['workspace.scorecard.index', 'workspace.scorecard.view'], visible: $this->canViewReleasePackages),
+                    ], visible: Gate::allows('viewAny', DisclosureClearance::class) || $this->canViewReleasePackages),
+                ], $this->visibleItem(...))),
+            ],
+            [
+                'label' => 'Simulator',
+                'items' => array_values(array_filter([
+                    $this->item('Scenarios', 'workspace.simulator.index', 'simulator', 'simulator', [
+                        $this->child('Approved baselines', 'workspace.simulator.view', ['simulatorView' => 'baselines']),
+                        $this->child('Scenario runs', 'workspace.simulator.view', ['simulatorView' => 'runs'], ['workspace.simulator.view', 'workspace.simulator.runs.create']),
+                        $this->child('Modeled results', 'workspace.simulator.view', ['simulatorView' => 'results']),
+                    ], visible: Gate::allows('viewAny', SimulatorRun::class)),
+                ], $this->visibleItem(...))),
+            ],
+        ], fn (array $module): bool => $module['items'] !== []));
+    }
+
+    /** @return array<int, array{label: string, section: string, icon: string, children: array<int, array<string, mixed>>}> */
+    private function systemGroups(): array
+    {
+        return array_values(array_filter([
+            $this->group('Source registry', 'system-source-registry', 'sources', [
+                $this->child('Data providers', 'administration.data-providers', visible: Gate::allows('viewAny', SourceOwner::class)),
+                $this->child('Data sources', 'administration.data-sources', visible: Gate::allows('viewAny', DataSource::class)),
+                $this->child('Data provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
+            ]),
+            $this->group('Ingestion controls', 'system-ingestion-controls', 'sources', [
+                $this->child('Source authorization grants', 'administration.authorization-grants', activeRoutes: ['administration.authorization-grants', 'administration.authorization-grants.create'], visible: Gate::allows('viewAny', SourceAuthorizationGrant::class)),
+                $this->child('Ingestion pipelines', 'administration.ingestion-pipelines', visible: Gate::allows('viewAny', SourceIngestionPipeline::class)),
+            ]),
+            $this->group('Access control', 'system-access', 'governance', [
+                $this->child('Roles', 'administration.roles', visible: Gate::allows('manage roles')),
+                $this->child('Role assignment', 'administration.roles.assign', visible: Gate::allows('manage roles')),
+                $this->child('Authorization & audit', 'administration.authorization', visible: Gate::allows('manage roles')),
+            ]),
+        ], fn (array $group): bool => $group['children'] !== []));
+    }
+
+    /** @param array<int, array<string, mixed>> $children */
+    private function item(string $label, ?string $route, string $section, string $icon, array $children, bool $visible = true): array
+    {
+        $children = array_values(array_filter($children, $this->visibleItem(...)));
+
+        return compact('label', 'route', 'section', 'icon', 'children', 'visible');
+    }
+
+    /** @param array<string, string> $params @param array<int, string>|null $activeRoutes */
+    private function child(string $label, string $route, ?array $params = null, ?array $activeRoutes = null, bool $visible = true): array
+    {
+        return ['label' => $label, 'route' => $route, 'params' => $params ?? [], 'active_routes' => $activeRoutes ?? [$route], 'visible' => $visible];
+    }
+
+    /** @param array<int, array<string, mixed>> $children */
+    private function group(string $label, string $section, string $icon, array $children): array
+    {
+        return ['label' => $label, 'section' => $section, 'icon' => $icon, 'children' => array_values(array_filter($children, $this->visibleItem(...)))];
+    }
+
+    private function visibleItem(array $item): bool
+    {
+        return ($item['visible'] ?? true) && (! isset($item['children']) || $item['children'] !== []);
+    }
+
+    public function render(): View
+    {
+        return view('components.layout.sidebar');
+    }
+}

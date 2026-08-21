@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
@@ -27,7 +28,7 @@ class User extends Authenticatable
     /**
      * The attributes that are mass assignable.
      *
-     * @var array<int, string>
+     * @var list<string>
      */
     protected $fillable = [
         'name',
@@ -39,7 +40,7 @@ class User extends Authenticatable
     /**
      * The attributes that should be hidden for serialization.
      *
-     * @var array<int, string>
+     * @var list<string>
      */
     protected $hidden = [
         'password',
@@ -51,7 +52,7 @@ class User extends Authenticatable
     /**
      * The accessors to append to the model's array form.
      *
-     * @var array<int, string>
+     * @var list<string>
      */
     protected $appends = [
         'profile_photo_url',
@@ -68,5 +69,32 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    /** @return HasMany<RoleAssignment, $this> */
+    public function roleAssignments(): HasMany
+    {
+        return $this->hasMany(RoleAssignment::class);
+    }
+
+    public function activeApprovalAssignmentFor(string $action): ?RoleAssignment
+    {
+        if ($this->country_code !== config('health_financing.instance.country_code')) {
+            return null;
+        }
+
+        return $this->roleAssignments()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereNull('revoked_at')
+            ->where('effective_from', '<=', now())
+            ->where(function ($query): void {
+                $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
+            })
+            ->get()
+            ->first(function (RoleAssignment $assignment) use ($action): bool {
+                $actions = $assignment->getAttribute('actions');
+
+                return is_array($actions) && in_array($action, $actions, true);
+            });
     }
 }

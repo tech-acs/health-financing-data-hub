@@ -11,6 +11,7 @@ use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\StatisticalReleasePackageService;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function governanceAccount(string $version = 'sha-account-v1'): ShaAccount
 {
@@ -74,4 +75,34 @@ test('supersession requires a distinct approved package for the same period', fu
 
     expect(fn () => app(StatisticalReleasePackageService::class)->supersede($steward, $steward, $old, $replacement, ['reason' => 'Invalid replacement.', 'affected_scope' => ['geography' => 'national'], 'impact' => ['replacement' => true], 'affected_dependencies' => []]))
         ->toThrow(ValidationException::class);
+});
+
+test('release rejection requires a reason in the governance workspace', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    $account = governanceAccount('sha-release-review');
+    $package = app(StatisticalReleasePackageService::class)->assemble($reviewer, [
+        'reference_period' => '2024',
+        'reference_periods' => ['2024'],
+        'version' => 'release-review',
+        'scope' => ['geography' => 'national'],
+        'quality_assessment' => ['status' => 'PASS'],
+    ], [['type' => 'sha_account', 'id' => $account->id]]);
+    app(StatisticalReleasePackageService::class)->submitForReview($package, $reviewer);
+
+    expect(fn () => app(StatisticalReleasePackageService::class)->reject($package, $reviewer, ''))
+        ->toThrow(ValidationException::class);
+
+    Livewire::actingAs($reviewer)
+        ->test('pages::analytics.releases.packages.index')
+        ->set('rejectionPackageId', $package->id)
+        ->call('reject', $package->id)
+        ->assertHasErrors('rejectionReason');
+});
+
+test('release status filter options render human-readable labels', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+
+    Livewire::actingAs($reviewer)
+        ->test('pages::analytics.releases.packages.index')
+        ->assertDontSee('D R A F T');
 });

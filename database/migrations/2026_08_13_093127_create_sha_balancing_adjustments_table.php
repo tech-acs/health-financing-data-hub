@@ -26,6 +26,13 @@ return new class extends Migration
             $table->timestamp('approved_at')->nullable();
             $table->timestamps();
         });
+
+        Schema::table('sha_account_rows', function (Blueprint $table) {
+            $table->foreign('sha_balancing_adjustment_id')
+                ->references('id')
+                ->on('sha_balancing_adjustments')
+                ->restrictOnDelete();
+        });
     }
 
     /**
@@ -33,6 +40,10 @@ return new class extends Migration
      */
     public function down(): void
     {
+        Schema::table('sha_account_rows', function (Blueprint $table) {
+            $table->dropForeign(['sha_balancing_adjustment_id']);
+        });
+
         Schema::dropIfExists('sha_balancing_adjustments');
     }
 };

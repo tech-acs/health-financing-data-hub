@@ -8,6 +8,7 @@ use App\Models\SimulatorResult;
 use App\Models\SimulatorRun;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -138,6 +139,49 @@ class SimulatorRunService
             ->limit(100)
             ->get()
             ->all();
+    }
+
+    public function paginateRuns(User $user, string $search = '', string $status = 'all'): LengthAwarePaginator
+    {
+        Gate::forUser($user)->authorize('viewAny', SimulatorRun::class);
+
+        return SimulatorRun::query()
+            ->with(['package', 'result'])
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereBelongsTo($user, 'submitter')
+            ->when(trim($search) !== '', function ($query) use ($search): void {
+                $term = '%'.trim($search).'%';
+                $query->where(function ($query) use ($term): void {
+                    $query->where('run_id', 'like', $term)
+                        ->orWhere('baseline_version', 'like', $term)
+                        ->orWhere('model_version', 'like', $term);
+                });
+            })
+            ->when($status !== 'all', fn ($query) => $query->where('status', $status))
+            ->latest()
+            ->paginate(15);
+    }
+
+    /** @return array<string, int> */
+    public function runStatusCounts(User $user, string $search = ''): array
+    {
+        Gate::forUser($user)->authorize('viewAny', SimulatorRun::class);
+
+        $query = SimulatorRun::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereBelongsTo($user, 'submitter')
+            ->when(trim($search) !== '', function ($query) use ($search): void {
+                $term = '%'.trim($search).'%';
+                $query->where(function ($query) use ($term): void {
+                    $query->where('run_id', 'like', $term)
+                        ->orWhere('baseline_version', 'like', $term)
+                        ->orWhere('model_version', 'like', $term);
+                });
+            });
+
+        $counts = $query->selectRaw('status, count(*) as aggregate')->groupBy('status')->pluck('aggregate', 'status');
+
+        return ['all' => (int) $counts->sum(), ...collect(SimulatorRunStatus::cases())->mapWithKeys(fn (SimulatorRunStatus $status): array => [$status->value => (int) ($counts[$status->value] ?? 0)])->all()];
     }
 
     /** @return array<int, SimulatorResult> */

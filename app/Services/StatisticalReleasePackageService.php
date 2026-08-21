@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\DerivedIndicatorQualityStatus;
 use App\Enums\DisclosureClearanceDecision;
 use App\Enums\ShaAccountStatus;
@@ -47,6 +48,13 @@ class StatisticalReleasePackageService
             'methods' => ['nullable', 'array'],
             'adjustments' => ['nullable', 'array'],
         ])->validate();
+        if (StatisticalReleasePackage::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('reference_period', $validated['reference_period'])
+            ->where('version', $validated['version'])
+            ->exists()) {
+            throw ValidationException::withMessages(['version' => 'A release package with this version already exists for the selected reference period. Choose a new version.']);
+        }
         $this->assertPartialScope($validated);
         $resolvedItems = $this->resolveItems($items, $validated['reference_period'], $validated['scope']);
 
@@ -69,7 +77,6 @@ class StatisticalReleasePackageService
                 'status' => StatisticalReleasePackageStatus::Draft,
                 'is_current' => false,
                 'created_by_user_id' => $steward->id,
-                'release_context' => '2026.2',
             ]);
             foreach ($resolvedItems as $item) {
                 ReleasePackageItem::create(['statistical_release_package_id' => $package->id, ...$item['record']]);
@@ -88,7 +95,15 @@ class StatisticalReleasePackageService
         if ($package->items()->count() === 0) {
             throw ValidationException::withMessages(['items' => 'A release package must include at least one approved output.']);
         }
-        $work = ApprovalWork::create(['work_type' => 'package', 'owner_id' => $package->created_by_user_id, 'country_code' => $package->country_code, 'release_context' => $package->release_context]);
+        $work = ApprovalWork::create([
+            'work_type' => 'package',
+            'owner_id' => $package->created_by_user_id,
+            'country_code' => $package->country_code,
+            'subject_type' => $package->getMorphClass(),
+            'subject_id' => $package->id,
+            'action' => 'approve:package',
+            'submitted_by_user_id' => $steward->id,
+        ]);
         $package->update(['status' => StatisticalReleasePackageStatus::Review, 'approval_work_id' => $work->id, 'reviewer_user_id' => $steward->id]);
 
         return $package->refresh();
@@ -102,7 +117,7 @@ class StatisticalReleasePackageService
         $this->approvalService->check($approver, ['work_id' => $package->approval_work_id, 'action' => 'approve:package']);
 
         return DB::transaction(function () use ($package, $approver): StatisticalReleasePackage {
-            $package = StatisticalReleasePackage::query()->with(['items.shaAccount', 'items.derivedIndicator.contract'])->lockForUpdate()->findOrFail($package->id);
+            $package = StatisticalReleasePackage::query()->with(['items.shaAccount.reconciliationChecks', 'items.shaAccount.rows', 'items.derivedIndicator.contract'])->lockForUpdate()->findOrFail($package->id);
             foreach ($package->items as $item) {
                 if (! $item instanceof ReleasePackageItem || ! $this->itemIsEligible($item, $package)) {
                     throw ValidationException::withMessages(['items' => 'Every included output must remain approved, Ethiopia-scoped, and aligned to the package period and scope.']);
@@ -115,8 +130,10 @@ class StatisticalReleasePackageService
                 throw ValidationException::withMessages(['scope' => 'Partial packages must list exclusions, domain gaps, and accepted limitations.']);
             }
             $this->applyDisclosureOutcomes($package);
+            $package->update(['quality_assessment' => $this->qualityAssessment($package)]);
             DB::table($package->getTable())->where('country_code', $package->country_code)->where('reference_period', $package->reference_period)->where('is_current', true)->update(['is_current' => false, 'updated_at' => now()]);
             $package->update(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+            $this->approvalService->complete($package->approvalWork, $approver, ApprovalWorkStatus::Approved);
 
             return $package->refresh();
         });
@@ -124,11 +141,16 @@ class StatisticalReleasePackageService
 
     public function reject(StatisticalReleasePackage $package, User $approver, string $reason): StatisticalReleasePackage
     {
+        if (trim($reason) === '') {
+            throw ValidationException::withMessages(['reason' => 'A rejection reason is required.']);
+        }
+
         if ($package->getRawOriginal('status') !== StatisticalReleasePackageStatus::Review->value || $package->approval_work_id === null) {
             throw ValidationException::withMessages(['package' => 'Only packages under review can be rejected.']);
         }
         $this->approvalService->check($approver, ['work_id' => $package->approval_work_id, 'action' => 'approve:package']);
         $package->update(['status' => StatisticalReleasePackageStatus::Rejected, 'rejection_reason' => $reason, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+        $this->approvalService->complete($package->approvalWork, $approver, ApprovalWorkStatus::Rejected, $reason);
 
         return $package->refresh();
     }
@@ -235,6 +257,40 @@ class StatisticalReleasePackageService
         }
 
         return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
+    }
+
+    /**
+     * @return array{status: string, assessed_at: string, outputs: array<int, array<string, mixed>>}
+     */
+    public function qualityAssessment(StatisticalReleasePackage $package): array
+    {
+        $status = 'PASS';
+        $outputs = [];
+
+        foreach ($package->items as $item) {
+            if (! $item instanceof ReleasePackageItem) {
+                continue;
+            }
+
+            $outputStatus = 'PASS';
+
+            if ($item->output_type === 'sha_account' && $item->shaAccount instanceof ShaAccount) {
+                $latestCheck = $item->shaAccount->reconciliationChecks->sortByDesc('id')->first();
+                $outputStatus = $latestCheck?->getRawOriginal('status') === 'FAIL' ? 'FAIL' : ($item->shaAccount->is_partial ? 'PARTIAL' : 'PASS');
+                $outputs[] = ['type' => 'sha_account', 'version' => $item->shaAccount->version, 'status' => $outputStatus];
+            } elseif ($item->derivedIndicator instanceof DerivedIndicator) {
+                $outputStatus = (string) $item->derivedIndicator->getRawOriginal('quality_status');
+                $outputs[] = ['type' => 'derived_indicator', 'version' => $item->derivedIndicator->result_version, 'status' => $outputStatus];
+            }
+
+            if ($outputStatus === 'FAIL') {
+                $status = 'FAIL';
+            } elseif ($outputStatus === 'PARTIAL' && $status === 'PASS') {
+                $status = 'PARTIAL';
+            }
+        }
+
+        return ['status' => $status, 'assessed_at' => now()->toIso8601String(), 'outputs' => $outputs];
     }
 
     private function assertPartialScope(array $validated): void

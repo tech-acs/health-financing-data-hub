@@ -14,6 +14,15 @@ use Illuminate\Support\Str;
  */
 class StagedSourceFactory extends Factory
 {
+    public function configure(): static
+    {
+        return $this->afterMaking(function (StagedSource $stagedSource): void {
+            $grant = $stagedSource->authorizationGrant;
+            $stagedSource->data_source_id ??= $grant?->data_source_id;
+            $stagedSource->source_owner_id ??= $grant?->source_owner_id;
+        });
+    }
+
     /**
      * Define the model's default state.
      *

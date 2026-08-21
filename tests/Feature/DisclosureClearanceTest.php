@@ -1,11 +1,13 @@
 <?php
 
 use App\Enums\DisclosureClearanceDecision;
-use App\Livewire\DisclosureClearanceWorkspace;
 use App\Models\DerivedIndicator;
+use App\Models\DisclosureClearance;
 use App\Models\User;
 use App\Services\DisclosureClearanceService;
+use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function restrictedIndicator(): DerivedIndicator
 {
@@ -58,10 +60,52 @@ test('disclosure clearance workspace is Ethiopia scoped', function () {
 
     $this->actingAs($user)->get('/workspace/governance/disclosure-clearances')
         ->assertSuccessful()
-        ->assertSeeLivewire(DisclosureClearanceWorkspace::class)
-        ->assertSee('Disclosure clearances');
+        ->assertSee('Restricted outputs awaiting review')
+        ->assertSee('Disclosure clearances')
+        ->assertDontSee('P E N D I N G');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/governance/disclosure-clearances')
         ->assertForbidden();
+});
+
+test('disclosure assessment is scoped to the selected output', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    $indicator = restrictedIndicator();
+    $assessment = array_fill_keys([
+        're_identification', 'small_cell', 'geography', 'uniqueness', 'sensitive_group',
+        'differencing', 'package_combination', 'audience', 'source_terms',
+    ], 'LOW');
+
+    Livewire::actingAs($reviewer)
+        ->test('pages::governance.disclosure-clearances.index')
+        ->assertSet('selectedIndicatorId', null)
+        ->call('selectIndicator', $indicator->id)
+        ->assertSet('selectedIndicatorId', $indicator->id)
+        ->assertSee($indicator->code)
+        ->set('assessment', $assessment)
+        ->set('sourceTermsAllowed', true)
+        ->call('create')
+        ->assertHasNoErrors()
+        ->assertSet('selectedIndicatorId', null)
+        ->assertSee('Disclosure clearance review created.');
+});
+
+test('disclosure clearance history filters and paginates through URL state', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    DisclosureClearance::factory()
+        ->count(16)
+        ->sequence(fn (Sequence $sequence): array => [
+            'decision' => DisclosureClearanceDecision::Pending,
+            'output_type' => 'derived_indicator',
+            'output_id' => $sequence->index + 100,
+        ])
+        ->create();
+
+    Livewire::withQueryParams(['q' => 'derived_indicator', 'decision' => 'PENDING'])
+        ->actingAs($reviewer)
+        ->test('pages::governance.disclosure-clearances.index')
+        ->assertSet('search', 'derived_indicator')
+        ->assertSet('decisionFilter', 'PENDING')
+        ->assertSee('Page 1 of 2');
 });

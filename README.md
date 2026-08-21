@@ -51,7 +51,7 @@ This repository currently exposes one country-scoped application instance:
 - Requests without a country scope or with a different country scope are rejected with `422 Unprocessable Entity`.
 - Authenticated workspace requests require a user authorized for `ETH` and establish `country_scope=ETH` in the session.
 - Successful and denied workspace scope decisions are recorded in the `access_decisions` audit table.
-- Ethiopia instance administrators manage scoped roles through the Livewire Roles and permissions workspace; role changes and approval decisions are retained in `authorization_events`.
+- Ethiopia instance administrators manage scoped roles through the Livewire Access control workspace; role changes and approval decisions are retained in `authorization_events`.
 - Approval workflows call the server-side approval service directly and block self-approval for source, mapping, review, and package work.
 
 The product contract reserves explicit seams for identity and governance, source ingestion and staging, canonical SHA 2011 data, analytics and publication, and scenario storage. These seams identify future ownership boundaries; they do not yet implement statistical processing, publication workflows, or simulator behavior.

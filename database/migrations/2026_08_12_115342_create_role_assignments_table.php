@@ -23,7 +23,6 @@ return new class extends Migration
             $table->timestamp('effective_until')->nullable();
             $table->timestamp('revoked_at')->nullable();
             $table->text('reason');
-            $table->string('release_context')->nullable();
             $table->index(['user_id', 'country_code', 'role', 'revoked_at', 'effective_from']);
             $table->timestamps();
         });

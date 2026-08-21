@@ -14,7 +14,7 @@ return new class extends Migration
         Schema::create('derived_indicators', function (Blueprint $table) {
             $table->id();
             $table->uuid('derived_indicator_id')->unique();
-            $table->string('country_code', 2)->index();
+            $table->string('country_code', 3)->index();
             $table->foreignId('indicator_contract_id')->constrained();
             $table->string('contract_version', 50);
             $table->string('code', 100)->index();
@@ -27,6 +27,10 @@ return new class extends Migration
             $table->unsignedTinyInteger('display_precision')->default(2);
             $table->string('unit', 100);
             $table->string('data_type', 30);
+            $table->boolean('is_restricted')->default(false)->index();
+            $table->string('restricted_artifact_type', 50)->nullable();
+            $table->unsignedBigInteger('restricted_artifact_id')->nullable();
+            $table->index(['restricted_artifact_type', 'restricted_artifact_id']);
             $table->decimal('numerator_value', 30, 12)->nullable();
             $table->string('numerator_unit', 100)->nullable();
             $table->decimal('denominator_value', 30, 12)->nullable();

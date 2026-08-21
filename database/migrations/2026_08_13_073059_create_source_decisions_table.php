@@ -31,7 +31,6 @@ return new class extends Migration
             $table->text('limitations')->nullable();
             $table->text('dissent')->nullable();
             $table->text('blocked_reason')->nullable();
-            $table->string('release_context', 100)->nullable();
             $table->timestamp('decided_at')->nullable();
             $table->timestamps();
 

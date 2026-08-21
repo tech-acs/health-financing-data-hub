@@ -12,6 +12,7 @@ use App\Enums\SourceSubmissionStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Jobs\ProcessSimulatorRun;
 use App\Models\CanonicalShaFact;
+use App\Models\DataSource;
 use App\Models\DerivedIndicator;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
@@ -31,6 +32,7 @@ use App\Services\SimulatorRunService;
 use App\Services\SourceDecisionService;
 use App\Services\SourceSubmissionService;
 use App\Services\StatisticalReleasePackageService;
+use Database\Seeders\IndicatorContractPresetSeeder;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -74,7 +76,12 @@ function tracerSubmissionAttributes(int $grantId, string $sourceName, string $so
         'extracted_at' => '2025-01-15 12:00:00',
         'contact' => 'health-financing@example.test',
         'provenance_uri' => $provenance,
-        'value' => 10000000,
+        'payload' => json_encode(['records' => [[
+            'concept' => 'total_health_expenditure',
+            'source_code' => 'MEDICINES',
+            'source_label' => 'Hospital medicines',
+            'value' => 10000000,
+        ]]], JSON_THROW_ON_ERROR),
     ];
 }
 
@@ -98,11 +105,12 @@ function tracerDecisionAttributes(array $candidateIds): array
 }
 
 test('the Ethiopia product contract runs from authorized source to published scorecard and isolated simulator baseline', function () {
+    $this->seed(IndicatorContractPresetSeeder::class);
     Queue::fake();
     $submitter = User::factory()->create();
     $reviewer = tracerAdmin();
     $analyst = tracerAdmin();
-    $mappingReviewer = tracerAdmin();
+    $mappingReviewer = tracerApprover(['approve:mapping']);
     $approver = tracerApprover(['approve:source', 'approve:review', 'approve:reference', 'approve:indicator', 'approve:package']);
     $analyst->givePermissionTo(['view scorecard', 'export scorecard']);
 
@@ -110,16 +118,31 @@ test('the Ethiopia product contract runs from authorized source to published sco
         'status' => 'ACTIVE',
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addYear(),
-        'operations' => ['access', 'staging'],
+        'operations' => ['access', 'staging', 'transformation'],
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
     ]);
     $grant->authorizedUsers()->attach($submitter);
+    $grant->authorizedUsers()->attach($mappingReviewer);
+
+    $dhisDataSource = DataSource::factory()->create(['code' => 'DHIS2', 'name' => 'District Health Information System 2']);
+    $dhisGrant = SourceAuthorizationGrant::factory()->create([
+        'data_source_id' => $dhisDataSource->id,
+        'source_owner_id' => $dhisDataSource->source_owner_id,
+        'status' => 'ACTIVE',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addYear(),
+        'operations' => ['access', 'staging', 'transformation'],
+        'concepts' => ['total_health_expenditure'],
+        'periods' => ['2024'],
+        'geographies' => ['national'],
+    ]);
+    $dhisGrant->authorizedUsers()->attach($submitter);
 
     $sourceService = app(SourceSubmissionService::class);
     $ifmis = $sourceService->create($submitter, tracerSubmissionAttributes($grant->id, 'Ethiopia IFMIS export', 'IFMIS', 'https://example.test/ifmis'));
-    $dhis = $sourceService->create($submitter, tracerSubmissionAttributes($grant->id, 'Ethiopia DHIS2 result', 'DHIS2', 'https://example.test/dhis2'));
+    $dhis = $sourceService->create($submitter, tracerSubmissionAttributes($dhisGrant->id, 'Ethiopia DHIS2 result', 'DHIS2', 'https://example.test/dhis2'));
 
     expect($ifmis->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($dhis->status)->toBe(SourceSubmissionStatus::Staged);
@@ -144,22 +167,14 @@ test('the Ethiopia product contract runs from authorized source to published sco
     $crossWalk = app(CrossWalkService::class);
     $rule = $crossWalk->createRule($analyst, [
         'source_system' => 'IFMIS',
+        'data_source_id' => $ifmisStaged->data_source_id,
         'source_label' => 'Hospital medicines',
         'source_code' => 'MEDICINES',
         'icha_dimensions' => ['health_care_function' => 'medicines', 'expenditure_type' => 'CURRENT'],
         'split_ratio' => 1,
     ]);
     $crossWalk->approveRule($rule, $mappingReviewer);
-    $row = $crossWalk->createRow($analyst, [
-        'staged_source_id' => $ifmisStaged->id,
-        'source_code' => 'MEDICINES',
-        'source_label' => 'Hospital medicines',
-        'value' => 10000000,
-        'unit' => 'ETB',
-        'period' => '2024',
-        'geography' => 'national',
-        'grain' => 'national_total',
-    ]);
+    $row = $ifmisStaged->rows()->sole();
     $fact = $crossWalk->mapRow($row, $rule->fresh(), $mappingReviewer);
 
     expect($fact)->toBeInstanceOf(CanonicalShaFact::class)
@@ -318,7 +333,7 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
     ]);
     $grant->authorizedUsers()->attach($submitter);
     $attributes = tracerSubmissionAttributes($grant->id, 'Malformed IFMIS export', 'IFMIS', 'https://example.test/malformed');
-    $attributes['publisher'] = null;
+    $attributes['source_name'] = null;
     $quarantined = app(SourceSubmissionService::class)->create($submitter, $attributes);
 
     expect($quarantined->status)->toBe(SourceSubmissionStatus::Quarantined)

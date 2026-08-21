@@ -26,12 +26,11 @@ class RoleAssignmentFactory extends Factory
             'delegated_from_id' => null,
             'country_code' => config('health_financing.instance.country_code'),
             'role' => 'approver',
-            'actions' => config('health_financing.roles.approver.actions'),
+            'actions' => ['approve:package'],
             'effective_from' => now()->subDay(),
             'effective_until' => now()->addMonth(),
             'revoked_at' => null,
             'reason' => 'Test role assignment',
-            'release_context' => '2026.2',
         ];
     }
 }

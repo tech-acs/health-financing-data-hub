@@ -15,7 +15,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('sha_account_id')->constrained()->cascadeOnDelete();
             $table->foreignId('canonical_sha_fact_id')->nullable()->constrained()->restrictOnDelete();
-            $table->foreignId('sha_balancing_adjustment_id')->nullable()->constrained()->restrictOnDelete();
+            $table->unsignedBigInteger('sha_balancing_adjustment_id')->nullable()->unique();
             $table->string('hc', 255)->nullable();
             $table->string('hp', 255)->nullable();
             $table->string('hf', 255)->nullable();

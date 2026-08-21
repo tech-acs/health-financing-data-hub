@@ -6,7 +6,7 @@ use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaValueType;
-use App\Livewire\IndicatorContractWorkspace;
+use App\Models\DerivedIndicator;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\ReferenceInput;
@@ -15,6 +15,7 @@ use App\Models\ShaAccountRow;
 use App\Models\User;
 use App\Services\DerivedIndicatorService;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function derivedContract(): IndicatorContract
 {
@@ -62,7 +63,10 @@ test('an approved contract calculates a precise immutable derived indicator', fu
         ->and(fn () => $result->update(['value' => 1]))->toThrow(LogicException::class)
         ->and(fn () => $result->delete())->toThrow(LogicException::class);
 
-    expect(app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national')->result_version)->toBe('derived-v2');
+    $recalculated = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national');
+
+    expect($recalculated->result_version)->toBe('derived-v1')
+        ->and(DerivedIndicator::query()->where('indicator_contract_id', $contract->id)->count())->toBe(1);
 });
 
 test('derived results inherit partial and non-reported dependency quality', function () {
@@ -125,10 +129,36 @@ test('derived results are visible in the country-scoped analytics workspace', fu
 
     $this->actingAs($user)->get('/workspace/indicators/derived-results')
         ->assertSuccessful()
-        ->assertSeeLivewire(IndicatorContractWorkspace::class)
-        ->assertSee('Derived results');
+        ->assertSee('Derived indicators');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/indicators/derived-results')
         ->assertForbidden();
+});
+
+test('currency-valued derived results use the configured currency precision', function () {
+    $user = User::factory()->instanceAdministrator()->create();
+    config(['health_financing.display.currency_decimal_places' => 3]);
+    DerivedIndicator::factory()->create(['unit' => 'CURRENCY', 'display_value' => 1234.5]);
+
+    $this->actingAs($user)
+        ->get('/workspace/indicators/derived-results')
+        ->assertSuccessful()
+        ->assertSee('1,234.500 CURRENCY')
+        ->assertSee('250.000 ETB / 1,000.000 ETB');
+});
+
+test('calculation workspace marks an existing result instead of offering a duplicate calculation', function () {
+    $analyst = User::factory()->instanceAdministrator()->create();
+    $contract = derivedContract();
+    $account = derivedAccount(100);
+    $reference = derivedReference(3);
+    attachDerivedDependencies($contract, $account, $reference);
+    app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national');
+
+    Livewire::actingAs($analyst)
+        ->test('pages::analytics.indicators.contracts.index')
+        ->set('view', 'derived-results')
+        ->assertSee('Already calculated')
+        ->assertSee('derived-v1');
 });

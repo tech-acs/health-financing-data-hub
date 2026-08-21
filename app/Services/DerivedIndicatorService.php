@@ -71,11 +71,33 @@ class DerivedIndicatorService
             ? $numerator->dividedBy($denominator, 12, RoundingMode::HalfUp)->multipliedBy($calculation['multiplier'])
             : $numerator->multipliedBy($calculation['multiplier']);
         $this->assertEvidenceGatedContract($contract, $dependencies);
+        $existing = DerivedIndicator::query()
+            ->where('indicator_contract_id', $contract->id)
+            ->where('period', $period)
+            ->where('geography', $geography)
+            ->oldest('id')
+            ->first();
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
         $precision = $this->displayPrecision($contract);
         $quality = $this->quality($dependencies);
         $limitations = $this->limitations($contract, $dependencies, $quality);
 
         return DB::transaction(function () use ($analyst, $contract, $period, $geography, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
+            $existing = DerivedIndicator::query()
+                ->where('indicator_contract_id', $contract->id)
+                ->where('period', $period)
+                ->where('geography', $geography)
+                ->oldest('id')
+                ->first();
+
+            if ($existing !== null) {
+                return $existing;
+            }
+
             $resultVersion = 'derived-v'.((int) DerivedIndicator::query()
                 ->where('indicator_contract_id', $contract->id)
                 ->where('period', $period)
@@ -105,7 +127,7 @@ class DerivedIndicatorService
                 'denominator_unit' => $this->dependencyUnit($dependencies, 'denominator'),
                 'quality_status' => $quality,
                 'limitations' => $limitations,
-                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'release_context' => $contract->release_context, 'period' => $period, 'geography' => $geography, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
+                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'period' => $period, 'geography' => $geography, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
                 'dependency_manifest' => $dependencyManifest,
                 'calculation_method' => $contract->calculation_method,
                 'calculated_by_user_id' => $analyst->id,

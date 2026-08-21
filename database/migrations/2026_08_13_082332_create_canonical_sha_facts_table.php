@@ -2,7 +2,6 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -32,10 +31,8 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['country_code', 'period', 'geography', 'grain']);
+            $table->unique(['source_row_id', 'mapping_rule_id']);
         });
-
-        DB::statement("CREATE TRIGGER canonical_sha_facts_immutable_update BEFORE UPDATE ON canonical_sha_facts BEGIN SELECT RAISE(ABORT, 'Canonical SHA facts are immutable.'); END");
-        DB::statement("CREATE TRIGGER canonical_sha_facts_immutable_delete BEFORE DELETE ON canonical_sha_facts BEGIN SELECT RAISE(ABORT, 'Canonical SHA facts are immutable.'); END");
     }
 
     /**
@@ -43,8 +40,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        DB::statement('DROP TRIGGER IF EXISTS canonical_sha_facts_immutable_update');
-        DB::statement('DROP TRIGGER IF EXISTS canonical_sha_facts_immutable_delete');
         Schema::dropIfExists('canonical_sha_facts');
     }
 };

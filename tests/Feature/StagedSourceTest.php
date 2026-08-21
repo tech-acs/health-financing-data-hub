@@ -51,6 +51,7 @@ function stagedSourceAttributes(SourceAuthorizationGrant $grant, string $provena
         'extracted_at' => '2025-01-15 12:00:00',
         'contact' => 'health-financing@example.test',
         'provenance_uri' => $provenance,
+        'payload' => "concept,source_code,source_label,value\ntotal_health_expenditure,MEDICINES,Hospital medicines,10000000\n",
     ];
 }
 
@@ -76,7 +77,7 @@ test('quarantined submissions never create staged source artifacts', function ()
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
     $attributes = stagedSourceAttributes($grant);
-    $attributes['publisher'] = null;
+    $attributes['source_name'] = null;
 
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
 
@@ -90,8 +91,8 @@ test('identical payload bytes with different provenance create distinct staged s
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
-    $first = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/first'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', "year,value\n2024,1\n"));
-    $second = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/second'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', "year,value\n2024,1\n"));
+    $first = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/first'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
+    $second = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/second'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
 
     expect($first->checksum)->toBe($second->checksum)
         ->and($first->stagedSource->id)->not->toBe($second->stagedSource->id)
@@ -105,7 +106,7 @@ test('corrected submissions create linked staged source versions', function () {
     $grant = stagedSourceGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
     $invalid = stagedSourceAttributes($grant);
-    $invalid['publisher'] = null;
+    $invalid['source_name'] = null;
     $quarantined = $service->create($submitter, $invalid);
     $corrected = $service->create($submitter, stagedSourceAttributes($grant) + ['corrects_submission_id' => $quarantined->id]);
 

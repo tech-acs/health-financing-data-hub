@@ -24,6 +24,8 @@ class ShaAccountPolicy
 
     private function canReview(User $user): bool
     {
-        return $user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('review source decisions');
+        return $user->country_code === config('health_financing.instance.country_code')
+            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                || $user->activeApprovalAssignmentFor('approve:review') !== null);
     }
 }

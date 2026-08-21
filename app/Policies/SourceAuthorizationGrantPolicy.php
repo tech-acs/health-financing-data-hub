@@ -2,7 +2,9 @@
 
 namespace App\Policies;
 
+use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceOwner;
 use App\Models\User;
 
 class SourceAuthorizationGrantPolicy
@@ -72,7 +74,11 @@ class SourceAuthorizationGrantPolicy
 
     private function isEthiopiaGrant(SourceAuthorizationGrant $grant): bool
     {
+        $providerId = DataSource::query()->whereKey($grant->getAttribute('data_source_id'))->value('source_owner_id')
+            ?? $grant->getAttribute('source_owner_id');
+        $providerCountry = SourceOwner::query()->whereKey($providerId)->value('country_code');
+
         return $grant->country_code === config('health_financing.instance.country_code')
-            && $grant->sourceOwner?->getAttribute('country_code') === config('health_financing.instance.country_code');
+            && $providerCountry === config('health_financing.instance.country_code');
     }
 }

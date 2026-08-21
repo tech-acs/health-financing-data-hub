@@ -15,7 +15,7 @@ class ReferenceInput extends Model
     /** @use HasFactory<ReferenceInputFactory> */
     use HasFactory;
 
-    protected $fillable = ['reference_id', 'country_code', 'series_key', 'label', 'source_name', 'source_path', 'vintage', 'period', 'value', 'unit', 'currency_basis', 'data_type', 'checksum', 'lineage', 'approval_context', 'status', 'version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'release_context', 'approved_at', 'retired_at'];
+    protected $fillable = ['reference_id', 'country_code', 'series_key', 'label', 'source_name', 'source_path', 'vintage', 'period', 'value', 'unit', 'currency_basis', 'data_type', 'checksum', 'lineage', 'approval_context', 'status', 'version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'approved_at', 'retired_at'];
 
     protected static function booted(): void
     {
@@ -49,5 +49,10 @@ class ReferenceInput extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approver_user_id');
+    }
+
+    public function approvalWork(): BelongsTo
+    {
+        return $this->belongsTo(ApprovalWork::class);
     }
 }

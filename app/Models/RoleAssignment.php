@@ -23,7 +23,6 @@ class RoleAssignment extends Model
         'effective_until',
         'revoked_at',
         'reason',
-        'release_context',
     ];
 
     protected function casts(): array

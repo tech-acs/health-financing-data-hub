@@ -4,16 +4,21 @@ namespace App\Services;
 
 use App\Enums\SourceReplayStatus;
 use App\Models\SourceReplay;
+use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class SourceReplayService
 {
-    public function __construct(private readonly SourceAuthorizationGrantService $grantService) {}
+    public function __construct(
+        private readonly SourceAuthorizationGrantService $grantService,
+        private readonly SourcePayloadParser $payloadParser,
+    ) {}
 
     public function request(User $actor, StagedSource $stagedSource): SourceReplay
     {
@@ -37,6 +42,7 @@ class SourceReplayService
                     'concept' => $concept,
                     'period' => (string) ($metadata['period'] ?? ''),
                     'geography' => (string) ($metadata['geography'] ?? ''),
+                    'grain' => (string) ($metadata['grain'] ?? ''),
                 ]);
             }
         } catch (AuthorizationException $exception) {
@@ -46,13 +52,15 @@ class SourceReplayService
 
         if ($status === SourceReplayStatus::Pending) {
             $status = SourceReplayStatus::Running;
+            $payload = null;
             if ($stagedSource->file_path !== null) {
                 $disk = Storage::disk((string) $stagedSource->storage_disk);
                 if (! $disk->exists($stagedSource->file_path)) {
                     $status = SourceReplayStatus::Failed;
                     $failureDetails = 'The staged payload is no longer available.';
                 } else {
-                    $outputChecksum = hash('sha256', (string) $disk->get($stagedSource->file_path));
+                    $payload = (string) $disk->get($stagedSource->file_path);
+                    $outputChecksum = hash('sha256', $payload);
                     if ($outputChecksum !== $stagedSource->checksum) {
                         $status = SourceReplayStatus::Failed;
                         $failureDetails = 'The staged payload checksum no longer matches its pinned identity.';
@@ -60,7 +68,49 @@ class SourceReplayService
                     }
                 }
             } else {
-                $outputChecksum = $stagedSource->checksum;
+                $payload = (string) $stagedSource->payload_content;
+                $outputChecksum = hash('sha256', $payload);
+                if ($outputChecksum !== $stagedSource->checksum) {
+                    $status = SourceReplayStatus::Failed;
+                    $failureDetails = 'The staged payload checksum no longer matches its pinned identity.';
+                    $outputChecksum = null;
+                }
+            }
+
+            if ($status === SourceReplayStatus::Running && $stagedSource->parser_version !== config('health_financing.ingestion.parser_version')) {
+                $status = SourceReplayStatus::Failed;
+                $failureDetails = 'The pinned parser version is not available in this environment.';
+                $outputChecksum = null;
+            }
+
+            if ($status === SourceReplayStatus::Running && $payload !== null) {
+                try {
+                    $replayedRecords = $this->payloadParser->parse($payload, (string) ($metadata['format'] ?? ''), $metadata);
+                    $expectedRows = collect($replayedRecords)->map(fn (array $record): array => [
+                        'concept' => $record['concept'],
+                        'payload_locator' => $record['payload_locator'],
+                        'raw_payload' => $record['raw_payload'],
+                    ])->values()->all();
+                    $preservedRows = $stagedSource->rows()->oldest('id')->get()->map(function (SourceRow $row): array {
+                        $rawPayload = $row->getAttribute('raw_payload');
+
+                        return [
+                            'concept' => $row->concept,
+                            'payload_locator' => $row->payload_locator,
+                            'raw_payload' => is_array($rawPayload) ? $rawPayload : [],
+                        ];
+                    })->values()->all();
+
+                    if ($expectedRows !== $preservedRows) {
+                        $status = SourceReplayStatus::Failed;
+                        $failureDetails = 'The pinned parser no longer reproduces the preserved source rows.';
+                        $outputChecksum = null;
+                    }
+                } catch (ValidationException $exception) {
+                    $status = SourceReplayStatus::Failed;
+                    $failureDetails = collect($exception->errors())->flatten()->implode(' ');
+                    $outputChecksum = null;
+                }
             }
 
             if ($status === SourceReplayStatus::Running) {
@@ -84,6 +134,8 @@ class SourceReplayService
                     'code_list_version' => $stagedSource->code_list_version,
                     'cross_walk_version' => $stagedSource->cross_walk_version,
                     'transformation_version' => $stagedSource->transformation_version,
+                    'pipeline_id' => $stagedSource->source_ingestion_pipeline_id,
+                    'pipeline_version' => $stagedSource->source_ingestion_pipeline_version,
                 ],
                 'authorization_snapshot' => $authorizationSnapshot,
                 'input_checksum' => $stagedSource->checksum,

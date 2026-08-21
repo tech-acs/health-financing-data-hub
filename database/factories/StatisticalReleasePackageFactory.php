@@ -40,7 +40,6 @@ class StatisticalReleasePackageFactory extends Factory
             'status' => StatisticalReleasePackageStatus::Draft,
             'is_current' => false,
             'created_by_user_id' => User::factory(),
-            'release_context' => '2026.2',
         ];
     }
 }

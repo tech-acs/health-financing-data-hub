@@ -4,11 +4,14 @@ use App\Contracts\SimulatorRunner;
 use App\Enums\SimulatorRunStatus;
 use App\Jobs\ProcessSimulatorRun;
 use App\Models\SimulatorResult;
+use App\Models\SimulatorRun;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\SimulatorRunService;
+use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 use function Pest\Laravel\mock;
 
@@ -140,9 +143,39 @@ test('a matching completed bundle reuses the prior modeled result', function () 
 test('the simulator workspace is country and permission scoped', function () {
     $user = simulatorUser();
 
-    $this->actingAs($user)->get(route('simulator.index'))->assertSuccessful();
+    $this->actingAs($user)
+        ->get(route('workspace.simulator.index'))
+        ->assertSuccessful()
+        ->assertSee('Queuing run...')
+        ->assertDontSee('Q U E U E D');
 
     $user->revokePermissionTo('view simulator');
 
-    $this->actingAs($user)->get(route('simulator.index'))->assertForbidden();
+    $this->actingAs($user)->get(route('workspace.simulator.index'))->assertForbidden();
+});
+
+test('simulator runs filter and paginate through URL state', function () {
+    $user = simulatorUser();
+    $package = StatisticalReleasePackage::factory()->create();
+    SimulatorRun::factory()
+        ->count(16)
+        ->sequence(fn (Sequence $sequence): array => [
+            'submitted_by_user_id' => $user->id,
+            'statistical_release_package_id' => $package->id,
+            'baseline_version' => 'run-filter-'.$sequence->index,
+            'status' => SimulatorRunStatus::Queued,
+        ])
+        ->create();
+
+    Livewire::withQueryParams(['q' => 'run-filter', 'status' => 'QUEUED'])
+        ->actingAs($user)
+        ->test('pages::simulator.index')
+        ->assertSet('search', 'run-filter')
+        ->assertSet('statusFilter', 'QUEUED')
+        ->set('view', 'runs')
+        ->assertSee('Page 1 of 2');
+
+    Livewire::actingAs($user)
+        ->test('pages::simulator.index')
+        ->assertSee('Advanced configuration');
 });

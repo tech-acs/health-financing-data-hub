@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('source_mapping_rules', function (Blueprint $table) {
             $table->id();
             $table->uuid('rule_id')->unique();
+            $table->foreignId('data_source_id')->nullable()->constrained('data_sources')->nullOnDelete()->index();
             $table->string('country_code', 3)->index();
             $table->string('source_system', 255);
             $table->string('source_code', 255)->nullable();

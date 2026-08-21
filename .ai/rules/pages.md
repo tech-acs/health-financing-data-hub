@@ -1,0 +1,12 @@
+---
+paths:
+  - 'resources/views/pages/**'
+---
+
+# Pages
+
+## Use :href for URLs passed into child components from SFCs
+Passing a URL into a child component (e.g. `<x-ui.button href="...">`) from a Livewire SFC must use the bound form `:href="route(...)"`, NOT `href="{{ route(...) }}"`. The SFC's `{{ }}` escapes once and the child component's own `{{ $href }}` escapes again, so any `&` in the URL becomes `&amp;amp;` and query params are lost. Single-param links work only by accident.
+
+## Lowercase enum values before headline() for option labels
+Status/enum option labels rendered with `Str::headline()` split ALL-CAPS enum values into spaced letters (`headline('DRAFT')` → `D R A F T`). Lowercase first: `str($status->value)->lower()->headline()` → `Draft`. Option `value` attributes keep the raw uppercase value since they drive `where('status', ...)` filters.

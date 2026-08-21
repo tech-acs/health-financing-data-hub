@@ -3,7 +3,6 @@
 use App\Enums\DisclosureClearanceDecision;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
-use App\Livewire\StatisticalReleasePackageWorkspace;
 use App\Models\DerivedIndicator;
 use App\Models\RoleAssignment;
 use App\Models\ShaAccount;
@@ -13,7 +12,9 @@ use App\Models\User;
 use App\Services\DisclosureClearanceService;
 use App\Services\StatisticalReleasePackageService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function packageApprover(): User
 {
@@ -63,6 +64,7 @@ test('a steward can assemble, submit, and approve a complete immutable release p
     expect($approved->status)->toBe(StatisticalReleasePackageStatus::Approved)
         ->and($approved->is_current)->toBeTrue()
         ->and($approved->items)->toHaveCount(2)
+        ->and($approved->quality_assessment['status'])->toBe('PASS')
         ->and(fn () => $approved->update(['version' => 'changed']))->toThrow(LogicException::class);
 });
 
@@ -132,10 +134,104 @@ test('release workspace is country scoped', function () {
 
     $this->actingAs($user)->get('/workspace/releases/catalogue')
         ->assertSuccessful()
-        ->assertSeeLivewire(StatisticalReleasePackageWorkspace::class)
-        ->assertSee('Statistical release packages');
+        ->assertSee('Statistical release packages')
+        ->assertSee('Statistical release packages')
+        ->assertDontSee('Release governance')
+        ->assertDontSee('Confirm withdrawal');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/releases/catalogue')
         ->assertForbidden();
+});
+
+test('release package register filters and paginates through URL state', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    StatisticalReleasePackage::factory()
+        ->count(16)
+        ->sequence(fn (Sequence $sequence): array => [
+            'status' => StatisticalReleasePackageStatus::Draft,
+            'version' => 'release-filter-'.$sequence->index,
+        ])
+        ->create();
+
+    Livewire::withQueryParams(['q' => 'release-filter', 'status' => 'DRAFT'])
+        ->actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->assertSet('search', 'release-filter')
+        ->assertSet('statusFilter', 'DRAFT')
+        ->assertSee('Page 1 of 2');
+});
+
+test('release creation derives geography from approved account outputs', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $account = packageAccount(['geography' => 'ETH', 'grain' => 'national']);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->call('create')
+        ->assertSet('geography', 'ETH')
+        ->assertSee($account->account_id);
+});
+
+test('release creation suggests the next available version for a reference period', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    StatisticalReleasePackage::factory()->create(['reference_period' => '2024', 'version' => 'release-v1']);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->call('create')
+        ->assertSet('version', 'release-v2');
+});
+
+test('duplicate release versions produce a validation error', function () {
+    $steward = User::factory()->instanceAdministrator()->create();
+    $account = packageAccount();
+    $service = app(StatisticalReleasePackageService::class);
+    $service->assemble($steward, packageAttributes(), [['type' => 'sha_account', 'id' => $account->id]]);
+
+    expect(fn () => $service->assemble($steward, packageAttributes(), [['type' => 'sha_account', 'id' => $account->id]]))
+        ->toThrow(ValidationException::class, 'already exists for the selected reference period');
+});
+
+test('release register uses one status filter and exposes package manifests inline', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $current = StatisticalReleasePackage::factory()->create([
+        'status' => StatisticalReleasePackageStatus::Approved,
+        'is_current' => true,
+        'version' => 'release-current',
+        'dependency_manifest' => [['type' => 'sha_account', 'version' => 'sha-account-v1', 'period' => '2024', 'geography' => 'ETH']],
+    ]);
+    StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Draft, 'version' => 'release-draft']);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->set('statusFilter', 'CURRENT')
+        ->assertSet('statusFilter', 'CURRENT')
+        ->assertSee('release-current')
+        ->assertDontSee('release-draft')
+        ->assertSee('View manifest');
+
+    $this->actingAs($administrator)
+        ->get('/workspace/releases/catalogue')
+        ->assertSee('Statistical release packages')
+        ->assertDontSee('Draft packages')
+        ->assertSee('href="'.route('workspace.releases.view', ['releaseView' => 'catalogue']).'" wire:navigate aria-current="page"', false);
+});
+
+test('package governance fields open in a row-scoped modal', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->call('openWithdrawModal', $package->id)
+        ->assertSet('governanceAction', 'withdraw')
+        ->assertSet('governancePackageId', $package->id)
+        ->assertSee('Withdraw release package')
+        ->assertSee('Confirm withdrawal')
+        ->call('closeGovernanceModal')
+        ->call('openSupersedeModal', $package->id)
+        ->assertSet('governanceAction', 'supersede')
+        ->assertSee('Supersede release package')
+        ->assertSee('Replacement package');
 });

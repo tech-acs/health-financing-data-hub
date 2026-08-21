@@ -14,7 +14,7 @@ return new class extends Migration
         Schema::create('source_owners', function (Blueprint $table) {
             $table->id();
             $table->string('country_code', 3)->index();
-            $table->string('owner_type', 50);
+            $table->foreignId('source_owner_type_id')->nullable()->constrained('source_owner_types')->restrictOnDelete();
             $table->string('name');
             $table->string('contact')->nullable();
             $table->string('provenance_uri', 2048)->nullable();

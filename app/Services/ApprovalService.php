@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Models\ApprovalWork;
 use App\Models\AuthorizationEvent;
 use App\Models\RoleAssignment;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
 
 class ApprovalService
 {
@@ -16,6 +18,61 @@ class ApprovalService
      */
     public function check(User $approver, array $attributes): array
     {
+        $result = $this->evaluate($approver, $attributes);
+
+        if ($result['decision'] === 'blocked') {
+            $this->record($approver, $result['work'], $attributes, 'approval_blocked', $result['reason']);
+
+            throw new AuthorizationException($result['message']);
+        }
+
+        $this->record($approver, $result['work'], $attributes, 'approval_allowed', $result['reason'], $result['assignment']);
+
+        return ['decision' => 'allowed'];
+    }
+
+    /**
+     * Evaluate the approval gate without recording an audit event.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array{decision: 'allowed'|'blocked', reason?: string|null}
+     */
+    public function verify(User $approver, array $attributes): array
+    {
+        $result = $this->evaluate($approver, $attributes);
+
+        return [
+            'decision' => $result['decision'],
+            'reason' => $result['reason'],
+        ];
+    }
+
+    public function complete(ApprovalWork $work, User $decider, ApprovalWorkStatus $status, ?string $reason = null): ApprovalWork
+    {
+        if ($work->getRawOriginal('status') !== ApprovalWorkStatus::Pending->value) {
+            throw ValidationException::withMessages(['approval' => 'Only pending approval work can be completed.']);
+        }
+
+        if ($work->country_code !== config('health_financing.instance.country_code') || $decider->country_code !== $work->country_code) {
+            throw new AuthorizationException('Approval work is outside the configured country scope.');
+        }
+
+        $work->update([
+            'status' => $status,
+            'decided_by_user_id' => $decider->id,
+            'decided_at' => now(),
+            'decision_reason' => $reason,
+        ]);
+
+        return $work->refresh();
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @return array{decision: 'allowed'|'blocked', reason?: string|null, message: string, work: ApprovalWork, assignment: ?RoleAssignment}
+     */
+    private function evaluate(User $approver, array $attributes): array
+    {
         $work = ApprovalWork::query()
             ->whereKey($attributes['work_id'])
             ->where('country_code', config('health_financing.instance.country_code'))
@@ -24,58 +81,46 @@ class ApprovalService
         $action = $attributes['action'];
 
         if ($work->owner?->getAttribute('country_code') !== config('health_financing.instance.country_code')) {
-            $this->record($approver, $work, $attributes, 'approval_blocked', 'country_owner_mismatch');
-
-            throw new AuthorizationException('Approval work is outside the Ethiopia scope.');
+            return $this->blocked('country_owner_mismatch', 'Approval work is outside the Ethiopia scope.', $work);
         }
 
         if (! str_ends_with($action, ':'.$work->work_type)) {
-            $this->record($approver, $work, $attributes, 'approval_blocked', 'action_work_mismatch');
-
-            throw new AuthorizationException('The approval action does not match the work type.');
+            return $this->blocked('action_work_mismatch', 'The approval action does not match the work type.', $work);
         }
 
-        if ($approver->id === $subjectOwnerId) {
-            $this->record($approver, $work, $attributes, 'approval_blocked', 'self_approval');
+        $localSelfApproval = $approver->id === $subjectOwnerId && config('health_financing.governance.allow_self_approval') === true;
 
-            throw new AuthorizationException('Self-approval is not permitted.');
+        if ($approver->id === $subjectOwnerId && ! $localSelfApproval) {
+            return $this->blocked('self_approval', 'Self-approval is not permitted.', $work);
         }
 
-        $assignment = RoleAssignment::query()
-            ->where('user_id', $approver->id)
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('role', 'approver')
-            ->whereNull('revoked_at')
-            ->where('effective_from', '<=', now())
-            ->where(function ($query) {
-                $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
-            })
-            ->get()
-            ->first(function (RoleAssignment $candidate) use ($action): bool {
-                $actions = $candidate->getAttribute('actions');
-
-                return is_array($actions) && in_array($action, $actions, true);
-            });
+        $assignment = $approver->activeApprovalAssignmentFor($action);
 
         if ($assignment === null) {
-            $this->record($approver, $work, $attributes, 'approval_blocked', 'role_not_authorized');
-
-            throw new AuthorizationException('The approver role is not authorized for this action.');
+            return $this->blocked('role_not_authorized', 'The approver role is not authorized for this action.', $work);
         }
 
-        if (! $approver->hasRole($assignment->role)) {
-            $approver->assignRole($assignment->role);
-        }
+        return [
+            'decision' => 'allowed',
+            'reason' => $localSelfApproval ? 'self_approval_local' : null,
+            'message' => 'Approval is permitted.',
+            'work' => $work,
+            'assignment' => $assignment,
+        ];
+    }
 
-        if (! $approver->hasPermissionTo($action)) {
-            $this->record($approver, $work, $attributes, 'approval_blocked', 'role_not_authorized');
-
-            throw new AuthorizationException('The approver role is not authorized for this action.');
-        }
-
-        $this->record($approver, $work, $attributes, 'approval_allowed', null, $assignment);
-
-        return ['decision' => 'allowed'];
+    /**
+     * @return array{decision: 'blocked', reason: string, message: string, work: ApprovalWork, assignment: null}
+     */
+    private function blocked(string $reason, string $message, ApprovalWork $work): array
+    {
+        return [
+            'decision' => 'blocked',
+            'reason' => $reason,
+            'message' => $message,
+            'work' => $work,
+            'assignment' => null,
+        ];
     }
 
     /**
@@ -96,7 +141,7 @@ class ApprovalService
             'role_assignment_id' => $assignment?->id,
             'approval_work_id' => $work->id,
             'country_code' => config('health_financing.instance.country_code'),
-            'role' => 'approver',
+            'role' => $assignment?->role,
             'actions' => $assignment?->actions,
             'effective_from' => $assignment?->effective_from,
             'effective_until' => $assignment?->effective_until,
@@ -105,7 +150,6 @@ class ApprovalService
             'action' => $attributes['action'],
             'subject_owner_id' => $work->owner_id,
             'decision' => $eventType === 'approval_allowed' ? 'allowed' : 'blocked',
-            'release_context' => $work->release_context,
         ]);
     }
 }

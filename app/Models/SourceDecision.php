@@ -20,7 +20,7 @@ class SourceDecision extends Model
         'decision_id', 'country_code', 'concept', 'period', 'geography', 'grain', 'status',
         'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id',
         'selected_staged_source_id', 'version', 'discrepancy_type', 'decision_notes', 'limitations',
-        'dissent', 'blocked_reason', 'release_context', 'decided_at',
+        'dissent', 'blocked_reason', 'decided_at',
     ];
 
     protected static function booted(): void

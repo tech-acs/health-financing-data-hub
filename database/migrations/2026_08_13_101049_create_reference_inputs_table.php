@@ -14,7 +14,7 @@ return new class extends Migration
         Schema::create('reference_inputs', function (Blueprint $table) {
             $table->id();
             $table->uuid('reference_id')->unique();
-            $table->string('country_code', 2)->index();
+            $table->string('country_code', 3)->index();
             $table->string('series_key', 150);
             $table->string('label', 255);
             $table->string('source_name', 255);
@@ -34,7 +34,6 @@ return new class extends Migration
             $table->foreignId('reviewer_user_id')->nullable()->constrained('users');
             $table->foreignId('approver_user_id')->nullable()->constrained('users');
             $table->foreignId('approval_work_id')->nullable()->constrained('approval_works');
-            $table->string('release_context', 100);
             $table->timestamp('approved_at')->nullable();
             $table->timestamp('retired_at')->nullable();
             $table->unique(['country_code', 'series_key', 'period', 'version']);

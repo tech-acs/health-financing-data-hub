@@ -2,9 +2,13 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\SourceAuthorizationGrantEventType;
 use App\Enums\SourceAuthorizationGrantStatus;
+use App\Enums\SourceAuthorizationOperation;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
+use App\Models\ApprovalWork;
+use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
 use App\Models\SourceOwner;
@@ -18,30 +22,61 @@ use Illuminate\Validation\ValidationException;
 
 class SourceAuthorizationGrantService
 {
+    public function __construct(private readonly ApprovalService $approvalService) {}
+
     /**
      * @param  array<string, mixed>  $attributes
      */
     public function create(User $administrator, array $attributes): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('create', SourceAuthorizationGrant::class);
-        $owner = SourceOwner::findOrFail($attributes['source_owner_id']);
-        if ($owner->country_code !== config('health_financing.instance.country_code')) {
-            throw ValidationException::withMessages(['source_owner_id' => 'The source owner must belong to Ethiopia.']);
+        $validated = Validator::make($attributes, [
+            'data_source_id' => ['required', 'integer', 'exists:data_sources,id'],
+            'source_name' => ['required', 'string', 'max:255'],
+            'concepts' => ['required', 'array', 'min:1'],
+            'concepts.*' => ['required', 'string', 'max:255'],
+            'periods' => ['required', 'array', 'min:1'],
+            'periods.*' => ['required', 'string', 'max:50'],
+            'geographies' => ['required', 'array', 'min:1'],
+            'geographies.*' => ['required', 'string', 'max:100'],
+            'grains' => ['required', 'array', 'min:1'],
+            'grains.*' => ['required', 'string', 'max:100'],
+            'operations' => ['required', 'array', 'min:1'],
+            'operations.*' => ['required', Rule::enum(SourceAuthorizationOperation::class)],
+            'authorized_user_ids' => ['required', 'array', 'min:1'],
+            'authorized_user_ids.*' => ['required', 'integer'],
+            'retention_terms' => ['required', 'string', 'max:2000'],
+            'reuse_terms' => ['required', 'string', 'max:2000'],
+            'publication_terms' => ['required', 'string', 'max:2000'],
+            'revocation_contact' => ['required', 'string', 'max:255'],
+            'effective_from' => ['required', 'date'],
+            'effective_until' => ['nullable', 'date', 'after:effective_from'],
+            'evidence_uri' => ['nullable', 'url', 'max:2048'],
+            'evidence_reference' => ['nullable', 'string', 'max:255'],
+            'reason' => ['required', 'string', 'max:2000'],
+        ])->validate();
+        $dataSource = DataSource::query()->with('provider')->findOrFail($validated['data_source_id']);
+        if ($dataSource->country_code !== config('health_financing.instance.country_code') || $dataSource->status !== 'ACTIVE') {
+            throw ValidationException::withMessages(['data_source_id' => 'The data source must be an active Ethiopia data source.']);
         }
-        $authorizedUserIds = $attributes['authorized_user_ids'] ?? [];
+        if (SourceOwner::query()->whereKey($dataSource->getAttribute('source_owner_id'))->value('country_code') !== config('health_financing.instance.country_code')) {
+            throw ValidationException::withMessages(['data_source_id' => 'The data source provider must belong to Ethiopia.']);
+        }
+        $authorizedUserIds = $validated['authorized_user_ids'];
         if (User::query()->whereIn('id', $authorizedUserIds)->where('country_code', config('health_financing.instance.country_code'))->count() !== count($authorizedUserIds)) {
             throw ValidationException::withMessages(['authorized_user_ids' => 'Every authorized user must belong to Ethiopia.']);
         }
 
-        $grant = DB::transaction(function () use ($administrator, $attributes, $authorizedUserIds): SourceAuthorizationGrant {
+        $grant = DB::transaction(function () use ($administrator, $dataSource, $validated, $authorizedUserIds): SourceAuthorizationGrant {
             $grant = SourceAuthorizationGrant::create([
-                ...$attributes,
+                ...$validated,
+                'source_owner_id' => $dataSource->getAttribute('source_owner_id'),
                 'country_code' => config('health_financing.instance.country_code'),
                 'status' => SourceAuthorizationGrantStatus::Draft,
                 'created_by_user_id' => $administrator->id,
             ]);
             $grant->authorizedUsers()->sync($authorizedUserIds);
-            $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Created, null, SourceAuthorizationGrantStatus::Draft, $attributes['reason'] ?? null);
+            $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Created, null, SourceAuthorizationGrantStatus::Draft, $validated['reason']);
 
             return $grant;
         });
@@ -52,7 +87,25 @@ class SourceAuthorizationGrantService
     public function submitForReview(SourceAuthorizationGrant $grant, User $administrator): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('update', $grant);
-        $this->transition($grant, SourceAuthorizationGrantStatus::Draft, SourceAuthorizationGrantStatus::Review, $administrator, SourceAuthorizationGrantEventType::SubmittedForReview);
+        DB::transaction(function () use ($grant, $administrator): void {
+            $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
+            $this->assertStatus($grant, SourceAuthorizationGrantStatus::Draft);
+            $approvalWork = ApprovalWork::create([
+                'work_type' => 'grant',
+                'owner_id' => $grant->created_by_user_id,
+                'country_code' => $grant->country_code,
+                'subject_type' => $grant->getMorphClass(),
+                'subject_id' => $grant->id,
+                'action' => 'approve:grant',
+                'submitted_by_user_id' => $administrator->id,
+            ]);
+            $grant->update([
+                'status' => SourceAuthorizationGrantStatus::Review,
+                'reviewed_by_user_id' => $administrator->id,
+                'approval_work_id' => $approvalWork->id,
+            ]);
+            $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::SubmittedForReview, SourceAuthorizationGrantStatus::Draft, SourceAuthorizationGrantStatus::Review, null);
+        });
 
         return $grant->refresh();
     }
@@ -63,10 +116,18 @@ class SourceAuthorizationGrantService
         DB::transaction(function () use ($grant, $administrator): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
             $this->assertStatus($grant, SourceAuthorizationGrantStatus::Review);
+            if ($grant->approval_work_id === null) {
+                throw ValidationException::withMessages(['approval' => 'Grant approval work is missing.']);
+            }
             if (! filled($grant->evidence_uri) && ! filled($grant->evidence_reference)) {
                 throw ValidationException::withMessages(['evidence' => 'Source-owner evidence is required before activation.']);
             }
+            $this->approvalService->check($administrator, [
+                'work_id' => $grant->approval_work_id,
+                'action' => 'approve:grant',
+            ]);
             $grant->update(['status' => SourceAuthorizationGrantStatus::Active, 'activated_by_user_id' => $administrator->id]);
+            $this->approvalService->complete($grant->approvalWork, $administrator, ApprovalWorkStatus::Approved);
             $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Activated, SourceAuthorizationGrantStatus::Review, SourceAuthorizationGrantStatus::Active, 'Grant activated after review.');
         });
 
@@ -118,8 +179,8 @@ class SourceAuthorizationGrantService
             if ($this->statusOf($replacement) !== SourceAuthorizationGrantStatus::Draft) {
                 throw SourceAuthorizationGrantTransitionException::invalid($replacement, SourceAuthorizationGrantStatus::Draft, $this->statusOf($replacement));
             }
-            if ($replacement->source_owner_id !== $grant->source_owner_id) {
-                throw ValidationException::withMessages(['replacement_id' => 'The replacement grant must retain source ownership.']);
+            if ($replacement->getAttribute('data_source_id') !== $grant->getAttribute('data_source_id')) {
+                throw ValidationException::withMessages(['replacement_id' => 'The replacement grant must retain the same data source.']);
             }
             $grant->update(['status' => SourceAuthorizationGrantStatus::Superseded, 'superseded_by_id' => $replacement->id]);
             $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Superseded, $fromStatus, SourceAuthorizationGrantStatus::Superseded, $reason, $replacement->id);
@@ -129,7 +190,7 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, operation: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string, operation: string}  $request
      */
     public function authorize(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -138,6 +199,7 @@ class SourceAuthorizationGrantService
             'concept' => ['required', 'string', 'max:255'],
             'period' => ['required', 'string', 'max:50'],
             'geography' => ['required', 'string', 'max:100'],
+            'grain' => ['required', 'string', 'max:100'],
             'operation' => ['required', 'string', Rule::in(config('health_financing.source_authorization.operations'))],
         ])->validate();
         if ($actor->country_code !== config('health_financing.instance.country_code')) {
@@ -146,6 +208,7 @@ class SourceAuthorizationGrantService
         $concept = $request['concept'];
         $period = $request['period'];
         $geography = $request['geography'];
+        $grain = $request['grain'];
         $operation = $request['operation'];
         $grant = SourceAuthorizationGrant::query()
             ->whereKey($request['grant_id'])
@@ -161,6 +224,7 @@ class SourceAuthorizationGrantService
         $concepts = $grant?->getAttribute('concepts');
         $periods = $grant?->getAttribute('periods');
         $geographies = $grant?->getAttribute('geographies');
+        $grains = $grant?->getAttribute('grains');
         $operations = $grant?->getAttribute('operations');
 
         if ($grant === null
@@ -169,6 +233,7 @@ class SourceAuthorizationGrantService
             || ! is_array($concepts) || ! in_array($concept, $concepts, true)
             || ! is_array($periods) || ! in_array($period, $periods, true)
             || ! is_array($geographies) || ! in_array($geography, $geographies, true)
+            || ! is_array($grains) || ! in_array($grain, $grains, true)
             || ! is_array($operations) || ! in_array($operation, $operations, true)) {
             throw new AuthorizationException('No valid Ethiopia source authorization grant covers this request.');
         }
@@ -179,7 +244,7 @@ class SourceAuthorizationGrantService
     /**
      * Authorization seam for issue #25: call this before creating a staged submission.
      *
-     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
      */
     public function authorizeForStaging(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -187,11 +252,19 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
      */
     public function authorizeForReplay(User $actor, array $request): SourceAuthorizationGrant
     {
         return $this->authorize($actor, [...$request, 'operation' => 'replay']);
+    }
+
+    /**
+     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
+     */
+    public function authorizeForTransformation(User $actor, array $request): SourceAuthorizationGrant
+    {
+        return $this->authorize($actor, [...$request, 'operation' => 'transformation']);
     }
 
     private function transition(SourceAuthorizationGrant $grant, SourceAuthorizationGrantStatus $fromStatus, SourceAuthorizationGrantStatus $toStatus, User $administrator, SourceAuthorizationGrantEventType $eventType): void

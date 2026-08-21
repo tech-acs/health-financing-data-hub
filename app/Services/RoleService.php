@@ -26,7 +26,6 @@ class RoleService
             'effective_from' => $attributes['effective_from'],
             'effective_until' => $attributes['effective_until'],
             'reason' => $attributes['reason'],
-            'release_context' => $attributes['release_context'] ?? null,
         ]);
 
         $effectiveFrom = CarbonImmutable::parse((string) $assignment->getAttribute('effective_from'));
@@ -36,12 +35,12 @@ class RoleService
             $target->assignRole($assignment->role);
         }
 
-        $this->recordRoleEvent($assignment, $administrator, 'role_assigned', $assignment->reason, $assignment->release_context);
+        $this->recordRoleEvent($assignment, $administrator, 'role_assigned', $assignment->reason);
 
         return $assignment;
     }
 
-    public function delegate(User $administrator, RoleAssignment $assignment, User $target, string $reason, ?string $releaseContext): RoleAssignment
+    public function delegate(User $administrator, RoleAssignment $assignment, User $target, string $reason): RoleAssignment
     {
         abort_unless($assignment->country_code === config('health_financing.instance.country_code'), 403);
         abort_unless($target->country_code === config('health_financing.instance.country_code'), 422);
@@ -66,12 +65,11 @@ class RoleService
             'effective_from' => now(),
             'effective_until' => $assignment->effective_until,
             'reason' => $reason,
-            'release_context' => $releaseContext,
         ]);
 
         $target->assignRole($delegatedAssignment->role);
 
-        $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_delegated', $reason, $releaseContext, $target->id);
+        $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_delegated', $reason, $target->id);
 
         return $delegatedAssignment;
     }
@@ -81,17 +79,17 @@ class RoleService
         $assignment->update(['effective_until' => now()]);
         $this->syncSpatieRole($assignment);
         $this->expireDelegatedAssignments($administrator, $assignment);
-        $this->recordRoleEvent($assignment, $administrator, 'role_expired', 'Role assignment expired by administrator.', $assignment->release_context);
+        $this->recordRoleEvent($assignment, $administrator, 'role_expired', 'Role assignment expired by administrator.');
 
         return $assignment->refresh();
     }
 
-    public function revoke(User $administrator, RoleAssignment $assignment, string $reason, ?string $releaseContext): RoleAssignment
+    public function revoke(User $administrator, RoleAssignment $assignment, string $reason): RoleAssignment
     {
         $assignment->update(['revoked_at' => now()]);
         $this->syncSpatieRole($assignment);
-        $this->revokeDelegatedAssignments($administrator, $assignment, $reason, $releaseContext);
-        $this->recordRoleEvent($assignment, $administrator, 'role_revoked', $reason, $releaseContext);
+        $this->revokeDelegatedAssignments($administrator, $assignment, $reason);
+        $this->recordRoleEvent($assignment, $administrator, 'role_revoked', $reason);
 
         return $assignment->refresh();
     }
@@ -101,7 +99,6 @@ class RoleService
         User $administrator,
         string $eventType,
         string $reason,
-        ?string $releaseContext,
         ?int $targetUserId = null,
     ): void {
         AuthorizationEvent::create([
@@ -115,7 +112,6 @@ class RoleService
             'effective_from' => $assignment->effective_from,
             'effective_until' => $assignment->effective_until,
             'reason' => $reason,
-            'release_context' => $releaseContext,
         ]);
     }
 
@@ -152,20 +148,20 @@ class RoleService
             ->each(function (RoleAssignment $delegatedAssignment) use ($administrator): void {
                 $delegatedAssignment->update(['effective_until' => now()]);
                 $this->syncSpatieRole($delegatedAssignment);
-                $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_expired', 'Parent role assignment expired.', $delegatedAssignment->release_context);
+                $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_expired', 'Parent role assignment expired.');
             });
     }
 
-    private function revokeDelegatedAssignments(User $administrator, RoleAssignment $assignment, string $reason, ?string $releaseContext): void
+    private function revokeDelegatedAssignments(User $administrator, RoleAssignment $assignment, string $reason): void
     {
         RoleAssignment::query()
             ->where('delegated_from_id', $assignment->id)
             ->whereNull('revoked_at')
             ->get()
-            ->each(function (RoleAssignment $delegatedAssignment) use ($administrator, $reason, $releaseContext): void {
+            ->each(function (RoleAssignment $delegatedAssignment) use ($administrator, $reason): void {
                 $delegatedAssignment->update(['revoked_at' => now()]);
                 $this->syncSpatieRole($delegatedAssignment);
-                $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_revoked', $reason, $releaseContext);
+                $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_revoked', $reason);
             });
     }
 }

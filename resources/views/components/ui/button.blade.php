@@ -1,4 +1,4 @@
-@props(['variant' => 'primary', 'size' => 'md', 'type' => 'button'])
+@props(['variant' => 'primary', 'size' => 'md', 'type' => 'button', 'href' => null])
 
 @php
     $variants = [
@@ -7,9 +7,16 @@
         'quiet' => 'bg-transparent text-muted hover:bg-surface-muted hover:text-foreground border-transparent',
         'danger' => 'bg-danger text-white hover:bg-red-800 border-danger',
     ];
-    $sizes = ['sm' => 'px-3 py-1.5 text-xs', 'md' => 'px-4 py-2 text-sm', 'lg' => 'px-5 py-2.5 text-sm'];
+    $sizes = [
+        'compact' => 'min-h-8 whitespace-nowrap px-2.5 py-1 text-xs',
+        'sm' => 'px-3 py-1.5 text-xs',
+        'md' => 'px-4 py-2 text-sm',
+        'lg' => 'px-5 py-2.5 text-sm',
+    ];
 @endphp
 
-<button type="{{ $type }}" {{ $attributes->merge(['class' => 'inline-flex items-center justify-center gap-2 rounded-md border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 '.$variants[$variant].' '.$sizes[$size]]) }}>
+@php($tag = $href ? 'a' : 'button')
+
+<{{ $tag }} @if ($href) href="{{ $href }}" @else type="{{ $type }}" @endif {{ $attributes->merge(['class' => 'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 '.$variants[$variant].' '.$sizes[$size]]) }}>
     {{ $slot }}
-</button>
+</{{ $tag }}>

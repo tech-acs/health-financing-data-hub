@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AuthorizationEvent extends Model
 {
@@ -33,8 +34,17 @@ class AuthorizationEvent extends Model
         'action',
         'subject_owner_id',
         'decision',
-        'release_context',
     ];
+
+    public function actor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'actor_user_id');
+    }
+
+    public function target(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'target_user_id');
+    }
 
     protected function casts(): array
     {

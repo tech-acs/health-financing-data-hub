@@ -2,13 +2,14 @@
 
 use App\Enums\SourceDecisionCandidateClassification;
 use App\Enums\SourceDecisionStatus;
-use App\Livewire\SourceDecisionReview;
 use App\Models\RoleAssignment;
+use App\Models\SourceDecision;
 use App\Models\SourceDecisionCandidate;
 use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\SourceDecisionService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Livewire\Livewire;
 
 function sourceDecisionCandidates(): array
 {
@@ -50,12 +51,13 @@ test('the source decision workspace is Ethiopia scoped and index first', functio
     $user = User::factory()->instanceAdministrator()->create();
 
     $this->actingAs($user)
-        ->get('/sources/decisions')
+        ->get('/workspace/sources/decisions')
         ->assertSuccessful()
-        ->assertSeeLivewire(SourceDecisionReview::class);
+        ->assertSee('Source-of-record decisions')
+        ->assertDontSee('D R A F T');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
-        ->get('/sources/decisions')
+        ->get('/workspace/sources/decisions')
         ->assertForbidden();
 });
 
@@ -63,14 +65,14 @@ test('source navigation groups the catalogue authorization and decision workspac
     $user = User::factory()->instanceAdministrator()->create();
 
     $this->actingAs($user)
-        ->get('/sources/decisions')
+        ->get('/workspace/sources/decisions')
         ->assertSuccessful()
-        ->assertSee('Source catalogue')
-        ->assertSee('Authorization grants')
-        ->assertSee('Source decisions')
-        ->assertSee(route('sources.index'))
-        ->assertSee(route('sources.authorization'))
-        ->assertSee(route('sources.decisions'));
+        ->assertSee('Source datasets')
+        ->assertSee('Source authorization grants')
+        ->assertSee('Source-of-record decisions')
+        ->assertSee(route('workspace.sources.index'))
+        ->assertSee(route('administration.authorization-grants'))
+        ->assertSee(route('workspace.sources.decisions'));
 });
 
 test('a source decision uses approval work and retains selected and corroborating evidence', function () {
@@ -127,4 +129,54 @@ test('self approval is blocked and unresolved scope can be blocked without selec
     expect($blocked->status)->toBe(SourceDecisionStatus::Blocked)
         ->and($blocked->selected_staged_source_id)->toBeNull()
         ->and($blocked->blocked_reason)->toContain('No candidate');
+});
+
+test('the approval panel labels the source of record and excludes it from corroborating evidence', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    $approver = User::factory()->instanceAdministrator()->create();
+    $candidateIds = sourceDecisionCandidates();
+    $decisionService = app(SourceDecisionService::class);
+    $decision = $decisionService->create($reviewer, sourceDecisionAttributes($candidateIds));
+    $decisionService->submitForReview($decision, $reviewer);
+
+    Livewire::actingAs($approver)
+        ->test('pages::data-ingestion.sources.decisions.index')
+        ->assertSee('Source of record')
+        ->assertSee('Corroborating evidence')
+        ->assertSee('Approve source of record')
+        ->assertSee('Block affected scope')
+        ->set('selectedSourceId', $candidateIds[0])
+        ->assertSet('selectedSourceId', $candidateIds[0])
+        ->set('corroboratingIds', [$candidateIds[1]])
+        ->set('selectedSourceId', $candidateIds[1])
+        ->assertSet('corroboratingIds', [])
+        ->assertHasNoErrors();
+});
+
+test('decision register renders candidate currency at configured display precision', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    $candidateIds = sourceDecisionCandidates();
+    $decision = app(SourceDecisionService::class)->create($reviewer, sourceDecisionAttributes($candidateIds));
+    $decision->candidates()->first()->update(['value_snapshot' => ['value' => 2500000, 'unit' => 'ETB']]);
+
+    $this->actingAs($reviewer)
+        ->get('/workspace/sources/decisions')
+        ->assertSuccessful()
+        ->assertSee('2,500,000.00 ETB')
+        ->assertDontSee('2500000.00000000');
+});
+
+test('source decision queue filters and paginates through URL state', function () {
+    $reviewer = User::factory()->instanceAdministrator()->create();
+    SourceDecision::factory()->count(16)->create([
+        'status' => SourceDecisionStatus::Draft,
+        'concept' => 'queue-filter',
+    ]);
+
+    Livewire::withQueryParams(['q' => 'queue-filter', 'status' => 'DRAFT'])
+        ->actingAs($reviewer)
+        ->test('pages::data-ingestion.sources.decisions.index')
+        ->assertSet('search', 'queue-filter')
+        ->assertSet('statusFilter', 'DRAFT')
+        ->assertSee('Page 1 of 2');
 });

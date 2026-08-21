@@ -65,6 +65,8 @@ class DisclosureClearancePolicy
 
     private function canReview(User $user): bool
     {
-        return $user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('review disclosure clearances');
+        return $user->country_code === config('health_financing.instance.country_code')
+            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
+                || $user->activeApprovalAssignmentFor('approve:disclosure') !== null);
     }
 }

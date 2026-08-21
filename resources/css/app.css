@@ -38,6 +38,19 @@ body {
     display: none !important;
 }
 
+/* A caption counts as the first table child, so divide-y otherwise adds a phantom line above the header. */
+table.divide-y > caption + thead {
+    border-top-width: 0 !important;
+}
+
+.disclosure-clearances-page .overflow-x-auto > table.mt-5 {
+    margin-top: 0;
+}
+
+.disclosure-clearances-page .rounded-panel > .p-5 > .px-5.pt-5 {
+    padding: 0;
+}
+
 *:focus-visible {
     outline: 2px solid rgb(var(--color-primary));
     outline-offset: 2px;

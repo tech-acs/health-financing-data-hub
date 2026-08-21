@@ -5,7 +5,19 @@ use App\Models\User;
 test('login screen can be rendered', function () {
     $response = $this->get('/login');
 
-    $response->assertStatus(200);
+    $response->assertSuccessful()
+        ->assertSee('Sign in to the Data Hub')
+        ->assertSee('Continue your work across source data, SHA 2011 accounts, and governed publication.')
+        ->assertSee('Need an account?');
+});
+
+test('registration screen can be rendered', function () {
+    $response = $this->get('/register');
+
+    $response->assertSuccessful()
+        ->assertSee('Create your Data Hub account')
+        ->assertSee('Set up your account to participate in governed health-financing data work.')
+        ->assertSee('Already registered?');
 });
 
 test('users can authenticate using the login screen', function () {

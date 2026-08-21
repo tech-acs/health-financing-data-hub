@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\SourceOwner;
+use App\Models\SourceOwnerType;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -19,7 +20,7 @@ class SourceOwnerFactory extends Factory
     {
         return [
             'country_code' => config('health_financing.instance.country_code'),
-            'owner_type' => 'MoH',
+            'source_owner_type_id' => SourceOwnerType::factory(),
             'name' => 'Ministry of Health',
             'contact' => 'health-financing@example.test',
             'provenance_uri' => 'https://example.test/source-owner',

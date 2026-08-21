@@ -28,7 +28,6 @@ return new class extends Migration
             $table->string('action', 100)->nullable();
             $table->foreignId('subject_owner_id')->nullable()->constrained('users')->restrictOnDelete();
             $table->string('decision', 20)->nullable();
-            $table->string('release_context')->nullable();
             $table->timestamps();
         });
     }

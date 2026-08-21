@@ -1,11 +1,12 @@
 <?php
 
-use App\Livewire\ApprovalGate;
-use App\Livewire\RoleManagement;
 use App\Models\ApprovalWork;
 use App\Models\AuthorizationEvent;
 use App\Models\RoleAssignment;
 use App\Models\User;
+use App\Services\ApprovalService;
+use App\Services\RoleDefinitionService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Livewire;
 
 test('an instance administrator can assign an action and time scoped approver role in Livewire', function () {
@@ -13,15 +14,15 @@ test('an instance administrator can assign an action and time scoped approver ro
     $target = User::factory()->create();
 
     Livewire::actingAs($administrator)
-        ->test(RoleManagement::class)
+        ->test('pages::governance.access.roles.index')
         ->set('targetUserId', $target->id)
         ->set('actions', ['approve:source', 'approve:package'])
         ->set('effectiveFrom', now()->subDay()->toDateString())
         ->set('effectiveUntil', now()->addMonth()->toDateString())
         ->set('reason', 'Initial Ethiopia release team assignment')
-        ->set('releaseContext', '2026.2')
         ->call('assignRole')
         ->assertHasNoErrors()
+        ->assertSet('message', 'Role assignment created.')
         ->assertDispatched('role-assigned');
 
     $assignment = RoleAssignment::query()->firstOrFail();
@@ -30,8 +31,7 @@ test('an instance administrator can assign an action and time scoped approver ro
     expect($target->fresh()->hasRole('approver'))->toBeTrue()
         ->and($assignment->user_id)->toBe($target->id)
         ->and($assignment->assigned_by_user_id)->toBe($administrator->id)
-        ->and($event->event_type)->toBe('role_assigned')
-        ->and($event->release_context)->toBe('2026.2');
+        ->and($event->event_type)->toBe('role_assigned');
 });
 
 test('an administrator can delegate, expire, and revoke a role without rewriting events', function () {
@@ -51,10 +51,10 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
     $target->assignRole('approver');
 
     Livewire::actingAs($administrator)
-        ->test(RoleManagement::class)
-        ->call('delegateRole', $assignment->id, $delegate->id, 'Temporary package review delegation', '2026.2')
+        ->test('pages::governance.access.roles.index')
+        ->call('delegateRole', $assignment->id, $delegate->id, 'Temporary package review delegation')
         ->call('expireRole', $assignment->id)
-        ->call('revokeRole', $assignment->id, 'Delegation withdrawn', '2026.2');
+        ->call('revokeRole', $assignment->id, 'Delegation withdrawn');
 
     $delegationEvent = AuthorizationEvent::query()->where('event_type', 'role_delegated')->firstOrFail();
 
@@ -64,45 +64,65 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
         ->and($assignment->fresh()->revoked_at)->not->toBeNull()
         ->and($target->fresh()->hasRole('approver'))->toBeFalse()
         ->and($delegate->fresh()->hasRole('approver'))->toBeFalse()
-        ->and($delegationEvent->target_user_id)->toBe($delegate->id)
-        ->and($delegationEvent->release_context)->toBe('2026.2');
+        ->and($delegationEvent->target_user_id)->toBe($delegate->id);
 
     $otherCountryAssignment = RoleAssignment::factory()->create(['country_code' => 'UGA']);
 
     Livewire::actingAs($administrator)
-        ->test(RoleManagement::class)
+        ->test('pages::governance.access.roles.index')
         ->call('revokeRole', $otherCountryAssignment->id, 'Should be denied')
         ->assertForbidden();
 
     $expiredAssignment = RoleAssignment::factory()->create(['effective_until' => now()->subMinute()]);
 
     Livewire::actingAs($administrator)
-        ->test(RoleManagement::class)
+        ->test('pages::governance.access.roles.index')
         ->call('delegateRole', $expiredAssignment->id, $delegate->id, 'Should be denied')
         ->assertStatus(422);
 });
 
 test('non administrators cannot manage Ethiopia roles through Livewire', function () {
     Livewire::actingAs(User::factory()->create())
-        ->test(RoleManagement::class)
+        ->test('pages::governance.access.roles.index')
         ->call('assignRole')
         ->assertForbidden();
 });
 
-test('the role management workspace is reserved for instance administrators', function () {
+test('role, role assignment, and authorization and audit pages are reserved for instance administrators', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
 
     $this->actingAs($administrator)
-        ->get('/administration/roles')
+        ->get(route('administration.roles'))
         ->assertSuccessful()
-        ->assertSeeLivewire(RoleManagement::class);
+        ->assertSee('Application roles')
+        ->assertSee('Instance Administrator');
 
-    $this->actingAs(User::factory()->create())
-        ->get('/administration/roles')
+    $this->actingAs($administrator)
+        ->get(route('administration.roles.assign'))
+        ->assertSuccessful()
+        ->assertSee('Assign application role');
+
+    $this->actingAs($administrator)
+        ->get(route('administration.authorization'))
+        ->assertSuccessful()
+        ->assertSee('Authorization & audit');
+
+    $regularUser = User::factory()->create();
+
+    $this->actingAs($regularUser)
+        ->get(route('administration.roles'))
+        ->assertForbidden();
+
+    $this->actingAs($regularUser)
+        ->get(route('administration.roles.assign'))
+        ->assertForbidden();
+
+    $this->actingAs($regularUser)
+        ->get(route('administration.authorization'))
         ->assertForbidden();
 });
 
-test('the Livewire approval gate grants scoped work and blocks self approval', function () {
+test('the approval gate grants scoped work and blocks self approval', function () {
     $approver = User::factory()->create();
     $administrator = User::factory()->instanceAdministrator()->create();
     $subjectOwner = User::factory()->create();
@@ -117,19 +137,16 @@ test('the Livewire approval gate grants scoped work and blocks self approval', f
     ]);
     $approver->assignRole('approver');
 
+    $service = app(ApprovalService::class);
     $approvalWork = ApprovalWork::factory()->create(['owner_id' => $subjectOwner->id]);
 
-    Livewire::actingAs($approver)
-        ->test(ApprovalGate::class)
-        ->call('check', $approvalWork->id, 'approve:package')
-        ->assertSet('decision', 'allowed');
+    expect($service->check($approver, ['work_id' => $approvalWork->id, 'action' => 'approve:package']))
+        ->toBe(['decision' => 'allowed']);
 
     $selfOwnedWork = ApprovalWork::factory()->create(['owner_id' => $approver->id]);
 
-    Livewire::actingAs($approver)
-        ->test(ApprovalGate::class)
-        ->call('check', $selfOwnedWork->id, 'approve:package')
-        ->assertForbidden();
+    expect(fn () => $service->check($approver, ['work_id' => $selfOwnedWork->id, 'action' => 'approve:package']))
+        ->toThrow(AuthorizationException::class);
 
     $outsideScopeOwner = User::factory()->create(['country_code' => 'UGA']);
     $outsideScopeWork = ApprovalWork::factory()->create([
@@ -137,19 +154,112 @@ test('the Livewire approval gate grants scoped work and blocks self approval', f
         'country_code' => 'ETH',
     ]);
 
-    Livewire::actingAs($approver)
-        ->test(ApprovalGate::class)
-        ->call('check', $outsideScopeWork->id, 'approve:package')
-        ->assertForbidden();
+    expect(fn () => $service->check($approver, ['work_id' => $outsideScopeWork->id, 'action' => 'approve:package']))
+        ->toThrow(AuthorizationException::class);
 
-    Livewire::actingAs($approver)
-        ->test(ApprovalGate::class)
-        ->call('check', $approvalWork->id, 'approve:source')
-        ->assertForbidden();
+    expect(fn () => $service->check($approver, ['work_id' => $approvalWork->id, 'action' => 'approve:source']))
+        ->toThrow(AuthorizationException::class);
 
     $approvalEvent = AuthorizationEvent::query()->where('event_type', 'approval_allowed')->firstOrFail();
 
     expect($approvalEvent->actor_user_id)->toBe($approver->id)
         ->and($approvalEvent->target_user_id)->toBe($subjectOwner->id)
-        ->and($approvalEvent->release_context)->toBe('2026.2');
+        ->and(AuthorizationEvent::query()->where('event_type', 'approval_blocked')->count())->toBe(3);
+});
+
+test('local approval gates allow self approval when explicitly enabled', function () {
+    config(['health_financing.governance.allow_self_approval' => true]);
+
+    $approver = User::factory()->create();
+    $administrator = User::factory()->instanceAdministrator()->create();
+    RoleAssignment::factory()->create([
+        'user_id' => $approver->id,
+        'assigned_by_user_id' => $administrator->id,
+        'role' => 'approver',
+        'actions' => ['approve:package'],
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addMonth(),
+    ]);
+    $approver->assignRole('approver');
+    $selfOwnedWork = ApprovalWork::factory()->create(['owner_id' => $approver->id]);
+
+    expect(app(ApprovalService::class)->check($approver, ['work_id' => $selfOwnedWork->id, 'action' => 'approve:package']))
+        ->toBe(['decision' => 'allowed']);
+
+    expect(AuthorizationEvent::query()->where('approval_work_id', $selfOwnedWork->id)->latest('id')->value('reason'))
+        ->toBe('self_approval_local');
+});
+
+test('a custom role drives the approval gate and appears in the diagnostics', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->create();
+
+    app(RoleDefinitionService::class)->create([
+        'name' => 'package-reviewer',
+        'permissions' => ['approve:package'],
+    ]);
+
+    RoleAssignment::factory()->create([
+        'user_id' => $reviewer->id,
+        'assigned_by_user_id' => $administrator->id,
+        'role' => 'package-reviewer',
+        'actions' => ['approve:package'],
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addMonth(),
+    ]);
+    $reviewer->assignRole('package-reviewer');
+
+    $approvalWork = ApprovalWork::factory()->create();
+
+    $service = app(ApprovalService::class);
+
+    expect($service->check($reviewer, ['work_id' => $approvalWork->id, 'action' => 'approve:package']))
+        ->toBe(['decision' => 'allowed']);
+
+    expect(fn () => $service->check($reviewer, ['work_id' => $approvalWork->id, 'action' => 'approve:source']))
+        ->toThrow(AuthorizationException::class);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.roles.index')
+        ->assertSee('Package Reviewer')
+        ->assertSee('approve:package');
+});
+
+test('the assignment role select excludes the instance administrator role', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.roles.index')
+        ->assertSee('Approver')
+        ->assertDontSee('Instance Administrator');
+});
+
+test('approval workspaces require a current assignment for the matching action', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $packageApprover = User::factory()->create();
+
+    RoleAssignment::factory()->create([
+        'user_id' => $packageApprover->id,
+        'assigned_by_user_id' => $administrator->id,
+        'actions' => ['approve:package'],
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addDay(),
+    ]);
+    $packageApprover->assignRole('approver');
+
+    $this->actingAs($packageApprover)
+        ->get('/workspace/releases')
+        ->assertSuccessful();
+
+    $this->actingAs($packageApprover)
+        ->get('/workspace/sources/cross-walks')
+        ->assertForbidden();
+
+    RoleAssignment::query()
+        ->whereBelongsTo($packageApprover)
+        ->update(['effective_until' => now()->subMinute()]);
+
+    $this->actingAs($packageApprover->fresh())
+        ->get('/workspace/releases')
+        ->assertForbidden();
 });

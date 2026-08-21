@@ -1,10 +1,27 @@
 <?php
 
 return [
+    'component_locations' => [
+        resource_path('views/components'),
+        resource_path('views/livewire'),
+    ],
+    'component_namespaces' => [
+        'layouts' => resource_path('views/layouts'),
+        'pages' => resource_path('views/pages'),
+    ],
+    'component_layout' => 'layouts::app',
+    'component_placeholder' => null,
+    'make_command' => [
+        'type' => 'sfc',
+        'emoji' => true,
+        'with' => [
+            'js' => false,
+            'css' => false,
+            'test' => false,
+        ],
+    ],
     'class_namespace' => 'App\\Livewire',
     'view_path' => resource_path('views/livewire'),
-    'layout' => 'components.layouts.app',
-    'lazy_placeholder' => null,
     'temporary_file_upload' => [
         'disk' => null,
         'rules' => 'file|max:102400',

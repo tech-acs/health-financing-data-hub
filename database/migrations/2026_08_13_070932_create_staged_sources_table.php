@@ -2,7 +2,6 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -12,6 +11,9 @@ return new class extends Migration
         Schema::create('staged_sources', function (Blueprint $table) {
             $table->id();
             $table->uuid('staged_source_id')->unique();
+            $table->foreignId('data_source_id')->nullable()->constrained('data_sources')->nullOnDelete()->index();
+            $table->foreignId('source_ingestion_pipeline_id')->nullable()->constrained('source_ingestion_pipelines');
+            $table->string('source_ingestion_pipeline_version', 50)->nullable();
             $table->foreignId('source_submission_id')->unique()->constrained()->restrictOnDelete();
             $table->foreignId('source_authorization_grant_id')->constrained()->restrictOnDelete();
             $table->foreignId('source_owner_id')->constrained()->restrictOnDelete();
@@ -43,15 +45,10 @@ return new class extends Migration
             $table->index(['country_code', 'staged_at']);
             $table->index(['source_authorization_grant_id', 'staged_at']);
         });
-
-        DB::statement("CREATE TRIGGER staged_sources_immutable_update BEFORE UPDATE ON staged_sources BEGIN SELECT RAISE(ABORT, 'Staged sources are immutable.'); END");
-        DB::statement("CREATE TRIGGER staged_sources_immutable_delete BEFORE DELETE ON staged_sources BEGIN SELECT RAISE(ABORT, 'Staged sources are immutable.'); END");
     }
 
     public function down(): void
     {
-        DB::statement('DROP TRIGGER IF EXISTS staged_sources_immutable_update');
-        DB::statement('DROP TRIGGER IF EXISTS staged_sources_immutable_delete');
         Schema::dropIfExists('staged_sources');
     }
 };

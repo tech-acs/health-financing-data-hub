@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaAdjustmentStatus;
 use App\Enums\ShaCoverageStatus;
@@ -86,10 +87,10 @@ class ShaAccountService
                 ShaAccountRow::create([
                     'sha_account_id' => $account->id,
                     'canonical_sha_fact_id' => $fact->id,
-                    'hc' => $dimensions['health_care_function'] ?? null,
-                    'hp' => $dimensions['health_care_provider'] ?? null,
-                    'hf' => $dimensions['health_financing_scheme'] ?? null,
-                    'fs' => $dimensions['financing_source'] ?? null,
+                    'hc' => $this->dimensionCode($dimensions, 'HC', 'health_care_function'),
+                    'hp' => $this->dimensionCode($dimensions, 'HP', 'health_care_provider'),
+                    'hf' => $this->dimensionCode($dimensions, 'HF', 'health_financing_scheme'),
+                    'fs' => $this->dimensionCode($dimensions, 'FS', 'financing_source'),
                     'expenditure_type' => $dimensions['expenditure_type'] ?? 'CURRENT',
                     'value' => $value,
                     'unit' => $fact->unit,
@@ -131,7 +132,15 @@ class ShaAccountService
         if ($findings->where('severity', ShaQualitySeverity::Critical->value)->isNotEmpty()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings must be resolved before review.']);
         }
-        $work = ApprovalWork::create(['work_type' => 'review', 'owner_id' => $account->created_by_user_id, 'country_code' => $account->country_code, 'release_context' => $account->version]);
+        $work = ApprovalWork::create([
+            'work_type' => 'review',
+            'owner_id' => $account->created_by_user_id,
+            'country_code' => $account->country_code,
+            'subject_type' => $account->getMorphClass(),
+            'subject_id' => $account->id,
+            'action' => 'approve:review',
+            'submitted_by_user_id' => $analyst->id,
+        ]);
         $account->update(['status' => ShaAccountStatus::Review, 'approval_work_id' => $work->id, 'reviewer_user_id' => $analyst->id]);
 
         return $account->refresh();
@@ -147,6 +156,7 @@ class ShaAccountService
             throw ValidationException::withMessages(['quality' => 'Critical quality findings block approval.']);
         }
         $account->update(['status' => ShaAccountStatus::Approved, 'approver_user_id' => $approver->id, 'decided_at' => now()]);
+        $this->approvalService->complete($account->approvalWork, $approver, ApprovalWorkStatus::Approved);
 
         return $account->refresh();
     }
@@ -158,6 +168,7 @@ class ShaAccountService
         }
         $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
         $account->update(['status' => ShaAccountStatus::Rejected, 'approver_user_id' => $approver->id, 'rejection_reason' => $reason, 'decided_at' => now()]);
+        $this->approvalService->complete($account->approvalWork, $approver, ApprovalWorkStatus::Rejected, $reason);
 
         return $account->refresh();
     }
@@ -198,22 +209,35 @@ class ShaAccountService
 
     public function addAdjustment(ShaAccount $account, User $reviewer, array $attributes): ShaBalancingAdjustment
     {
+        if ($account->reconciliationChecks()->latest('id')->first()?->getRawOriginal('status') !== ShaReconciliationStatus::Fail->value) {
+            throw ValidationException::withMessages(['account' => 'Balancing adjustments are only available when the latest reconciliation check fails.']);
+        }
+
         $validated = validator($attributes, [
             'value' => ['required', 'numeric'],
             'method' => ['required', 'string', 'max:255'],
             'assumptions' => ['required', 'string', 'max:5000'],
             'reliability' => ['required', 'string', 'max:100'],
         ])->validate();
-        $work = ApprovalWork::create(['work_type' => 'review', 'owner_id' => $account->created_by_user_id, 'country_code' => $account->country_code, 'release_context' => $account->version]);
-
-        return ShaBalancingAdjustment::create([
+        $adjustment = ShaBalancingAdjustment::create([
             ...$validated,
             'sha_account_id' => $account->id,
             'status' => ShaAdjustmentStatus::Pending,
             'reviewer_user_id' => $reviewer->id,
-            'approval_work_id' => $work->id,
             'lineage' => ['account_id' => $account->account_id, 'version' => $account->version],
         ]);
+        $work = ApprovalWork::create([
+            'work_type' => 'review',
+            'owner_id' => $account->created_by_user_id,
+            'country_code' => $account->country_code,
+            'subject_type' => $adjustment->getMorphClass(),
+            'subject_id' => $adjustment->id,
+            'action' => 'approve:review',
+            'submitted_by_user_id' => $reviewer->id,
+        ]);
+        $adjustment->update(['approval_work_id' => $work->id]);
+
+        return $adjustment->refresh();
     }
 
     public function approveAdjustment(ShaBalancingAdjustment $adjustment, User $approver): ShaBalancingAdjustment
@@ -223,6 +247,7 @@ class ShaAccountService
         }
         app(ApprovalService::class)->check($approver, ['work_id' => $adjustment->approval_work_id, 'action' => 'approve:review']);
         $adjustment->update(['status' => ShaAdjustmentStatus::Approved, 'approver_user_id' => $approver->id, 'approved_at' => now()]);
+        $this->approvalService->complete($adjustment->approvalWork, $approver, ApprovalWorkStatus::Approved);
         $lineage = $adjustment->getAttribute('lineage');
         $lineage = is_array($lineage) ? $lineage : [];
         ShaAccountRow::create([
@@ -243,5 +268,10 @@ class ShaAccountService
     private function valueType(array $lineage): ShaValueType
     {
         return ShaValueType::tryFrom((string) ($lineage['value_type'] ?? '')) ?? ShaValueType::Reported;
+    }
+
+    private function dimensionCode(array $dimensions, string $shortCode, string $alias): ?string
+    {
+        return $dimensions[$shortCode] ?? $dimensions[$alias] ?? null;
     }
 }

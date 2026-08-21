@@ -36,7 +36,9 @@ class StatisticalReleasePackagePolicy
      */
     public function update(User $user, StatisticalReleasePackage $statisticalReleasePackage): bool
     {
-        return $this->canManage($user) && $statisticalReleasePackage->country_code === config('health_financing.instance.country_code') && ($statisticalReleasePackage->created_by_user_id === $user->id || $user->hasPermissionTo('approve:package'));
+        return $this->canManage($user)
+            && $statisticalReleasePackage->country_code === config('health_financing.instance.country_code')
+            && ($statisticalReleasePackage->created_by_user_id === $user->id || $user->activeApprovalAssignmentFor('approve:package') !== null);
     }
 
     public function supersede(User $user, StatisticalReleasePackage $statisticalReleasePackage): bool
@@ -75,6 +77,8 @@ class StatisticalReleasePackagePolicy
 
     private function canManage(User $user): bool
     {
-        return $user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('review release packages');
+        return $user->country_code === config('health_financing.instance.country_code')
+            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review release packages'))
+                || $user->activeApprovalAssignmentFor('approve:package') !== null);
     }
 }

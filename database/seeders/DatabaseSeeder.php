@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -15,12 +14,12 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'admin@example.com',
+        $this->call([
+            ApplicationRolesAndPermissionsSeeder::class,
+            SourceOwnerTypeSeeder::class,
+            DataSourceSeeder::class,
+            IchaCodeListSeeder::class,
+            IndicatorContractPresetSeeder::class,
         ]);
-        User::find(1)->assignRole('instance-administrator');
     }
 }

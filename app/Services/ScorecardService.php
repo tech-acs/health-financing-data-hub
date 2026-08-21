@@ -10,10 +10,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ScorecardService
 {
+    public function __construct(private readonly StatisticalReleasePackageService $packageService) {}
+
     public function packageFor(User $user, string $view): ?StatisticalReleasePackage
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view scorecard'), 403);
-        $query = StatisticalReleasePackage::query()->with(['items.derivedIndicator.contract', 'items.shaAccount'])->where('country_code', config('health_financing.instance.country_code'));
+        $query = StatisticalReleasePackage::query()->with(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows'])->where('country_code', config('health_financing.instance.country_code'));
         if ($view === 'published') {
             $query->where('status', StatisticalReleasePackageStatus::Approved->value)->where('is_current', true);
         } elseif ($view === 'review') {
@@ -22,7 +24,16 @@ class ScorecardService
             $query->where('status', StatisticalReleasePackageStatus::Draft->value);
         }
 
-        return $query->latest()->first();
+        $package = $query->latest()->first();
+
+        $qualityAssessment = $package?->getAttribute('quality_assessment');
+        $qualityAssessment = is_array($qualityAssessment) ? $qualityAssessment : [];
+
+        if ($package !== null && ($qualityAssessment['status'] ?? 'PENDING') === 'PENDING') {
+            $package->setAttribute('quality_assessment', $this->packageService->qualityAssessment($package));
+        }
+
+        return $package;
     }
 
     public function history(User $user): array

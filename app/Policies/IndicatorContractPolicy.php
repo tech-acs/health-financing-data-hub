@@ -44,7 +44,7 @@ class IndicatorContractPolicy
     {
         return $this->canManage($user)
             && $indicatorContract->country_code === config('health_financing.instance.country_code')
-            && ($indicatorContract->created_by_user_id === $user->id || $user->hasPermissionTo('approve:indicator'));
+            && ($indicatorContract->created_by_user_id === $user->id || $user->activeApprovalAssignmentFor('approve:indicator') !== null);
     }
 
     public function calculate(User $user, IndicatorContract $indicatorContract): bool
@@ -80,6 +80,8 @@ class IndicatorContractPolicy
     private function canManage(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && $user->hasPermissionTo('review indicator contracts');
+            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
+                || $user->activeApprovalAssignmentFor('approve:indicator') !== null
+                || $user->activeApprovalAssignmentFor('approve:reference') !== null);
     }
 }

@@ -17,6 +17,7 @@ return new class extends Migration
             $table->foreignId('staged_source_id')->constrained()->restrictOnDelete();
             $table->foreignId('mapping_rule_id')->nullable()->constrained('source_mapping_rules')->restrictOnDelete();
             $table->string('country_code', 3)->index();
+            $table->string('concept', 255)->index();
             $table->string('source_code', 255)->nullable();
             $table->string('source_label', 255);
             $table->decimal('value', 24, 8);
@@ -26,6 +27,7 @@ return new class extends Migration
             $table->string('grain', 100);
             $table->string('status', 20)->index();
             $table->text('unmatched_reason')->nullable();
+            $table->string('payload_locator', 255);
             $table->json('raw_payload')->nullable();
             $table->foreignId('created_by_user_id')->constrained('users')->restrictOnDelete();
             $table->timestamps();

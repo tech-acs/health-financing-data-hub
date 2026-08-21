@@ -13,7 +13,6 @@ return new class extends Migration
             $table->string('work_type', 50);
             $table->foreignId('owner_id')->constrained('users');
             $table->string('country_code', 3)->index();
-            $table->string('release_context');
             $table->timestamps();
         });
     }

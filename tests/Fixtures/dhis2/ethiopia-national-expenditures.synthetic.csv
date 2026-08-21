@@ -1,0 +1,6 @@
+concept,source_code,source_label,value,unit,period,geography,grain
+health_expenditure,EXP_SALARY,EXP Salary Expense,1400000,ETB,2024,ETH,national
+health_expenditure,EXP_DRUGS,EXP Drugs Expense,975000,ETB,2024,ETH,national
+health_expenditure,EXP_SHEETS,EXP Sheets Expense,195000,ETB,2024,ETH,national
+health_expenditure,EXP_CARS,EXP Cars Expense,265000,ETB,2024,ETH,national
+health_expenditure,EXP_SEC,EXP Security Expense,355000,ETB,2024,ETH,national

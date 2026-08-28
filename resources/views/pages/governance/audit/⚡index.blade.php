@@ -94,7 +94,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Governance'], ['label' => 'Governance audit']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Governance'], ['label' => 'Governance audit']]" />
     <x-layout.page-header eyebrow="Governance" title="Governance audit" description="Review immutable authorization and approval events for this country instance." />
 
     <div class="max-w-md"><x-data.search-input id="audit-search" wire:model.live.debounce.300ms="search" placeholder="Actor, event, action, or reason" /></div>

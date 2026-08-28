@@ -60,7 +60,6 @@ function submissionAttributes(SourceAuthorizationGrant $grant, SourceSubmissionC
         'period' => '2024',
         'period_type' => 'calendar_year',
         'geography' => 'national',
-        'grain' => 'national_total',
         'format' => 'CSV',
         'units' => 'ETB',
         'currency_basis' => 'current_local_currency',
@@ -319,7 +318,6 @@ test('the intake workspace can submit through Livewire', function () {
         ->set('concepts', 'total_health_expenditure')
         ->set('period', $attributes['period'])
         ->set('geography', $attributes['geography'])
-        ->set('grain', $attributes['grain'])
         ->set('format', $attributes['format'])
         ->set('units', $attributes['units'])
         ->set('currencyBasis', $attributes['currency_basis'])

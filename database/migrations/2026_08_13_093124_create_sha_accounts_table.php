@@ -17,7 +17,6 @@ return new class extends Migration
             $table->string('country_code', 3)->index();
             $table->string('period', 50);
             $table->string('geography', 100);
-            $table->string('grain', 100);
             $table->string('version', 50);
             $table->string('status', 20)->index();
             $table->string('method_version', 100);
@@ -34,7 +33,7 @@ return new class extends Migration
             $table->timestamp('decided_at')->nullable();
             $table->timestamps();
 
-            $table->unique(['country_code', 'period', 'geography', 'grain', 'version']);
+            $table->unique(['country_code', 'period', 'geography', 'version']);
         });
     }
 

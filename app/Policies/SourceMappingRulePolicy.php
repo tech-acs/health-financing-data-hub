@@ -12,7 +12,7 @@ class SourceMappingRulePolicy
      */
     public function viewAny(User $user): bool
     {
-        return $this->canReview($user);
+        return $this->canView($user);
     }
 
     /**
@@ -20,7 +20,7 @@ class SourceMappingRulePolicy
      */
     public function view(User $user, SourceMappingRule $sourceMappingRule): bool
     {
-        return $user->country_code === config('health_financing.instance.country_code') && $sourceMappingRule->country_code === config('health_financing.instance.country_code');
+        return $this->canView($user) && $sourceMappingRule->country_code === config('health_financing.instance.country_code');
     }
 
     /**
@@ -66,8 +66,18 @@ class SourceMappingRulePolicy
 
     private function canReview(User $user): bool
     {
+        return $this->canView($user)
+            && (
+                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review cross-walks'))
+                || $user->activeApprovalAssignmentFor('approve:mapping') !== null
+            );
+    }
+
+    private function canView(User $user): bool
+    {
         return $user->country_code === config('health_financing.instance.country_code')
-            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review cross-walks'))
+            && ($user->hasPermissionTo('view crosswalks')
+                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review cross-walks'))
                 || $user->activeApprovalAssignmentFor('approve:mapping') !== null);
     }
 }

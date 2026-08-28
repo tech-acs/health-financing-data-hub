@@ -5,6 +5,7 @@ use App\Enums\CurrencyBasis;
 use App\Enums\IndicatorContractStatus;
 use App\Enums\IndicatorPeriodicity;
 use App\Models\DerivedIndicator;
+use App\Models\AccountingRound;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractPreset;
 use App\Models\ReferenceInput;
@@ -15,6 +16,7 @@ use Illuminate\Support\Number;
 use Illuminate\View\View;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new class extends Component
@@ -26,6 +28,9 @@ new class extends Component
     public ?string $message = null;
 
     public string $calculationPeriod = '2024';
+
+    #[Url(as: 'round', except: '')]
+    public string $round = '';
 
     public string $calculationGeography = 'national';
 
@@ -268,7 +273,10 @@ new class extends Component
             return;
         }
 
-        $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography);
+        $accountingRound = $this->round !== ''
+            ? AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round)
+            : null;
+        $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography, $accountingRound);
         $this->message = 'Derived indicator calculated from approved dependencies.';
         $this->view = 'derived-results';
     }
@@ -363,7 +371,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Indicators and contracts']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Indicators and contracts']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Indicator contracts" description="Define versioned indicator evidence, formulas, denominators, quality rules, and pinned dependencies before calculating results.">
         <x-slot name="actions">
             @if ($view === 'contracts')

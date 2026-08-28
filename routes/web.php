@@ -1,10 +1,15 @@
 <?php
 
-use App\Http\Controllers\DashboardController;
-use App\Http\Middleware\EnsureEthiopiaScope;
+use App\Http\Controllers\InstallationController;
+use App\Http\Middleware\EnsureCountryScope;
+use App\Http\Middleware\EnsureInstanceConfigured;
+use App\Http\Middleware\PersistAccountingRound;
 use App\Models\DataSource;
 use App\Models\DisclosureClearance;
+use App\Models\DomainConcept;
+use App\Models\Geography;
 use App\Models\IndicatorContract;
+use App\Models\ReportingPeriod;
 use App\Models\ShaAccount;
 use App\Models\SimulatorRun;
 use App\Models\SourceAuthorizationGrant;
@@ -17,17 +22,30 @@ use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'welcome');
+Route::get('/setup', [InstallationController::class, 'create'])->name('installation.create');
+Route::post('/setup', [InstallationController::class, 'store'])->name('installation.store');
+Route::view('/', 'welcome')->middleware(EnsureInstanceConfigured::class);
 
 Route::middleware([
+    EnsureInstanceConfigured::class,
     'auth:sanctum',
     config('jetstream.auth_session'),
     'verified',
-    EnsureEthiopiaScope::class,
+    EnsureCountryScope::class,
+    PersistAccountingRound::class,
 ])->group(function () {
-    Route::get('/dashboard', DashboardController::class)->name('dashboard');
+    Route::livewire('/dashboard', 'pages::dashboard.index')->name('dashboard');
 
     Route::view('/design-system', 'design-system')->name('design-system');
+
+    Route::view('/help/sha-2011-primer', 'pages.help.sha-2011-primer')
+        ->name('help.sha-2011-primer');
+
+    Route::view('/help/how-the-data-hub-works', 'pages.help.how-the-data-hub-works')
+        ->name('help.how-the-data-hub-works');
+
+    Route::livewire('/help/icha-codes', 'pages::help.icha-codes.index')
+        ->name('help.icha-codes');
 
     Route::livewire('/workspace/sources', 'pages::data-ingestion.sources.submissions.index')
         ->can('viewAny', SourceSubmission::class)
@@ -61,6 +79,10 @@ Route::middleware([
     Route::livewire('/workspace/statistical-accounts', 'pages::health-accounts.accounts.index')
         ->can('viewAny', ShaAccount::class)
         ->name('workspace.sha.accounts');
+
+    Route::livewire('/workspace/statistical-accounts/rounds', 'pages::health-accounts.rounds.index')
+        ->can('manage accounting rounds')
+        ->name('workspace.sha.rounds');
 
     Route::livewire('/workspace/statistical-accounts/create', 'pages::health-accounts.accounts.index')
         ->can('create', ShaAccount::class)
@@ -114,10 +136,10 @@ Route::middleware([
         ->can('view governance audit')
         ->name('workspace.governance.audit');
 
-    Route::livewire('/workspace/scorecard', 'pages::analytics.scorecard.index')->name('workspace.scorecard.index');
-    Route::livewire('/workspace/scorecard/{scorecardView}', 'pages::analytics.scorecard.index')
-        ->where('scorecardView', 'published|review|working|history')
-        ->name('workspace.scorecard.view');
+    Route::livewire('/workspace/release-outputs', 'pages::analytics.releases.outputs.index')->name('workspace.release-outputs.index');
+    Route::livewire('/workspace/release-outputs/{releaseOutputView}', 'pages::analytics.releases.outputs.index')
+        ->where('releaseOutputView', 'published|review|working|history')
+        ->name('workspace.release-outputs.view');
 
     Route::livewire('/workspace/simulator', 'pages::simulator.index')
         ->can('viewAny', SimulatorRun::class)
@@ -154,6 +176,18 @@ Route::middleware([
     Route::livewire('/administration/data-provider-types', 'pages::administration.data-provider-types.index')
         ->can('viewAny', SourceOwnerType::class)
         ->name('administration.data-provider-types');
+
+    Route::livewire('/administration/domain-concepts', 'pages::administration.domain-concepts.index')
+        ->can('viewAny', DomainConcept::class)
+        ->name('administration.domain-concepts');
+
+    Route::livewire('/administration/reporting-periods', 'pages::administration.reporting-periods.index')
+        ->can('viewAny', ReportingPeriod::class)
+        ->name('administration.reporting-periods');
+
+    Route::livewire('/administration/geographies', 'pages::administration.geographies.index')
+        ->can('viewAny', Geography::class)
+        ->name('administration.geographies');
 
     Route::livewire('/administration/authorization-grants', 'pages::administration.authorization-grants.index')
         ->can('viewAny', SourceAuthorizationGrant::class)

@@ -59,10 +59,7 @@ new class extends Component
             });
 
         if ($this->view === 'awaiting') {
-            $query->where('status', ApprovalWorkStatus::Pending)
-                ->whereIn('action', $this->approvalActions())
-                ->where('owner_id', '!=', $userId)
-                ->whereNotNull('subject_type');
+            $query->awaitingFor(auth()->user());
         } elseif ($this->view === 'submitted') {
             $query->where(function ($query) use ($userId): void {
                 $query->where('owner_id', $userId)->orWhere('submitted_by_user_id', $userId);
@@ -91,29 +88,11 @@ new class extends Component
         $query = ApprovalWork::query()->where('country_code', config('health_financing.instance.country_code'));
 
         return [
-            'awaiting' => (clone $query)->where('status', ApprovalWorkStatus::Pending)->whereIn('action', $this->approvalActions())->where('owner_id', '!=', $userId)->count(),
+            'awaiting' => (clone $query)->awaitingFor(auth()->user())->count(),
             'submitted' => (clone $query)->where(fn ($query) => $query->where('owner_id', $userId)->orWhere('submitted_by_user_id', $userId))->count(),
             'completed' => (clone $query)->whereIn('status', [ApprovalWorkStatus::Approved, ApprovalWorkStatus::Rejected])->where(fn ($query) => $query->where('owner_id', $userId)->orWhere('submitted_by_user_id', $userId)->orWhere('decided_by_user_id', $userId))->count(),
             'cancelled' => (clone $query)->where('status', ApprovalWorkStatus::Cancelled)->where(fn ($query) => $query->where('owner_id', $userId)->orWhere('submitted_by_user_id', $userId))->count(),
         ];
-    }
-
-    /** @return list<string> */
-    private function approvalActions(): array
-    {
-        return auth()->user()->roleAssignments()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->whereNull('revoked_at')
-            ->where('effective_from', '<=', now())
-            ->where(function ($query): void {
-                $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
-            })
-            ->get()
-            ->flatMap(fn ($assignment): array => is_array($assignment->actions) ? $assignment->actions : [])
-            ->filter(fn (mixed $action): bool => is_string($action) && str_starts_with($action, 'approve:'))
-            ->unique()
-            ->values()
-            ->all();
     }
 
     public function subjectLabel(ApprovalWork $work): string
@@ -121,7 +100,7 @@ new class extends Component
         $subject = $work->subject;
 
         return match (true) {
-            $subject instanceof SourceAuthorizationGrant => 'Source grant: '.$subject->source_name,
+            $subject instanceof SourceAuthorizationGrant => 'Source grant: '.$subject->name,
             $subject instanceof SourceDecision => 'Source decision: '.$subject->concept.' / '.$subject->period,
             $subject instanceof ShaAccount => 'SHA account: '.$subject->version,
             $subject instanceof ShaBalancingAdjustment => 'Balancing adjustment: '.$subject->account?->version,
@@ -160,7 +139,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Governance'], ['label' => 'Approval inbox']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Governance'], ['label' => 'Approval inbox']]" />
     <x-layout.page-header eyebrow="Governance" title="Approval inbox" description="Review governed work that is awaiting your action or track decisions connected to your work." />
 
     <div class="max-w-md"><x-data.search-input id="approval-search" wire:model.live.debounce.300ms="search" placeholder="Domain, action, or submitter" /></div>

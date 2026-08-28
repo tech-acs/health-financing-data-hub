@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\RoleAssignmentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ class RoleAssignment extends Model
 {
     /** @use HasFactory<RoleAssignmentFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = [
         'user_id',

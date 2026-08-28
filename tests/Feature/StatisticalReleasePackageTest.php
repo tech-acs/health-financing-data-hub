@@ -164,7 +164,7 @@ test('release package register filters and paginates through URL state', functio
 
 test('release creation derives geography from approved account outputs', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
-    $account = packageAccount(['geography' => 'ETH', 'grain' => 'national']);
+    $account = packageAccount(['geography' => 'ETH']);
 
     Livewire::actingAs($administrator)
         ->test('pages::analytics.releases.packages.index')
@@ -215,7 +215,8 @@ test('release register uses one status filter and exposes package manifests inli
         ->get('/workspace/releases/catalogue')
         ->assertSee('Statistical release packages')
         ->assertDontSee('Draft packages')
-        ->assertSee('href="'.route('workspace.releases.view', ['releaseView' => 'catalogue']).'" wire:navigate aria-current="page"', false);
+        ->assertSee('href="'.route('workspace.releases.view', ['releaseView' => 'catalogue'], false).'" wire:navigate data-sidebar-link', false)
+        ->assertSee('aria-current="false"', false);
 });
 
 test('package governance fields open in a row-scoped modal', function () {

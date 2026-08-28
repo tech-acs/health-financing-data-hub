@@ -20,7 +20,6 @@ return new class extends Migration
             $table->json('concepts');
             $table->json('periods');
             $table->json('geographies');
-            $table->json('grains');
             $table->json('operations');
             $table->text('retention_terms');
             $table->text('reuse_terms');

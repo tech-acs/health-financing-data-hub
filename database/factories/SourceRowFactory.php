@@ -33,7 +33,6 @@ class SourceRowFactory extends Factory
             'unit' => 'ETB',
             'period' => '2024',
             'geography' => 'national',
-            'grain' => 'national_total',
             'status' => SourceRowStatus::Unmapped,
             'unmatched_reason' => null,
             'payload_locator' => '/records/0',

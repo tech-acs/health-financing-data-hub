@@ -29,6 +29,12 @@ it('reserves right padding on x-ui.select for the native chevron', function () {
     expect(elementClass($html, 'select'))->toContain('pl-3')->toContain('pr-10')->not->toContain('px-3');
 });
 
+it('allows x-ui.select to use a smaller control text size', function () {
+    $html = (string) $this->blade('<x-ui.select text-size="xs" label="Status" name="status"><option value="all">All</option></x-ui.select>');
+
+    expect(elementClass($html, 'select'))->toContain('text-xs')->not->toContain('text-sm');
+});
+
 it('applies the caller class to the x-ui.textarea wrapper, not the control', function () {
     $html = (string) $this->blade('<x-ui.textarea class="md:col-span-2" label="Definition" name="definition" />');
 
@@ -103,6 +109,14 @@ it('marks required product fields visibly and accessibly', function () {
         expect($html)->toContain('aria-hidden="true" class="text-danger">*</span>')
             ->toContain('<span class="sr-only">(required)</span>');
     }
+});
+
+it('supports modified wire model bindings on input fields', function () {
+    $input = (string) $this->blade('<x-ui.input label="Name" wire:model.live.blur="name" required />');
+
+    expect($input)
+        ->toContain('wire:model.live.blur="name"')
+        ->toContain('aria-hidden="true" class="text-danger">*</span>');
 });
 
 it('does not add product markers to Jetstream authentication fields', function () {

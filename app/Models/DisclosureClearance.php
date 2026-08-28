@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\DisclosureClearanceDecision;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\DisclosureClearanceFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,8 @@ class DisclosureClearance extends Model
 {
     /** @use HasFactory<DisclosureClearanceFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['clearance_id', 'country_code', 'artifact_type', 'artifact_id', 'output_type', 'output_id', 'statistical_release_package_id', 'audience', 'assessment', 'source_terms', 'decision', 'transformation', 'limitations', 'reviewer_user_id', 'reviewed_at', 're_review_at', 'manifest_linkage'];
 

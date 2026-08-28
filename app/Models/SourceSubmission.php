@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceSubmissionFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -16,10 +17,12 @@ class SourceSubmission extends Model
     /** @use HasFactory<SourceSubmissionFactory> */
     use HasFactory;
 
+    use HasInstanceScope;
+
     protected $fillable = [
         'submission_id', 'data_source_id', 'source_authorization_grant_id', 'source_owner_id', 'submitted_by_user_id',
         'country_code', 'channel', 'status', 'publisher', 'source_name', 'source_system', 'concepts',
-        'period', 'period_type', 'geography', 'grain', 'format', 'units', 'currency_basis', 'vintage',
+        'period', 'period_type', 'geography', 'format', 'units', 'currency_basis', 'vintage',
         'extracted_at', 'submitted_at', 'contact', 'provenance_uri', 'external_reference', 'file_path', 'payload_content',
         'original_filename', 'checksum', 'findings', 'raw_metadata', 'corrects_submission_id', 'duplicate_of_id',
     ];

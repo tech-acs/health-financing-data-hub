@@ -19,6 +19,9 @@ new class extends Component
     #[Url(as: 'q', except: '')]
     public string $search = '';
 
+    #[Url(as: 'round', except: '')]
+    public string $round = '';
+
     #[Url(as: 'status', except: 'all')]
     public string $statusFilter = 'all';
 
@@ -139,6 +142,7 @@ new class extends Component
             'scope' => ['geography' => $this->geography], 'is_partial' => $this->isPartial,
             'excluded_outputs' => $this->parseLines($this->excludedOutputs), 'domain_gaps' => $this->parseLines($this->domainGaps),
             'limitations' => $this->parseLines($this->limitations), 'quality_assessment' => ['status' => 'PENDING'],
+            'accounting_round_id' => $this->round !== '' ? (int) $this->round : null,
         ], $items);
         $this->message = 'Draft statistical release package assembled.';
         $this->view = 'catalogue';
@@ -226,6 +230,7 @@ new class extends Component
         $packageQuery = StatisticalReleasePackage::query()
             ->with('items')
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
             ->when(trim($this->search) !== '', function ($query): void {
                 $search = '%'.trim($this->search).'%';
                 $query->where(function ($query) use ($search): void {
@@ -357,7 +362,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Release packages']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Release packages']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Statistical release packages" description="Assemble immutable country-period packages from approved accounts, derived indicators, quality findings, and release governance.">
         <x-slot name="actions"><x-ui.button href="{{ route('workspace.releases.create') }}"><x-ui.icon name="plus" size="4" /> Add package</x-ui.button></x-slot>
     </x-layout.page-header>

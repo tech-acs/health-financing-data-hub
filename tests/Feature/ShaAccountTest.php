@@ -23,13 +23,13 @@ function shaAnalyst(): User
 function shaFactsForAccount(): void
 {
     CanonicalShaFact::factory()->create([
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'period' => '2024', 'geography' => 'national',
         'value' => 10000000, 'icha_dimensions' => ['health_care_function' => 'HC.1', 'expenditure_type' => 'CURRENT'],
         'lineage' => ['value_type' => 'REPORTED'],
     ]);
     CanonicalShaFact::factory()->create([
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
-        'value' => 2500000, 'icha_dimensions' => ['health_care_provider' => 'HP.1', 'expenditure_type' => 'CAPITAL'],
+        'period' => '2024', 'geography' => 'national',
+        'value' => 2500000, 'expenditure_type' => 'CAPITAL', 'icha_dimensions' => ['health_care_provider' => 'HP.1', 'expenditure_type' => 'CAPITAL'],
         'lineage' => ['value_type' => 'ESTIMATED', 'coverage_status' => 'PARTIAL'],
     ]);
 }
@@ -39,7 +39,7 @@ test('a SHA account assembles current and capital rows with typed coverage and l
     shaFactsForAccount();
 
     $account = app(ShaAccountService::class)->assemble($analyst, [
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1',
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
     ]);
 
     expect($account->status)->toBe(ShaAccountStatus::Draft)
@@ -53,7 +53,7 @@ test('a SHA account assembles current and capital rows with typed coverage and l
 test('reconciliation is read-only and exposes a quantified discrepancy', function () {
     $analyst = shaAnalyst();
     shaFactsForAccount();
-    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
 
     $check = app(ShaAccountService::class)->reconcile($account, 20000000);
 
@@ -62,11 +62,30 @@ test('reconciliation is read-only and exposes a quantified discrepancy', functio
         ->and($check->details['read_only'])->toBeTrue();
 });
 
+test('matrix reconciliation reports comparable core matrices and separate FS revenue treatment', function () {
+    $analyst = shaAnalyst();
+    CanonicalShaFact::factory()->create([
+        'period' => '2024', 'geography' => 'national',
+        'value' => 1000000, 'expenditure_type' => 'CURRENT',
+        'icha_dimensions' => ['HC' => 'HC.1', 'HP' => 'HP.1', 'HF' => 'HF.1', 'FS' => 'FS.1'],
+        'lineage' => ['value_type' => 'REPORTED'],
+    ]);
+
+    $account = app(ShaAccountService::class)->assemble($analyst, [
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+    ]);
+
+    expect($account->reconciliationChecks->where('check_type', 'matrix_HC_HF')->first()->status)->toBe(ShaReconciliationStatus::Pass)
+        ->and($account->reconciliationChecks->where('check_type', 'matrix_HC_HP')->first()->status)->toBe(ShaReconciliationStatus::Pass)
+        ->and($account->reconciliationChecks->where('check_type', 'matrix_HP_HF')->first()->status)->toBe(ShaReconciliationStatus::Pass)
+        ->and($account->reconciliationChecks->where('check_type', 'matrix_hf_fs_revenue')->first()->status)->toBe(ShaReconciliationStatus::NotApplicable);
+});
+
 test('balancing adjustments require approval and retain method assumptions reliability and lineage', function () {
     $reviewer = shaAnalyst();
     $approver = shaAnalyst();
     shaFactsForAccount();
-    $account = app(ShaAccountService::class)->assemble($reviewer, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($reviewer, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
     app(ShaAccountService::class)->reconcile($account, 20000000);
     RoleAssignment::factory()->create(['user_id' => $approver->id, 'role' => 'approver', 'actions' => ['approve:review'], 'effective_from' => now()->subMinute(), 'effective_until' => now()->addDay()]);
     $approver->assignRole('approver');
@@ -86,7 +105,7 @@ test('pending balancing adjustments can be approved from the health accounts wor
     $reviewer = shaAnalyst();
     $approver = shaAnalyst();
     shaFactsForAccount();
-    $account = app(ShaAccountService::class)->assemble($reviewer, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($reviewer, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
     app(ShaAccountService::class)->reconcile($account, 20000000);
     RoleAssignment::factory()->create(['user_id' => $approver->id, 'role' => 'approver', 'actions' => ['approve:review'], 'effective_from' => now()->subMinute(), 'effective_until' => now()->addDay()]);
     $approver->assignRole('approver');
@@ -106,7 +125,7 @@ test('pending balancing adjustments can be approved from the health accounts wor
 test('balancing adjustment creation is available only for failed reconciliations', function () {
     $analyst = shaAnalyst();
     shaFactsForAccount();
-    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
 
     Livewire::withQueryParams(['view' => 'balancing-adjustments'])
         ->actingAs($analyst)
@@ -146,7 +165,6 @@ test('assemble form pre-populates scope and version from approved canonical fact
         ->assertSet('view', 'create')
         ->assertSet('period', '2024')
         ->assertSet('geography', 'national')
-        ->assertSet('grain', 'national_total')
         ->assertSet('version', 'sha-account-v1')
         ->assertSee('Assemble draft account')
         ->call('assemble')
@@ -159,7 +177,7 @@ test('assemble form pre-populates scope and version from approved canonical fact
 test('critical quality findings block review when lineage or reconciliation fails', function () {
     $analyst = shaAnalyst();
     shaFactsForAccount();
-    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
 
     expect(fn () => app(ShaAccountService::class)->submitForReview($account, $analyst))->toThrow(ValidationException::class)
         ->and($account->fresh()->qualityFindings()->where('severity', 'CRITICAL')->exists())->toBeTrue();
@@ -170,11 +188,11 @@ test('a fully lineage-backed account can be reviewed and approved by a separate 
     $approver = shaAnalyst();
     $rule = SourceMappingRule::factory()->create(['created_by_user_id' => $analyst->id]);
     CanonicalShaFact::factory()->create([
-        'mapping_rule_id' => $rule->id, 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'mapping_rule_id' => $rule->id, 'period' => '2024', 'geography' => 'national',
         'icha_dimensions' => ['health_care_function' => 'HC.1', 'expenditure_type' => 'CURRENT'],
         'lineage' => ['source_row_id' => 1, 'staged_source_id' => 'stage-1', 'source_checksum' => 'checksum', 'mapping_rule_id' => $rule->id, 'source_decision_id' => 'decision-1', 'value_type' => 'REPORTED'],
     ]);
-    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
     RoleAssignment::factory()->create(['user_id' => $approver->id, 'role' => 'approver', 'actions' => ['approve:review'], 'effective_from' => now()->subMinute(), 'effective_until' => now()->addDay()]);
     $approver->assignRole('approver');
 
@@ -198,12 +216,12 @@ test('statistical account submenu views are distinct and contextual', function (
 test('account register renders currency at configured display precision', function () {
     $analyst = shaAnalyst();
     CanonicalShaFact::factory()->create([
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'period' => '2024', 'geography' => 'national',
         'value' => 5000000, 'icha_dimensions' => ['HP' => 'HP.1.1', 'expenditure_type' => 'CURRENT'],
         'lineage' => ['value_type' => 'REPORTED'],
     ]);
 
-    app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
 
     $this->actingAs($analyst)
         ->get('/workspace/statistical-accounts/sha-accounts')
@@ -215,17 +233,17 @@ test('account register renders currency at configured display precision', functi
 test('assemble maps short-code ICHA dimensions onto account rows', function () {
     $analyst = shaAnalyst();
     CanonicalShaFact::factory()->create([
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'period' => '2024', 'geography' => 'national',
         'value' => 5000000, 'icha_dimensions' => ['HP' => 'HP.1.1', 'expenditure_type' => 'CURRENT'],
         'lineage' => ['value_type' => 'REPORTED'],
     ]);
     CanonicalShaFact::factory()->create([
-        'period' => '2024', 'geography' => 'national', 'grain' => 'national_total',
+        'period' => '2024', 'geography' => 'national',
         'value' => 2500000, 'icha_dimensions' => ['HC' => 'HC.5', 'expenditure_type' => 'CURRENT'],
         'lineage' => ['value_type' => 'REPORTED'],
     ]);
 
-    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1']);
+    $account = app(ShaAccountService::class)->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1']);
 
     $providerRow = $account->rows->firstWhere('hp', 'HP.1.1');
     $functionRow = $account->rows->firstWhere('hc', 'HC.5');

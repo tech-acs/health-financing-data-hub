@@ -15,7 +15,7 @@ test('the data source register lists sources with their providers', function () 
         ->assertSuccessful()
         ->assertSee('IFMIS source register')
         ->assertSee($source->provider->name)
-        ->assertSee('Data source register');
+        ->assertSee('Source system register');
 });
 
 test('an administrator can register a data source under a provider', function () {
@@ -25,19 +25,18 @@ test('an administrator can register a data source under a provider', function ()
     Livewire::actingAs($administrator)
         ->test('pages::administration.data-sources.index')
         ->set('providerId', $provider->id)
-        ->set('sourceCode', 'IFMIS_TEST')
         ->set('sourceName', 'Test financial system')
-        ->set('sourceType', 'operational_system')
         ->set('sourceDescription', 'A test source.')
         ->set('sourceContact', 'sources@example.test')
         ->set('sourceProvenanceUri', 'https://example.test/ifmis-test')
         ->call('createDataSource')
         ->assertRedirect('/administration/data-sources?created=1');
 
-    $source = DataSource::query()->where('code', 'IFMIS_TEST')->firstOrFail();
+    $source = DataSource::query()->where('name', 'Test financial system')->firstOrFail();
 
     expect($source->source_owner_id)->toBe($provider->id)
-        ->and($source->status)->toBe('ACTIVE');
+        ->and($source->status)->toBe('ACTIVE')
+        ->and($source->code)->toBe('TEST_FINANCIAL_SYSTEM');
 });
 
 test('an administrator can edit a provider', function () {
@@ -73,18 +72,18 @@ test('an administrator can edit a data source without changing its stable identi
         ->and($source->fresh()->code)->toBe('STABLE_SOURCE');
 });
 
-test('data source codes must be unique within the country', function () {
+test('generated data source codes are unique within the country', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
     $source = DataSource::factory()->create(['code' => 'UNIQUE_SOURCE']);
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.data-sources.index')
         ->set('providerId', $source->source_owner_id)
-        ->set('sourceCode', 'UNIQUE_SOURCE')
         ->set('sourceName', 'Duplicate source')
-        ->set('sourceType', 'operational_system')
         ->call('createDataSource')
-        ->assertHasErrors('sourceCode');
+        ->assertHasNoErrors();
+
+    expect(DataSource::query()->where('name', 'Duplicate source')->value('code'))->toBe('DUPLICATE_SOURCE');
 });
 
 test('the synthetic DHIS2 expenditure fixture matches the source row contract', function () {
@@ -97,12 +96,10 @@ test('the synthetic DHIS2 expenditure fixture matches the source row contract', 
         'units' => 'ETB',
         'period' => '2024',
         'geography' => 'ETH',
-        'grain' => 'national',
     ]);
 
     expect($records)->toHaveCount(5)
         ->and($records[0]['source_code'])->toBe('EXP_SALARY')
         ->and($records[0]['geography'])->toBe('ETH')
-        ->and($records[0]['grain'])->toBe('national')
         ->and($records[4]['value'])->toBe('355000');
 });

@@ -43,7 +43,7 @@ test('materially changed releases supersede prior history without mutation', fun
     RoleAssignment::factory()->create(['user_id' => $approver->id, 'actions' => ['approve:package']]);
     $approver->assignRole('approver');
 
-    $record = $service->supersede($steward, $approver, $old, $replacement, ['reason' => 'Corrected source and denominator.', 'affected_scope' => ['geography' => 'national'], 'impact' => ['scorecard' => 'replace'], 'affected_dependencies' => $old->dependency_manifest]);
+    $record = $service->supersede($steward, $approver, $old, $replacement, ['reason' => 'Corrected source and denominator.', 'affected_scope' => ['geography' => 'national'], 'impact' => ['release_outputs' => 'replace'], 'affected_dependencies' => $old->dependency_manifest]);
 
     expect($record)->toBeInstanceOf(ReleaseSupersession::class)
         ->and($old->refresh()->status)->toBe(StatisticalReleasePackageStatus::Superseded)

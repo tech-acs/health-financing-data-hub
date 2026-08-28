@@ -7,6 +7,7 @@ use App\Enums\SourceAuthorizationGrantStatus;
 use App\Enums\SourceDecisionCandidateClassification;
 use App\Enums\SourceDecisionDiscrepancyType;
 use App\Enums\SourceDecisionStatus;
+use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
@@ -34,9 +35,9 @@ class SourceDecisionService
         Gate::forUser($reviewer)->authorize('create', SourceDecision::class);
         $validated = validator($attributes, [
             'concept' => ['required', 'string', 'max:255'],
+            'accounting_round_id' => ['nullable', 'integer'],
             'period' => ['required', 'string', 'max:50'],
             'geography' => ['required', 'string', 'max:100'],
-            'grain' => ['required', 'string', 'max:100'],
             'staged_source_ids' => ['required', 'array', 'min:1'],
             'staged_source_ids.*' => ['required', 'integer'],
             'assessments' => ['array'],
@@ -45,6 +46,13 @@ class SourceDecisionService
             'limitations' => ['nullable', 'string', 'max:5000'],
             'dissent' => ['nullable', 'string', 'max:5000'],
         ])->validate();
+        $round = null;
+        if ($validated['accounting_round_id'] ?? null) {
+            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
+            if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $validated['period'])->exists()) {
+                throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the decision period.']);
+            }
+        }
         $sources = StagedSource::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->whereIn('id', $validated['staged_source_ids'])
@@ -57,19 +65,19 @@ class SourceDecisionService
             $payloadManifest = is_array($payloadManifest) ? $payloadManifest : [];
             $metadata = is_array($payloadManifest['metadata'] ?? null) ? $payloadManifest['metadata'] : [];
             $concepts = $metadata['concepts'] ?? [];
-            if (! is_array($concepts) || ! in_array($validated['concept'], $concepts, true) || ($metadata['period'] ?? null) !== $validated['period'] || ($metadata['geography'] ?? null) !== $validated['geography'] || ($metadata['grain'] ?? null) !== $validated['grain']) {
-                throw ValidationException::withMessages(['staged_source_ids' => 'Every candidate must cover the requested concept, period, geography, and grain.']);
+            if (! is_array($concepts) || ! in_array($validated['concept'], $concepts, true) || ($metadata['period'] ?? null) !== $validated['period'] || ($metadata['geography'] ?? null) !== $validated['geography']) {
+                throw ValidationException::withMessages(['staged_source_ids' => 'Every candidate must cover the requested concept, period, and geography.']);
             }
         }
 
-        return DB::transaction(function () use ($reviewer, $validated, $sources): SourceDecision {
+        return DB::transaction(function () use ($reviewer, $validated, $sources, $round): SourceDecision {
             $decision = SourceDecision::create([
                 'decision_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
+                'accounting_round_id' => $round?->id,
                 'concept' => $validated['concept'],
                 'period' => $validated['period'],
                 'geography' => $validated['geography'],
-                'grain' => $validated['grain'],
                 'status' => SourceDecisionStatus::Draft,
                 'created_by_user_id' => $reviewer->id,
                 'reviewer_user_id' => $reviewer->id,

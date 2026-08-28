@@ -62,7 +62,7 @@ Completion criteria:
 - Missing or weak evidence produces an unavailable/domain-gap result rather than a fabricated value.
 - Restricted-derived outputs cannot become release-eligible without current, audience-specific clearance.
 
-## Phase 5: Statistical Release And Private Scorecard
+## Phase 5: Statistical Release And Private Release Outputs
 
 Make the statistical release package the immutable publication unit.
 
@@ -71,14 +71,14 @@ Make the statistical release package the immutable publication unit.
 - Support scoped partial packages with explicit included and excluded outputs.
 - Enforce exactly one explicitly current approved package per Ethiopia country-period without resolving a mutable latest package dynamically.
 - Implement immutable supersession and withdrawal with reason, scope, impact, dependency propagation, and preserved history.
-- Back scorecard `WORKING`, `REVIEW`, and `PUBLISHED` views with the appropriate governed states.
+- Back release output `WORKING`, `REVIEW`, and `PUBLISHED` views with the appropriate governed states.
 - Ensure published values expose period, source, data type, adjustments, limitations, partial scope, domain gaps, and lineage.
 - Restrict exports to approved package content and carry the package manifest and limitations with the export.
 
 Completion criteria:
 
 - A package cannot outrun any dependency gate or be self-approved by its preparer.
-- Published scorecard values come only from the explicit current approved package.
+- Published release output values come only from the explicit current approved package.
 - Draft, rejected, raw, superseded-as-current, and uncleared restricted outputs cannot appear in published views or exports.
 - Supersession and withdrawal preserve prior package identity and full dependency traceability.
 
@@ -91,7 +91,7 @@ Finish the first-release contract seam without implementing simulator science.
 - Keep `MODELED/PROJECTED` results private, run-scoped, and physically and semantically separate from observed facts and statistical releases.
 - Preserve reproducibility through bundle fingerprints and report explicit incompatibility when replay is impossible.
 - Disclose superseded or withdrawn baselines on existing runs without mutating their pinned history.
-- Complete the externally observable Ethiopia acceptance flow: authorized submission -> staged source -> reviewed mapping -> SHA account -> indicator -> disclosure and quality gates -> approved package -> published private scorecard.
+- Complete the externally observable Ethiopia acceptance flow: authorized submission -> staged source -> reviewed mapping -> SHA account -> indicator -> disclosure and quality gates -> approved package -> published private release outputs.
 - Exercise PostgreSQL constraints, country scope, authorization expiry/revocation, self-approval prevention, immutable history, dependency propagation, and failure paths across the complete flow.
 
 Completion criteria:

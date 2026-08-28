@@ -27,6 +27,31 @@ it('renders the action menu with an accessible teleported menu trigger', functio
         ->toContain('<circle cx="5" cy="12"');
 });
 
+it('renders controlled tag selectors with grouped options', function () {
+    $html = (string) $this->blade('<x-ui.tag-select id="concepts" label="Domain concepts" property="concepts" :groups="[\'Financing system\' => [[\'value\' => \'financing\', \'label\' => \'Financing\']]]" required />');
+
+    expect($html)
+        ->toContain('aria-haspopup="listbox"')
+        ->toContain('aria-multiselectable="true"')
+        ->toContain('aria-label="Open domain concepts options"')
+        ->toContain('x-on:click="open = true"')
+        ->toContain('x-on:click.stop="open = ! open"')
+        ->toContain('min-h-10')
+        ->toContain('py-1.5')
+        ->toContain('ml-auto')
+        ->toContain('Financing system')
+        ->toContain('class="pl-4"')
+        ->not->toContain('Select domain concepts')
+        ->not->toContain('Add domain concepts')
+        ->toContain('Remove ');
+});
+
+it('keeps shared modal backdrops flush with the viewport', function () {
+    $html = (string) $this->blade('<x-ui.modal title="Confirm">Content</x-ui.modal>');
+
+    expect($html)->toContain('class="fixed !mt-0 inset-0');
+});
+
 it('renders compact buttons as non-wrapping controls', function () {
     $html = (string) $this->blade('<x-ui.button size="compact">Edit</x-ui.button>');
 
@@ -85,6 +110,17 @@ it('renders the shared data table shell with its border, radius, and scroll cont
         ->toContain('Cell');
 });
 
+it('keeps the sidebar scrollbar hidden until the container is interacted with', function () {
+    $contents = file_get_contents(resource_path('css/app.css')) ?: '';
+
+    expect($contents)
+        ->toContain('scrollbar-color: transparent transparent;')
+        ->toContain('.sidebar-scrollbar:hover,')
+        ->toContain('.sidebar-scrollbar:focus-within {')
+        ->toContain('background-color: transparent;')
+        ->toContain('.sidebar-scrollbar:hover::-webkit-scrollbar-thumb,');
+});
+
 it('keeps page templates from stripping the shared table shell or panel padding contract', function () {
     $offenders = [];
 
@@ -139,7 +175,7 @@ it('requires contextual icons and descriptions for page-level empty states', fun
     $offenders = [];
 
     $files = (new Finder)->files()->name('*.blade.php')->in(resource_path('views/pages'));
-    $files = collect($files)->push(new SplFileInfo(resource_path('views/dashboard.blade.php')))->push(new SplFileInfo(resource_path('views/placeholder.blade.php')));
+    $files = collect($files)->push(new SplFileInfo(resource_path('views/pages/dashboard/⚡index.blade.php')))->push(new SplFileInfo(resource_path('views/placeholder.blade.php')));
 
     foreach ($files as $file) {
         $contents = file_get_contents($file->getPathname()) ?: '';

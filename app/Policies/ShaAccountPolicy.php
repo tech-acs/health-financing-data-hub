@@ -9,7 +9,7 @@ class ShaAccountPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $this->canReview($user);
+        return $this->canView($user);
     }
 
     public function create(User $user): bool
@@ -24,8 +24,18 @@ class ShaAccountPolicy
 
     private function canReview(User $user): bool
     {
+        return $this->canView($user)
+            && (
+                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                || $user->activeApprovalAssignmentFor('approve:review') !== null
+            );
+    }
+
+    private function canView(User $user): bool
+    {
         return $user->country_code === config('health_financing.instance.country_code')
-            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+            && ($user->hasPermissionTo('view SHA accounts')
+                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
                 || $user->activeApprovalAssignmentFor('approve:review') !== null);
     }
 }

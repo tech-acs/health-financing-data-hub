@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\SourceDecisionDiscrepancyType;
 use App\Enums\SourceDecisionStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceDecisionFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -16,8 +17,10 @@ class SourceDecision extends Model
     /** @use HasFactory<SourceDecisionFactory> */
     use HasFactory;
 
+    use HasInstanceScope;
+
     protected $fillable = [
-        'decision_id', 'country_code', 'concept', 'period', 'geography', 'grain', 'status',
+        'decision_id', 'country_code', 'accounting_round_id', 'concept', 'period', 'geography', 'status',
         'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id',
         'selected_staged_source_id', 'version', 'discrepancy_type', 'decision_notes', 'limitations',
         'dissent', 'blocked_reason', 'decided_at',
@@ -72,17 +75,21 @@ class SourceDecision extends Model
         return $this->belongsTo(StagedSource::class, 'selected_staged_source_id');
     }
 
+    public function accountingRound(): BelongsTo
+    {
+        return $this->belongsTo(AccountingRound::class);
+    }
+
     public function scopeApproved(Builder $query): Builder
     {
         return $query->where('status', SourceDecisionStatus::Approved->value);
     }
 
-    public function scopeBlockedScope(Builder $query, string $concept, string $period, string $geography, string $grain): Builder
+    public function scopeBlockedScope(Builder $query, string $concept, string $period, string $geography): Builder
     {
         return $query->where('concept', $concept)
             ->where('period', $period)
             ->where('geography', $geography)
-            ->where('grain', $grain)
             ->where('status', SourceDecisionStatus::Blocked->value);
     }
 }

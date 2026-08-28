@@ -35,6 +35,7 @@ test('verified FS codes can be used in a mapping rule', function () {
         'source_system' => 'IFMIS',
         'data_source_id' => $dataSource->id,
         'source_label' => 'Government health funding',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['FS' => 'FS.1'],
         'split_ratio' => 1,
     ]);
@@ -49,6 +50,7 @@ test('mapping rules reject codes outside the selected SHA 2011 classification', 
         'source_system' => 'IFMIS',
         'data_source_id' => DataSource::factory()->create(['code' => 'IFMIS'])->id,
         'source_label' => 'Unknown classification value',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.999'],
         'split_ratio' => 1,
     ]))->toThrow(ValidationException::class);

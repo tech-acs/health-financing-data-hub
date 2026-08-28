@@ -160,7 +160,7 @@ new class extends Component
                     <x-ui.select id="pipeline-grant" label="Source authorization grant" wire:model="sourceAuthorizationGrantId" required>
                         <option value="">Select a grant</option>
                         @foreach ($this->grants as $grant)
-                            <option value="{{ $grant->id }}">{{ $grant->source_name }} ({{ $grant->status->value }})</option>
+                            <option value="{{ $grant->id }}">{{ $grant->name }} ({{ $grant->status->value }})</option>
                         @endforeach
                     </x-ui.select>
                     <x-ui.input id="pipeline-version" label="Version" wire:model="version" placeholder="1.0.0" required />

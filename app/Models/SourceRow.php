@@ -3,26 +3,29 @@
 namespace App\Models;
 
 use App\Enums\SourceRowStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceRowFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SourceRow extends Model
 {
     /** @use HasFactory<SourceRowFactory> */
     use HasFactory;
 
+    use HasInstanceScope;
+
     protected $fillable = [
         'source_row_id', 'staged_source_id', 'mapping_rule_id', 'country_code', 'concept', 'source_code', 'source_label',
-        'value', 'unit', 'period', 'geography', 'grain', 'status', 'unmatched_reason', 'payload_locator', 'raw_payload', 'created_by_user_id',
+        'value', 'unit', 'period', 'geography', 'status', 'unmatched_reason', 'payload_locator', 'raw_payload', 'created_by_user_id',
     ];
 
     protected static function booted(): void
     {
         static::updating(function (SourceRow $row): void {
-            $immutableFields = ['staged_source_id', 'concept', 'source_code', 'source_label', 'value', 'unit', 'period', 'geography', 'grain', 'payload_locator', 'raw_payload'];
+            $immutableFields = ['staged_source_id', 'concept', 'source_code', 'source_label', 'value', 'unit', 'period', 'geography', 'payload_locator', 'raw_payload'];
             if (array_intersect($immutableFields, array_keys($row->getDirty())) !== []) {
                 throw new \LogicException('Source rows are immutable after intake.');
             }
@@ -49,8 +52,13 @@ class SourceRow extends Model
         return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
-    public function canonicalFact(): HasOne
+    public function canonicalFacts(): HasMany
     {
-        return $this->hasOne(CanonicalShaFact::class, 'source_row_id');
+        return $this->hasMany(CanonicalShaFact::class, 'source_row_id');
+    }
+
+    public function exclusions(): HasMany
+    {
+        return $this->hasMany(SourceRowExclusion::class);
     }
 }

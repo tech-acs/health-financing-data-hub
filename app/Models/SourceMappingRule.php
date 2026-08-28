@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\ExpenditureType;
 use App\Enums\SourceMappingRuleStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceMappingRuleFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,8 +16,10 @@ class SourceMappingRule extends Model
     /** @use HasFactory<SourceMappingRuleFactory> */
     use HasFactory;
 
+    use HasInstanceScope;
+
     protected $fillable = [
-        'rule_id', 'data_source_id', 'country_code', 'source_system', 'source_code', 'source_label', 'icha_dimensions', 'split_ratio', 'split_basis',
+        'rule_id', 'data_source_id', 'country_code', 'source_system', 'source_code', 'source_label', 'icha_dimensions', 'expenditure_type', 'split_ratio', 'split_basis',
         'status', 'version', 'created_by_user_id', 'approved_by_user_id', 'effective_from', 'effective_until', 'retired_at',
     ];
 
@@ -24,6 +28,7 @@ class SourceMappingRule extends Model
         return [
             'status' => SourceMappingRuleStatus::class,
             'icha_dimensions' => 'array',
+            'expenditure_type' => ExpenditureType::class,
             'split_ratio' => 'decimal:8',
             'effective_from' => 'datetime',
             'effective_until' => 'datetime',

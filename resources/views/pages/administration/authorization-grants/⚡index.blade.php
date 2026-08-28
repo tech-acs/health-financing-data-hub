@@ -3,6 +3,9 @@
 use App\Models\SourceAuthorizationGrant;
 use App\Models\DataSource;
 use App\Models\User;
+use App\Models\DomainConcept;
+use App\Models\ReportingPeriod;
+use App\Models\Geography;
 use App\Enums\SourceAuthorizationOperation;
 use App\Enums\SourceAuthorizationGrantStatus;
 use App\Services\SourceAuthorizationGrantService;
@@ -27,6 +30,9 @@ new class extends Component
 
     public ?int $dataSourceId = null;
 
+    public string $grantName = '';
+
+    /** @deprecated Kept for existing Livewire callers while the UI uses grantName. */
     public string $sourceName = '';
 
     public array $concepts = [];
@@ -35,29 +41,16 @@ new class extends Component
 
     public array $geographies = [];
 
-    public array $grains = [];
 
     public array $operations = [];
 
     public array $authorizedUserIds = [];
 
-    public string $retentionTerms = '';
-
-    public string $reuseTerms = '';
-
-    public string $publicationTerms = '';
-
-    public string $revocationContact = '';
+    public string $dataUsageTerms = '';
 
     public string $effectiveFrom = '';
 
     public ?string $effectiveUntil = null;
-
-    public ?string $evidenceUri = null;
-
-    public ?string $evidenceReference = null;
-
-    public string $reason = '';
 
     public array $supersedeReplacementIds = [];
 
@@ -107,49 +100,34 @@ new class extends Component
 
         $validated = Validator::make([
             'dataSourceId' => $this->dataSourceId,
-            'sourceName' => $this->sourceName,
+            'name' => $this->grantName ?: $this->sourceName,
             'concepts' => $this->concepts,
             'periods' => $this->periods,
             'geographies' => $this->geographies,
-            'grains' => $this->grains,
             'operations' => $this->operations,
             'authorizedUserIds' => $this->authorizedUserIds,
-            'retentionTerms' => $this->retentionTerms,
-            'reuseTerms' => $this->reuseTerms,
-            'publicationTerms' => $this->publicationTerms,
-            'revocationContact' => $this->revocationContact,
+            'dataUsageTerms' => $this->dataUsageTerms,
             'effectiveFrom' => $this->effectiveFrom,
             'effectiveUntil' => $this->effectiveUntil,
-            'evidenceUri' => $this->evidenceUri,
-            'evidenceReference' => $this->evidenceReference,
-            'reason' => $this->reason,
         ], [
             'dataSourceId' => [
                 'required',
                 Rule::exists('data_sources', 'id')->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE'),
             ],
-            'sourceName' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255'],
             'concepts' => ['required', 'array', 'min:1'],
-            'concepts.*' => ['string', 'max:255'],
+            'concepts.*' => [Rule::exists('domain_concepts', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
             'periods' => ['required', 'array', 'min:1'],
-            'periods.*' => ['string', 'max:50'],
+            'periods.*' => [Rule::exists('reporting_periods', 'label')->where('country_code', config('health_financing.instance.country_code'))],
             'geographies' => ['required', 'array', 'min:1'],
             'geographies.*' => ['string', 'max:100'],
-            'grains' => ['required', 'array', 'min:1'],
-            'grains.*' => ['string', 'max:100'],
             'operations' => ['required', 'array', 'min:1'],
             'operations.*' => ['string', Rule::in(config('health_financing.source_authorization.operations'))],
             'authorizedUserIds' => ['required', 'array', 'min:1'],
             'authorizedUserIds.*' => [Rule::exists('users', 'id')->where('country_code', config('health_financing.instance.country_code'))],
-            'retentionTerms' => ['required', 'string', 'max:2000'],
-            'reuseTerms' => ['required', 'string', 'max:2000'],
-            'publicationTerms' => ['required', 'string', 'max:2000'],
-            'revocationContact' => ['required', 'string', 'max:255'],
+            'dataUsageTerms' => ['required', 'string', 'max:6000'],
             'effectiveFrom' => ['required', 'date'],
             'effectiveUntil' => ['nullable', 'date', 'after:effectiveFrom'],
-            'evidenceUri' => ['nullable', 'url', 'max:2048'],
-            'evidenceReference' => ['nullable', 'string', 'max:255'],
-            'reason' => ['required', 'string', 'max:2000'],
         ])->validate();
 
         $dataSource = DataSource::query()->whereKey($validated['dataSourceId'])->firstOrFail();
@@ -157,25 +135,18 @@ new class extends Component
         $this->grantService->create(auth()->user(), [
             'source_owner_id' => $dataSource->source_owner_id,
             'data_source_id' => $validated['dataSourceId'],
-            'source_name' => $validated['sourceName'],
+            'name' => $validated['name'],
             'concepts' => $validated['concepts'],
             'periods' => $validated['periods'],
             'geographies' => $validated['geographies'],
-            'grains' => $validated['grains'],
             'operations' => $validated['operations'],
             'authorized_user_ids' => $validated['authorizedUserIds'],
-            'retention_terms' => $validated['retentionTerms'],
-            'reuse_terms' => $validated['reuseTerms'],
-            'publication_terms' => $validated['publicationTerms'],
-            'revocation_contact' => $validated['revocationContact'],
+            'data_usage_terms' => $validated['dataUsageTerms'],
             'effective_from' => $validated['effectiveFrom'],
             'effective_until' => $validated['effectiveUntil'],
-            'evidence_uri' => $validated['evidenceUri'],
-            'evidence_reference' => $validated['evidenceReference'],
-            'reason' => $validated['reason'],
         ]);
 
-        $this->reset('dataSourceId', 'sourceName', 'concepts', 'periods', 'geographies', 'grains', 'authorizedUserIds', 'retentionTerms', 'reuseTerms', 'publicationTerms', 'revocationContact', 'effectiveUntil', 'evidenceUri', 'evidenceReference', 'reason');
+        $this->reset('dataSourceId', 'grantName', 'sourceName', 'concepts', 'periods', 'geographies', 'authorizedUserIds', 'dataUsageTerms', 'effectiveUntil');
         $this->message = 'Source-data authorization grant draft created.';
         $this->dispatch('grant-created');
     }
@@ -280,7 +251,7 @@ new class extends Component
             ->when(trim($this->search) !== '', function ($query): void {
                 $search = '%'.trim($this->search).'%';
                 $query->where(function ($query) use ($search): void {
-                    $query->where('source_name', 'like', $search)
+                    $query->where('name', 'like', $search)
                         ->orWhereHas('dataSource', fn ($query) => $query->where('name', 'like', $search)->orWhere('code', 'like', $search))
                         ->orWhereHas('sourceOwner', fn ($query) => $query->where('name', 'like', $search));
                 });
@@ -298,7 +269,7 @@ new class extends Component
             ->when(trim($this->search) !== '', function ($query): void {
                 $search = '%'.trim($this->search).'%';
                 $query->where(function ($query) use ($search): void {
-                    $query->where('source_name', 'like', $search)
+                    $query->where('name', 'like', $search)
                         ->orWhereHas('dataSource', fn ($query) => $query->where('name', 'like', $search)->orWhere('code', 'like', $search))
                         ->orWhereHas('sourceOwner', fn ($query) => $query->where('name', 'like', $search));
                 });
@@ -327,6 +298,32 @@ new class extends Component
             ->get();
     }
 
+    #[Computed]
+    public function domainConcepts()
+    {
+        return DomainConcept::query()->where('is_active', true)->orderBy('domain')->orderBy('name')->get()->groupBy('domain');
+    }
+
+    #[Computed]
+    public function domainConceptOptions(): array
+    {
+        return $this->domainConcepts->mapWithKeys(fn ($concepts, $domain): array => [
+            str($domain)->replace('_', ' ')->headline()->toString() => $concepts->map(fn (DomainConcept $concept): array => ['value' => $concept->code, 'label' => $concept->name])->all(),
+        ])->all();
+    }
+
+    #[Computed]
+    public function reportingPeriods()
+    {
+        return ReportingPeriod::query()->where('is_active', true)->orderByDesc('starts_on')->get();
+    }
+
+    #[Computed]
+    public function geographyOptions(): array
+    {
+        return Geography::query()->where('is_active', true)->orderBy('level')->orderBy('name')->get()->groupBy(fn (Geography $geography): string => str($geography->level->value)->lower()->headline()->toString())->map(fn ($geographies): array => $geographies->map(fn (Geography $geography): array => ['value' => $geography->code, 'label' => $geography->name])->all())->all();
+    }
+
     public function render(): mixed
     {
         $this->authorize('viewAny', SourceAuthorizationGrant::class);
@@ -348,11 +345,11 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Source authorization grants', 'url' => route('administration.authorization-grants')], ...($view === 'create' ? [['label' => 'Create grant']] : [])]" />
     @if ($view === 'create')
         <x-layout.page-header eyebrow="System" title="Create source authorization grant" description="Record provider terms and permitted data use before review and activation.">
-            <x-slot name="actions"><x-ui.button href="{{ route('administration.authorization-grants') }}" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to grants</x-ui.button></x-slot>
+            <x-slot name="actions"><x-ui.button :href="route('administration.authorization-grants')" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to grants</x-ui.button></x-slot>
         </x-layout.page-header>
     @else
         <x-layout.page-header eyebrow="System" title="Source authorization grants" description="Define which source datasets may be accessed, staged, reviewed, transformed, retained, reused, or published.">
-            <x-slot name="actions"><x-ui.button href="{{ route('administration.authorization-grants.create') }}"><x-ui.icon name="plus" size="4" /> Add grant</x-ui.button></x-slot>
+            <x-slot name="actions"><x-ui.button :href="route('administration.authorization-grants.create')"><x-ui.icon name="plus" size="4" /> Add grant</x-ui.button></x-slot>
         </x-layout.page-header>
     @endif
 
@@ -360,53 +357,56 @@ new class extends Component
     <x-ui.validation-summary title="Grant requires attention" />
 
     @if ($view === 'create')
-        <x-ui.panel title="Grant terms" description="Select the data source, scope, permitted operations, users, retention, reuse, publication, and evidence terms.">
+        <x-ui.panel title="Grant terms" description="Select the source system, scope, authorized users, permitted operations, and data usage terms.">
         <form wire:submit="submitGrantForm" class="grid gap-4 md:grid-cols-2">
-            <x-ui.select id="data-source" label="Data source" wire:model.live="dataSourceId" required>
-                <option value="">Select a data source</option>
+                <x-ui.select id="data-source" label="Source system" wire:model.live="dataSourceId" required>
+                    <option value="">Select a source system</option>
                 @foreach ($this->dataSources as $dataSource)
                     <option value="{{ $dataSource->id }}">{{ $dataSource->name }} ({{ $dataSource->code }})</option>
                 @endforeach
             </x-ui.select>
-            <div class="flex items-center rounded-md border border-border bg-surface-muted px-3 py-2 text-sm text-muted">
-                <span>Data provider: <span class="font-medium text-foreground">{{ $this->dataSources->firstWhere('id', $dataSourceId)?->provider?->name ?? 'Derived from data source' }}</span></span>
-            </div>
-            <x-ui.input id="source-name" label="Dataset scope name" hint="The name used to identify datasets covered by this grant." wire:model="sourceName" required />
-            <x-ui.tag-input id="grant-periods" label="Periods" property="periods" placeholder="e.g. 2024 or 2024-2025" hint="Type a period and press Enter." required />
-            <x-ui.tag-input id="grant-concepts" label="Concepts" property="concepts" placeholder="e.g. total_health_expenditure" hint="Type a concept and press Enter." required />
-            <x-ui.tag-input id="grant-geographies" label="Geographies" property="geographies" placeholder="e.g. national" hint="Type a geography and press Enter." required />
-            <x-ui.tag-input id="grant-grains" label="Data grains" property="grains" placeholder="e.g. national_hc_function" hint="Type a grain and press Enter." required />
-            <fieldset class="md:col-span-2">
-                <legend class="text-sm font-medium text-foreground">Permitted operations</legend>
-                <div class="mt-2 flex flex-wrap gap-3">
+            <x-ui.input id="grant-provider" label="Provider" :value="$this->dataSources->firstWhere('id', $dataSourceId)?->provider?->name ?? ''" placeholder="Select a source system first" readonly />
+            <x-ui.input id="grant-name" label="Authorization grant name" hint="Use a human-readable title for selecting this authorization later." wire:model="grantName" required />
+            <x-ui.tag-select id="grant-periods" label="Reporting periods" property="periods" :groups="['' => $this->reportingPeriods->map(fn ($period): array => ['value' => $period->label, 'label' => $period->label])->all()]" hint="Select canonical reporting periods covered by this grant." required />
+            <x-ui.tag-select id="grant-concepts" label="Authorized domain concepts" property="concepts" :groups="$this->domainConceptOptions" hint="Select the health-financing concepts covered by this grant." required />
+            <x-ui.tag-select id="grant-geographies" label="Geographies" property="geographies" :groups="$this->geographyOptions" hint="Select active places from the geography catalogue." required />
+            <fieldset class="grid gap-3 rounded-lg border border-border p-4 md:col-span-2" @error('authorizedUserIds') aria-describedby="authorized-users-error" @enderror>
+                <legend class="px-1 text-sm font-medium text-foreground">Authorized users <span aria-hidden="true" class="text-danger">*</span><span class="sr-only">(required)</span></legend>
+                <div class="flex flex-wrap gap-x-4 gap-y-2">
+                    @forelse ($this->users as $user)
+                        <x-ui.checkbox wire:model="authorizedUserIds" value="{{ $user->id }}" :label="$user->name" />
+                    @empty
+                        <p class="text-sm text-muted">No users are available in this country scope.</p>
+                    @endforelse
+                </div>
+                @error('authorizedUserIds')
+                    <p id="authorized-users-error" class="text-xs leading-5 text-danger" role="alert">{{ $message }}</p>
+                @enderror
+            </fieldset>
+            <div class="md:col-span-2">
+            <fieldset class="grid gap-3 rounded-lg border border-border p-4" @error('operations') aria-describedby="permitted-operations-error" @else aria-describedby="permitted-operations-hint" @enderror>
+                <legend class="px-1 text-sm font-medium text-foreground">Permitted operations <span aria-hidden="true" class="text-danger">*</span><span class="sr-only">(required)</span></legend>
+                <div class="flex flex-wrap gap-x-4 gap-y-2">
                     @foreach (SourceAuthorizationOperation::cases() as $operation)
-                        <label class="inline-flex items-center gap-2 text-sm text-muted"><input type="checkbox" wire:model="operations" value="{{ $operation->value }}" class="rounded border-border text-primary focus:ring-primary" />{{ str($operation->value)->title() }}</label>
+                        <x-ui.checkbox wire:model="operations" value="{{ $operation->value }}" :label="str($operation->value)->title()" />
                     @endforeach
                 </div>
             </fieldset>
-            <fieldset class="md:col-span-2">
-                <legend class="text-sm font-medium text-foreground">Authorized users</legend>
-                <div class="mt-2 flex flex-wrap gap-3">
-                    @foreach ($this->users as $user)
-                        <label class="inline-flex items-center gap-2 text-sm text-muted"><input type="checkbox" wire:model="authorizedUserIds" value="{{ $user->id }}" class="rounded border-border text-primary focus:ring-primary" />{{ $user->name }}</label>
-                    @endforeach
-                </div>
-            </fieldset>
-            <x-ui.textarea id="retention-terms" label="Retention terms" wire:model="retentionTerms" required />
-            <x-ui.textarea id="reuse-terms" label="Reuse terms" wire:model="reuseTerms" required />
-            <x-ui.textarea id="publication-terms" label="Publication terms" wire:model="publicationTerms" required />
-            <x-ui.input id="revocation-contact" label="Revocation contact" wire:model="revocationContact" required />
-            <x-ui.input id="grant-effective-from" label="Effective from" type="date" wire:model="effectiveFrom" required />
-            <x-ui.input id="grant-effective-until" label="Effective until" type="date" wire:model="effectiveUntil" />
-            <x-ui.input id="evidence-uri" label="Source-owner evidence URI" type="url" wire:model="evidenceUri" />
-            <x-ui.input id="evidence-reference" label="Evidence reference" wire:model="evidenceReference" />
-            <x-ui.textarea id="grant-reason" label="Reason" wire:model="reason" required />
-            <div class="flex items-end justify-end"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="submitGrantForm"><span wire:loading.remove wire:target="submitGrantForm">Create draft grant</span><span wire:loading wire:target="submitGrantForm">Creating grant...</span></x-ui.button></div>
+            @error('operations')
+                <p id="permitted-operations-error" class="mt-1 text-xs leading-5 text-danger" role="alert">{{ $message }}</p>
+            @else
+                <p id="permitted-operations-hint" class="mt-1 text-xs leading-5 text-muted">Choose the actions this grant allows. At least one operation is required.</p>
+            @enderror
+            </div>
+            <x-ui.textarea id="data-usage-terms" label="Data usage terms" hint="Describe retention requirements, permitted reuse, and conditions for publishing or sharing the data or derived outputs." wire:model="dataUsageTerms" class="md:col-span-2" required />
+            <x-ui.input id="grant-effective-from" label="Effective from" hint="The date this grant becomes valid." type="date" wire:model="effectiveFrom" required />
+            <x-ui.input id="grant-effective-until" label="Effective until" hint="Leave empty for an open-ended grant with no expiry date." type="date" wire:model="effectiveUntil" />
+            <div class="flex items-end justify-end md:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="submitGrantForm"><span wire:loading.remove wire:target="submitGrantForm">Create draft grant</span><span wire:loading wire:target="submitGrantForm">Creating grant...</span></x-ui.button></div>
         </form>
     </x-ui.panel>
     @else
 
-    <div class="max-w-md"><x-data.search-input id="grant-search" wire:model.live.debounce.300ms="search" placeholder="Data source, dataset, or provider" /></div>
+    <div class="max-w-md"><x-data.search-input id="grant-search" wire:model.live.debounce.300ms="search" placeholder="Source system, dataset, or provider" /></div>
 
     <x-ui.panel title="Grant register" description="Every grant version, its scope, and its review state.">
         <div class="px-5 pt-5 sm:px-6"><x-ui.tabs aria-label="Authorization grant status tabs">
@@ -420,12 +420,12 @@ new class extends Component
         @else
         <x-data.table class="hidden md:block">
             <table class="min-w-full divide-y divide-border text-left">
-                <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Data source</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Dataset scope</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Validity</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Actions</th></tr></thead>
+                <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source system</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Dataset scope</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Validity</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Actions</th></tr></thead>
                 <tbody class="divide-y divide-border">
                     @foreach ($this->grants as $grant)
                         <tr wire:key="source-grant-{{ $grant->id }}">
-                            <td class="px-5 py-4"><p class="text-sm font-semibold text-foreground">{{ $grant->dataSource?->name ?? 'Unlinked data source' }}</p><p class="mt-1 text-xs text-muted">{{ $grant->dataSource?->code ?? 'Requires reassignment' }} · {{ $grant->dataSource?->provider?->name ?? $grant->sourceOwner?->name }}</p></td>
-                            <td class="px-5 py-4 text-sm text-muted">{{ $grant->source_name }}</td>
+                            <td class="px-5 py-4"><p class="text-sm font-semibold text-foreground">{{ $grant->dataSource?->name ?? 'Unlinked source system' }}</p><p class="mt-1 text-xs text-muted">{{ $grant->dataSource?->code ?? 'Requires reassignment' }} · {{ $grant->dataSource?->provider?->name ?? $grant->sourceOwner?->name }}</p></td>
+                            <td class="px-5 py-4 text-sm text-muted">{{ $grant->name }}</td>
                             <td class="px-5 py-4 text-sm text-muted">{{ $grant->effective_from?->toDateString() }}{{ $grant->effective_until ? ' - '.$grant->effective_until->toDateString() : '' }}</td>
                             <td class="px-5 py-4 text-sm text-muted">{{ $grant->status->value }}</td>
                             <td class="whitespace-nowrap px-5 py-4 text-right text-sm">
@@ -434,10 +434,10 @@ new class extends Component
                                         <x-ui.button type="button" size="compact" variant="secondary" wire:click="submitForReview({{ $grant->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $grant->id }})"><span wire:loading.remove wire:target="submitForReview({{ $grant->id }})">Submit for review</span><span wire:loading wire:target="submitForReview({{ $grant->id }})">Submitting...</span></x-ui.button>
                                     @elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Review)
                                         <x-ui.button type="button" size="compact" variant="primary" wire:click="activateGrant({{ $grant->id }})" wire:loading.attr="disabled" wire:target="activateGrant({{ $grant->id }})"><span wire:loading.remove wire:target="activateGrant({{ $grant->id }})">Activate</span><span wire:loading wire:target="activateGrant({{ $grant->id }})">Activating...</span></x-ui.button>
-                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a>@if (in_array($grant->status, [\App\Enums\SourceAuthorizationGrantStatus::Active, \App\Enums\SourceAuthorizationGrantStatus::Expired], true))<a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a>@endif</x-ui.action-menu>
+                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a>@if (in_array($grant->status, [\App\Enums\SourceAuthorizationGrantStatus::Active, \App\Enums\SourceAuthorizationGrantStatus::Expired], true))<a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a>@endif</x-ui.action-menu>
                                     @elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Active)
                                         <x-ui.button type="button" size="compact" variant="secondary" wire:click="expireGrant({{ $grant->id }})" wire:loading.attr="disabled" wire:target="expireGrant({{ $grant->id }})"><span wire:loading.remove wire:target="expireGrant({{ $grant->id }})">Expire</span><span wire:loading wire:target="expireGrant({{ $grant->id }})">Expiring...</span></x-ui.button>
-                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a></x-ui.action-menu>
+                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a></x-ui.action-menu>
                                     @endif
                                 </div>
                             </td>
@@ -450,7 +450,7 @@ new class extends Component
             @foreach ($this->grants as $grant)
                 <article wire:key="mobile-source-grant-{{ $grant->id }}" class="space-y-3 p-5">
                     <div class="flex items-start justify-between gap-3">
-                        <div><p class="text-sm font-semibold text-foreground">{{ $grant->dataSource?->name ?? 'Unlinked data source' }}</p><p class="mt-1 text-xs text-muted">{{ $grant->source_name }} · {{ $grant->dataSource?->provider?->name ?? $grant->sourceOwner?->name }}</p></div>
+                        <div><p class="text-sm font-semibold text-foreground">{{ $grant->dataSource?->name ?? 'Unlinked source system' }}</p><p class="mt-1 text-xs text-muted">{{ $grant->name }} · {{ $grant->dataSource?->provider?->name ?? $grant->sourceOwner?->name }}</p></div>
                         <x-ui.badge variant="info">{{ $grant->status->value }}</x-ui.badge>
                     </div>
                     <dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Effective from</dt><dd class="mt-1 font-medium text-foreground">{{ $grant->effective_from?->toDateString() }}</dd></div><div><dt class="text-muted">Effective until</dt><dd class="mt-1 font-medium text-foreground">{{ $grant->effective_until?->toDateString() ?? 'Open-ended' }}</dd></div></dl>
@@ -474,14 +474,14 @@ new class extends Component
 
     @if ($view === 'index' && in_array($action, ['revoke', 'supersede'], true) && $actionGrantId)
         @php($selectedGrant = $this->grant($actionGrantId))
-        <x-ui.modal :title="$action === 'revoke' ? 'Revoke authorization grant' : 'Supersede authorization grant'" description="{{ $selectedGrant->source_name }}" :close-url="route('administration.authorization-grants')">
+        <x-ui.modal :title="$action === 'revoke' ? 'Revoke authorization grant' : 'Supersede authorization grant'" :description="$selectedGrant->name" :close-url="route('administration.authorization-grants')">
             <form wire:submit="executeAction" class="space-y-4">
                 @if ($action === 'supersede')
                     <x-ui.select label="Replacement grant" wire:model="replacementId" required>
                         <option value="">Select a replacement grant</option>
                         @foreach ($this->grants as $replacement)
                             @if ($replacement->id !== $selectedGrant->id && $replacement->data_source_id === $selectedGrant->data_source_id)
-                                <option value="{{ $replacement->id }}">{{ $replacement->source_name }} ({{ $replacement->status->value }})</option>
+                                <option value="{{ $replacement->id }}">{{ $replacement->name }} ({{ $replacement->status->value }})</option>
                             @endif
                         @endforeach
                     </x-ui.select>

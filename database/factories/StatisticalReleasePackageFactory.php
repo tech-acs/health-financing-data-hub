@@ -26,7 +26,7 @@ class StatisticalReleasePackageFactory extends Factory
             'reference_period' => '2024',
             'reference_periods' => ['2024'],
             'version' => 'release-v1',
-            'scope' => ['geography' => 'national', 'grain' => 'national_total'],
+            'scope' => ['geography' => 'national'],
             'is_partial' => false,
             'included_outputs' => [],
             'excluded_outputs' => [],

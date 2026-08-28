@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\StatisticalReleasePackageStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\StatisticalReleasePackageFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,9 @@ class StatisticalReleasePackage extends Model
     /** @use HasFactory<StatisticalReleasePackageFactory> */
     use HasFactory;
 
-    protected $fillable = ['package_id', 'country_code', 'reference_period', 'reference_periods', 'version', 'scope', 'is_partial', 'included_outputs', 'excluded_outputs', 'domain_gaps', 'quality_assessment', 'limitations', 'methods', 'adjustments', 'provenance', 'dependency_manifest', 'status', 'is_current', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'decided_at', 'rejection_reason', 'superseded_by_id', 'withdrawn_at', 'withdrawal_reason', 'withdrawal_scope', 'affected_dependencies'];
+    use HasInstanceScope;
+
+    protected $fillable = ['package_id', 'country_code', 'accounting_round_id', 'reference_period', 'reference_periods', 'version', 'scope', 'is_partial', 'included_outputs', 'excluded_outputs', 'domain_gaps', 'quality_assessment', 'limitations', 'methods', 'adjustments', 'provenance', 'dependency_manifest', 'status', 'is_current', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'decided_at', 'rejection_reason', 'superseded_by_id', 'withdrawn_at', 'withdrawal_reason', 'withdrawal_scope', 'affected_dependencies'];
 
     protected static function booted(): void
     {
@@ -59,5 +62,10 @@ class StatisticalReleasePackage extends Model
     public function approvalWork(): BelongsTo
     {
         return $this->belongsTo(ApprovalWork::class);
+    }
+
+    public function accountingRound(): BelongsTo
+    {
+        return $this->belongsTo(AccountingRound::class);
     }
 }

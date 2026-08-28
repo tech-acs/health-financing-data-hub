@@ -7,6 +7,7 @@ use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaValueType;
+use App\Models\AccountingRound;
 use App\Models\DerivedIndicator;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
@@ -39,10 +40,13 @@ class DerivedIndicatorService
     /**
      * Calculate a new immutable result from one approved contract version.
      */
-    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography): DerivedIndicator
+    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography, ?AccountingRound $round = null): DerivedIndicator
     {
         Gate::forUser($analyst)->authorize('calculate', $contract);
         $this->assertApprovedContract($contract);
+        if ($round !== null && ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $period)->exists())) {
+            throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the indicator period.']);
+        }
         $dependencies = $contract->dependencies()->with(['shaAccount.rows', 'referenceInput'])->get();
         $this->assertDependencies($dependencies, $period, $geography);
 
@@ -75,6 +79,7 @@ class DerivedIndicatorService
             ->where('indicator_contract_id', $contract->id)
             ->where('period', $period)
             ->where('geography', $geography)
+            ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
             ->oldest('id')
             ->first();
 
@@ -86,11 +91,12 @@ class DerivedIndicatorService
         $quality = $this->quality($dependencies);
         $limitations = $this->limitations($contract, $dependencies, $quality);
 
-        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
+        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $round, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
             $existing = DerivedIndicator::query()
                 ->where('indicator_contract_id', $contract->id)
                 ->where('period', $period)
                 ->where('geography', $geography)
+                ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
                 ->oldest('id')
                 ->first();
 
@@ -109,6 +115,7 @@ class DerivedIndicatorService
             return DerivedIndicator::create([
                 'derived_indicator_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
+                'accounting_round_id' => $round?->id,
                 'indicator_contract_id' => $contract->id,
                 'contract_version' => $contract->version,
                 'code' => $contract->code,

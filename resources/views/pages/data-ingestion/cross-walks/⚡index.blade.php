@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Enums\SourceMappingRuleStatus;
 use App\Enums\SourceRowStatus;
+use App\Enums\ExpenditureType;
 use App\Models\CanonicalShaFact;
+use App\Models\AccountingRound;
 use App\Models\IchaClassification;
 use App\Models\IchaCode;
 use App\Models\SourceMappingRule;
@@ -12,6 +14,7 @@ use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Services\CrossWalkService;
 use App\Services\CrossWalkAccumulatorService;
+use App\Services\AccountingRoundService;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
@@ -27,6 +30,9 @@ new class extends Component
     #[Url(as: 'tab', except: 'mapped')]
     public string $mappingsTab = 'mapped';
 
+    #[Url(as: 'round', except: '')]
+    public string $round = '';
+
     public string $sourceSystem = '';
 
     public string $sourceLabel = '';
@@ -36,6 +42,8 @@ new class extends Component
     public string $ichaDimensionKey = '';
 
     public string $ichaDimensionValue = '';
+
+    public string $expenditureType = 'CURRENT';
 
     public ?int $stagedSourceId = null;
 
@@ -63,6 +71,8 @@ new class extends Component
 
     private CrossWalkAccumulatorService $accumulatorService;
 
+    private AccountingRoundService $roundService;
+
     public function mount(): void
     {
         if (request()->routeIs('workspace.sources.crosswalks.create')) {
@@ -74,10 +84,22 @@ new class extends Component
         $this->view = in_array($requestedView, ['mapping-workspace', 'rules', 'mapping-history'], true) ? $requestedView : 'mapping-workspace';
     }
 
-    public function boot(CrossWalkService $crossWalkService, CrossWalkAccumulatorService $accumulatorService): void
+    public function boot(CrossWalkService $crossWalkService, CrossWalkAccumulatorService $accumulatorService, AccountingRoundService $roundService): void
     {
         $this->crossWalkService = $crossWalkService;
         $this->accumulatorService = $accumulatorService;
+        $this->roundService = $roundService;
+    }
+
+    public function selectFactForRound(int $factId): void
+    {
+        if ($this->round === '') {
+            throw ValidationException::withMessages(['round' => 'Select an accounting round before selecting facts.']);
+        }
+        $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round);
+        $fact = CanonicalShaFact::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($factId);
+        $this->roundService->selectFact(auth()->user(), $round, $fact);
+        $this->message = 'Canonical fact selected for the accounting round.';
     }
 
     public function create(): void
@@ -120,6 +142,7 @@ new class extends Component
                 'source_label' => $item['source_label'],
                 'source_code' => $item['source_code'],
                 'icha_dimensions' => [$this->ichaDimensionKey => $this->ichaDimensionValue],
+                'expenditure_type' => $this->expenditureType,
                 'split_ratio' => $this->splitRatio,
                 'split_basis' => $this->splitBasis,
                 'effective_from' => $this->effectiveFrom,
@@ -396,7 +419,7 @@ new class extends Component
             'draft_rules' => SourceMappingRule::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', SourceMappingRuleStatus::Draft)->count(),
             'approved_rules' => SourceMappingRule::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', SourceMappingRuleStatus::Approved)->count(),
             'retired_rules' => SourceMappingRule::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', SourceMappingRuleStatus::Retired)->count(),
-            'review_rows' => SourceRow::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', '!=', SourceRowStatus::Mapped)->count(),
+            'review_rows' => SourceRow::query()->where('country_code', config('health_financing.instance.country_code'))->whereIn('status', [SourceRowStatus::Unmapped, SourceRowStatus::Review])->count(),
             'canonical_facts' => CanonicalShaFact::query()->where('country_code', config('health_financing.instance.country_code'))->count(),
         ];
     }
@@ -446,7 +469,8 @@ new class extends Component
 
     private function resetForm(): void
     {
-        $this->reset('sourceSystem', 'sourceLabel', 'sourceCode', 'ichaDimensionKey', 'ichaDimensionValue', 'splitRatio', 'splitBasis', 'effectiveFrom', 'effectiveUntil', 'selectedRowId', 'selectedRuleId', 'ruleSearch', 'stagedSourceId', 'currentItemIndex');
+        $this->reset('sourceSystem', 'sourceLabel', 'sourceCode', 'ichaDimensionKey', 'ichaDimensionValue', 'expenditureType', 'splitRatio', 'splitBasis', 'effectiveFrom', 'effectiveUntil', 'selectedRowId', 'selectedRuleId', 'ruleSearch', 'stagedSourceId', 'currentItemIndex');
+        $this->expenditureType = ExpenditureType::Current->value;
         $this->splitRatio = '1';
         $this->allocationError = null;
     }
@@ -531,7 +555,7 @@ new class extends Component
             <x-ui.select id="accumulator-source" label="Staged dataset" wire:model.live="stagedSourceId">
                 <option value="">Select a staged dataset</option>
                 @foreach ($this->mappingDatasets as $dataset)
-                    <option value="{{ $dataset->id }}">{{ $dataset->dataSource?->name ?? 'Unlinked data source' }} · {{ $dataset->submission?->source_name ?? $dataset->original_filename ?? 'Staged dataset' }} · {{ $dataset->submission?->period }}</option>
+                        <option value="{{ $dataset->id }}">{{ $dataset->dataSource?->name ?? 'Unlinked source system' }} · {{ $dataset->submission?->source_name ?? $dataset->original_filename ?? 'Staged dataset' }} · {{ $dataset->submission?->period }}</option>
                 @endforeach
             </x-ui.select>
         </x-ui.panel>
@@ -550,7 +574,7 @@ new class extends Component
                     <div class="flex items-center gap-2 text-sm text-muted">
                         <span>{{ $progress }}% complete</span>
                         <span aria-hidden="true">·</span>
-                        <span>{{ $snapshot['source']->dataSource?->name ?? 'Unlinked data source' }} · {{ $snapshot['source']->submission?->period }}</span>
+                        <span>{{ $snapshot['source']->dataSource?->name ?? 'Unlinked source system' }} · {{ $snapshot['source']->submission?->period }}</span>
                     </div>
                 </div>
                 <div class="mt-4 h-2 overflow-hidden rounded-full bg-surface-muted" role="progressbar" aria-label="Mapping progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progress }}">
@@ -587,7 +611,7 @@ new class extends Component
                                 </div>
                             </div>
                             <div class="grid gap-4 px-5 py-4 sm:grid-cols-3 sm:px-6">
-                                <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Data source</p><p class="mt-1 text-sm font-semibold text-foreground">{{ $snapshot['source']->dataSource?->name ?? 'Unlinked data source' }}</p><p class="mt-1 text-xs text-muted">{{ $snapshot['source']->dataSource?->code ?? $snapshot['source']->submission?->source_system }}</p></div>
+                                <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Source system</p><p class="mt-1 text-sm font-semibold text-foreground">{{ $snapshot['source']->dataSource?->name ?? 'Unlinked source system' }}</p><p class="mt-1 text-xs text-muted">{{ $snapshot['source']->dataSource?->code ?? $snapshot['source']->submission?->source_system }}</p></div>
                                 <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Reporting period</p><p class="mt-1 text-sm font-semibold text-foreground">{{ $currentItem['period'] }}</p></div>
                                 <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Value</p><p class="mt-1 text-sm font-semibold text-foreground">{{ Number::format($currentItem['value'], precision: $currencyPlaces) }} {{ $currentItem['unit'] }}</p></div>
                             </div>
@@ -619,7 +643,12 @@ new class extends Component
                                 </x-ui.alert>
                             @endif
                             <form wire:submit="saveAllocation" class="space-y-5 p-5 sm:p-6">
-                                <div class="grid gap-4 md:grid-cols-2">
+                                <div class="grid gap-4 md:grid-cols-3">
+                                    <x-ui.select label="Expenditure type" wire:model="expenditureType" required>
+                                        @foreach (ExpenditureType::cases() as $type)
+                                            <option value="{{ $type->value }}">{{ str($type->value)->lower()->headline() }}</option>
+                                        @endforeach
+                                    </x-ui.select>
                                     <x-ui.select label="ICHA dimension" wire:model.live="ichaDimensionKey" required>
                                         <option value="">Select an ICHA dimension</option>
                                         @foreach ($this->ichaClassifications as $classification)
@@ -634,6 +663,15 @@ new class extends Component
                                     <x-ui.input label="Effective until" type="date" wire:model="effectiveUntil" />
                                 </div>
                                 <x-ui.textarea label="Split basis" hint="Documented justification for the split ratio." wire:model="splitBasis" required />
+                                <div class="rounded-md border border-warning/30 bg-warning/5 p-4">
+                                    <p class="text-sm font-semibold text-foreground">Outside SHA boundary?</p>
+                                    <p class="mt-1 text-xs text-muted">Use this only when the source line is valid but does not belong in the SHA healthcare boundary. The exclusion remains pending until approved.</p>
+                                    <div class="mt-4 space-y-4">
+                                        <x-ui.textarea label="Exclusion rationale" wire:model="exclusionRationale" />
+                                        <x-ui.input label="Evidence reference" wire:model="exclusionEvidenceReference" />
+                                        <x-ui.button type="button" variant="quiet" wire:click="excludeCurrentItem" wire:loading.attr="disabled" wire:target="excludeCurrentItem">Submit boundary exclusion</x-ui.button>
+                                    </div>
+                                </div>
                                 <div class="flex flex-col-reverse justify-between gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
                                     <div class="flex items-center gap-2">
                                         <x-ui.button type="button" variant="quiet" wire:click="previousItem" :disabled="$currentItemIndex === 0"><x-ui.icon name="arrow-right" size="4" class="rotate-180" /> Previous</x-ui.button>
@@ -712,7 +750,7 @@ new class extends Component
             <div id="mappings-panel-unmapped" role="tabpanel" aria-labelledby="mappings-tab-unmapped" class="mt-4">
             <x-ui.panel title="Unmatched row review queue" description="Rows without a matching approved rule remain visible for review.">
                 <x-ui.tabs aria-label="Mapping status tabs"><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'mapped'])" wire:navigate :active="false" id="mappings-tab-mapped" aria-controls="mappings-panel-mapped">Mapped <span class="text-xs font-normal text-muted">({{ $this->summary['canonical_facts'] }})</span></x-ui.tab><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'unmapped'])" wire:navigate :active="true" id="mappings-tab-unmapped" aria-controls="mappings-panel-unmapped">Unmapped <span class="text-xs font-normal text-muted">({{ $this->summary['review_rows'] }})</span></x-ui.tab></x-ui.tabs>
-                <div class="space-y-3">@forelse ($this->rows->filter(fn ($row): bool => $row->status->value !== 'MAPPED') as $row)<article wire:key="source-row-{{ $row->id }}" class="rounded-md border p-4 {{ $selectedRowId === $row->id ? 'border-primary bg-primary-soft' : 'border-border' }}"><div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-sm font-semibold text-foreground">{{ $row->source_label }} · {{ Number::format((float) $row->value, precision: $currencyPlaces) }} {{ $row->unit }}</p><p class="mt-1 text-xs text-muted">{{ $row->period }} · {{ $row->geography }} · {{ $row->grain }}</p></div><div class="flex items-center gap-2"><x-ui.badge :variant="$row->status->value === 'MAPPED' ? 'success' : 'warning'">{{ $row->status->value }}</x-ui.badge>@if ($row->status->value !== 'MAPPED')<x-ui.button type="button" size="sm" variant="secondary" wire:click="selectRow({{ $row->id }})" wire:loading.attr="disabled" wire:target="selectRow({{ $row->id }})"><span wire:loading.remove wire:target="selectRow({{ $row->id }})">Select record</span><span wire:loading wire:target="selectRow({{ $row->id }})">Selecting...</span></x-ui.button>@endif</div></div><p class="mt-2 text-xs text-muted">Dataset: {{ $row->stagedSource->original_filename ?? 'Preserved source payload' }} · {{ $row->stagedSource->submission?->source_name ?? 'Source submission' }}</p>@if ($row->unmatched_reason)<p class="mt-2 text-xs text-warning">{{ $row->unmatched_reason }}</p>@endif</article>@empty<x-ui.empty-state title="No source-data records in this queue" description="Records requiring review will appear here." icon="crosswalks" />@endforelse</div>
+                <div class="space-y-3">@forelse ($this->rows->filter(fn ($row): bool => $row->status->value !== 'MAPPED') as $row)<article wire:key="source-row-{{ $row->id }}" class="rounded-md border p-4 {{ $selectedRowId === $row->id ? 'border-primary bg-primary-soft' : 'border-border' }}"><div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-sm font-semibold text-foreground">{{ $row->source_label }} · {{ Number::format((float) $row->value, precision: $currencyPlaces) }} {{ $row->unit }}</p><p class="mt-1 text-xs text-muted">{{ $row->period }} · {{ $row->geography }} · </p></div><div class="flex items-center gap-2"><x-ui.badge :variant="$row->status->value === 'MAPPED' ? 'success' : 'warning'">{{ $row->status->value }}</x-ui.badge>@if ($row->status->value !== 'MAPPED')<x-ui.button type="button" size="sm" variant="secondary" wire:click="selectRow({{ $row->id }})" wire:loading.attr="disabled" wire:target="selectRow({{ $row->id }})"><span wire:loading.remove wire:target="selectRow({{ $row->id }})">Select record</span><span wire:loading wire:target="selectRow({{ $row->id }})">Selecting...</span></x-ui.button>@endif</div></div><p class="mt-2 text-xs text-muted">Dataset: {{ $row->stagedSource->original_filename ?? 'Preserved source payload' }} · {{ $row->stagedSource->submission?->source_name ?? 'Source submission' }}</p>@if ($row->unmatched_reason)<p class="mt-2 text-xs text-warning">{{ $row->unmatched_reason }}</p>@endif</article>@empty<x-ui.empty-state title="No source-data records in this queue" description="Records requiring review will appear here." icon="crosswalks" />@endforelse</div>
                 @if ($selectedRowId)
                     @php($selectedRow = $this->rows->firstWhere('id', $selectedRowId))
                     <div class="mt-5 rounded-md border border-primary/40 bg-primary-soft p-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wider text-primary">Mapping selected row</p><p class="mt-1 font-semibold text-foreground">{{ $selectedRow?->source_label }} · {{ $selectedRow?->value !== null ? Number::format((float) $selectedRow->value, precision: $currencyPlaces) : '' }} {{ $selectedRow?->unit }}</p><p class="mt-1 text-xs text-muted">Choose an approved rule to preview the transformation.</p></div><x-ui.button type="button" variant="quiet" size="sm" wire:click="$set('selectedRowId', null)">Cancel</x-ui.button></div><x-ui.input class="mt-4" wire:model.live.debounce.300ms="ruleSearch" label="Find an approved mapping rule" placeholder="Search source system, label, or code" /><div class="mt-3 space-y-2">@forelse ($this->approvedRules as $rule)<button type="button" wire:click="selectRule({{ $rule->id }})" @class(['flex w-full items-start justify-between gap-3 rounded-md border p-3 text-left text-sm', 'border-primary bg-surface' => $selectedRuleId === $rule->id, 'border-border bg-surface hover:border-primary' => $selectedRuleId !== $rule->id])><span><span class="block font-semibold text-foreground">{{ $rule->source_label }}</span><span class="mt-1 block text-xs text-muted">{{ $rule->source_system }}{{ $rule->source_code ? ' · '.$rule->source_code : '' }} · {{ $this->formatDimensions($rule->icha_dimensions) }}</span></span><x-ui.badge variant="success">Approved</x-ui.badge></button>@empty<p class="text-sm text-muted">No approved rules match this search.</p>@endforelse</div>@if ($selectedRuleId)<div class="mt-4 border-t border-primary/20 pt-4"><p class="text-xs font-bold uppercase tracking-wider text-primary">Preview</p><p class="mt-1 text-sm text-foreground">This row will be processed with the selected approved rule. Source lineage and split ratio will be preserved.</p><div class="mt-3 flex justify-end"><x-ui.button type="button" wire:click="mapSelectedRow" wire:loading.attr="disabled" wire:target="mapSelectedRow"><span wire:loading.remove wire:target="mapSelectedRow">Confirm mapping</span><span wire:loading wire:target="mapSelectedRow">Mapping row...</span></x-ui.button></div></div>@endif</div>
@@ -722,6 +760,20 @@ new class extends Component
         @endif
 
         @if ($view === 'mapping-history' && $this->mappingsTab === 'mapped')
+            @if ($round !== '')
+                <x-ui.panel class="mb-4" title="Round inputs" description="Select the canonical facts that this accounting round will use when assembling an account.">
+                    <div class="space-y-2">
+                        @forelse ($this->facts as $fact)
+                            <div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
+                                <div><p class="text-sm font-medium text-foreground">{{ $fact->sourceRow?->source_label ?? 'Source record' }}</p><p class="mt-1 text-xs text-muted">{{ $fact->period }} · {{ $fact->geography }} ·  · {{ $fact->value }} {{ $fact->unit }}</p></div>
+                                <x-ui.button type="button" size="sm" variant="secondary" wire:click="selectFactForRound({{ $fact->id }})">Select fact</x-ui.button>
+                            </div>
+                        @empty
+                            <p class="text-sm text-muted">No canonical facts are available for this round.</p>
+                        @endforelse
+                    </div>
+                </x-ui.panel>
+            @endif
             <div id="mappings-panel-mapped" role="tabpanel" aria-labelledby="mappings-tab-mapped" class="mt-4">
             <x-ui.panel title="Canonical SHA cells" description="Cells preserve source-data record, staged source dataset, cross-walk version, split, and source-of-record decision lineage.">
                 <x-ui.tabs aria-label="Mapping status tabs"><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'mapped'])" wire:navigate :active="true" id="mappings-tab-mapped" aria-controls="mappings-panel-mapped">Mapped <span class="text-xs font-normal text-muted">({{ $this->summary['canonical_facts'] }})</span></x-ui.tab><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'unmapped'])" wire:navigate :active="false" id="mappings-tab-unmapped" aria-controls="mappings-panel-unmapped">Unmapped <span class="text-xs font-normal text-muted">({{ $this->summary['review_rows'] }})</span></x-ui.tab></x-ui.tabs>

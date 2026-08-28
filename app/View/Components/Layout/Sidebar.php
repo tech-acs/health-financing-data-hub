@@ -4,7 +4,10 @@ namespace App\View\Components\Layout;
 
 use App\Models\DataSource;
 use App\Models\DisclosureClearance;
+use App\Models\DomainConcept;
+use App\Models\Geography;
 use App\Models\IndicatorContract;
+use App\Models\ReportingPeriod;
 use App\Models\ShaAccount;
 use App\Models\SimulatorRun;
 use App\Models\SourceAuthorizationGrant;
@@ -67,7 +70,8 @@ class Sidebar extends Component
                         $this->child('Cross-walk rules', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], ['workspace.sources.crosswalks.view', 'workspace.sources.crosswalks.create']),
                         $this->child('Mapping history', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history']),
                     ], visible: Gate::allows('viewAny', SourceMappingRule::class)),
-                    $this->item('SHA 2011 accounts', 'workspace.sha.accounts', 'statistical-accounts', 'accounts', [
+                    $this->item('SHA', 'workspace.sha.accounts', 'statistical-accounts', 'accounts', [
+                        $this->child('Accounting rounds', 'workspace.sha.rounds', visible: Gate::allows('manage accounting rounds')),
                         $this->child('Accounts', 'workspace.sha.accounts.view', ['shaView' => 'sha-accounts'], ['workspace.sha.accounts', 'workspace.sha.accounts.view', 'workspace.sha.accounts.create']),
                         $this->child('Reconciliation checks', 'workspace.sha.accounts.view', ['shaView' => 'reconciliation-checks']),
                         $this->child('Balancing adjustments', 'workspace.sha.accounts.view', ['shaView' => 'balancing-adjustments']),
@@ -87,7 +91,7 @@ class Sidebar extends Component
                     $this->item('Publication', null, 'publication', 'releases', [
                         $this->child('Disclosure clearances', 'workspace.governance.disclosure-clearances', visible: Gate::allows('viewAny', DisclosureClearance::class)),
                         $this->child('Release packages', 'workspace.releases.view', ['releaseView' => 'catalogue'], ['workspace.releases.index', 'workspace.releases.view', 'workspace.releases.create'], visible: $this->canViewReleasePackages),
-                        $this->child('Release scorecard', 'workspace.scorecard.view', ['scorecardView' => 'published'], ['workspace.scorecard.index', 'workspace.scorecard.view'], visible: $this->canViewReleasePackages),
+                        $this->child('Release outputs', 'workspace.release-outputs.view', ['releaseOutputView' => 'published'], ['workspace.release-outputs.index', 'workspace.release-outputs.view'], visible: $this->canViewReleasePackages),
                     ], visible: Gate::allows('viewAny', DisclosureClearance::class) || $this->canViewReleasePackages),
                 ], $this->visibleItem(...))),
             ],
@@ -108,13 +112,16 @@ class Sidebar extends Component
     private function systemGroups(): array
     {
         return array_values(array_filter([
-            $this->group('Source registry', 'system-source-registry', 'sources', [
-                $this->child('Data providers', 'administration.data-providers', visible: Gate::allows('viewAny', SourceOwner::class)),
-                $this->child('Data sources', 'administration.data-sources', visible: Gate::allows('viewAny', DataSource::class)),
-                $this->child('Data provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
+            $this->group('Source registry', 'system-source-registry', 'plug', [
+                $this->child('Provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
+                $this->child('Providers', 'administration.data-providers', visible: Gate::allows('viewAny', SourceOwner::class)),
+                $this->child('Source systems', 'administration.data-sources', visible: Gate::allows('viewAny', DataSource::class)),
             ]),
             $this->group('Ingestion controls', 'system-ingestion-controls', 'sources', [
                 $this->child('Source authorization grants', 'administration.authorization-grants', activeRoutes: ['administration.authorization-grants', 'administration.authorization-grants.create'], visible: Gate::allows('viewAny', SourceAuthorizationGrant::class)),
+                $this->child('Domain concepts', 'administration.domain-concepts', visible: Gate::allows('viewAny', DomainConcept::class)),
+                $this->child('Geographies', 'administration.geographies', visible: Gate::allows('viewAny', Geography::class)),
+                $this->child('Reporting periods', 'administration.reporting-periods', visible: Gate::allows('viewAny', ReportingPeriod::class)),
                 $this->child('Ingestion pipelines', 'administration.ingestion-pipelines', visible: Gate::allows('viewAny', SourceIngestionPipeline::class)),
             ]),
             $this->group('Access control', 'system-access', 'governance', [

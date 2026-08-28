@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ShaReconciliationStatus;
+use App\Models\AccountingRound;
 use App\Models\CanonicalShaFact;
 use App\Models\ShaAccount;
 use App\Models\ShaBalancingAdjustment;
@@ -10,6 +11,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new class extends Component
@@ -18,9 +20,11 @@ new class extends Component
 
     public string $period = '';
 
+    #[Url(as: 'round', except: '')]
+    public string $round = '';
+
     public string $geography = '';
 
-    public string $grain = '';
 
     public string $version = '';
 
@@ -61,13 +65,11 @@ new class extends Component
     public function updatedPeriod(): void
     {
         $this->geography = $this->availableGeographies[0] ?? '';
-        $this->grain = $this->availableGrains[0] ?? '';
         $this->version = $this->nextVersion();
     }
 
     public function updatedGeography(): void
     {
-        $this->grain = $this->availableGrains[0] ?? '';
         $this->version = $this->nextVersion();
     }
 
@@ -94,9 +96,9 @@ new class extends Component
         $this->accountService->assemble(auth()->user(), [
             'period' => $this->period,
             'geography' => $this->geography,
-            'grain' => $this->grain,
             'version' => $this->version,
             'expected_total' => $this->expectedTotal,
+            'accounting_round_id' => $this->round !== '' ? (int) $this->round : null,
         ]);
         $this->message = 'Draft SHA account assembled from approved canonical facts.';
         $this->view = 'index';
@@ -174,6 +176,7 @@ new class extends Component
         return ShaAccount::query()
             ->with(['rows', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
             ->latest()
             ->limit(50)
             ->get();
@@ -242,32 +245,24 @@ new class extends Component
     }
 
     #[Computed]
-    public function availableGrains(): array
-    {
-        return $this->factScopes()
-            ->where('period', $this->period)
-            ->where('geography', $this->geography)
-            ->pluck('grain')
-            ->unique()
-            ->values()
-            ->all();
-    }
-
-    #[Computed]
     public function factScopes(): Collection
     {
         return CanonicalShaFact::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED'))
+            ->when($this->round !== '', fn ($query) => $query->whereHas('roundInputs', fn ($query) => $query->where('accounting_round_id', (int) $this->round)))
             ->distinct()
             ->orderByDesc('period')
             ->orderBy('geography')
-            ->orderBy('grain')
-            ->get(['period', 'geography', 'grain']);
+            ->get(['period', 'geography']);
     }
 
     private function preselectScope(): void
     {
+        if ($this->round !== '') {
+            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->with('periods')->find((int) $this->round);
+            $this->period = $round?->periods->first()?->label ?? '';
+        }
         $first = $this->factScopes()->first();
 
         if ($first === null) {
@@ -275,7 +270,6 @@ new class extends Component
         }
         $this->period = $first->period;
         $this->geography = $first->geography;
-        $this->grain = $first->grain;
         $this->version = $this->nextVersion();
     }
 
@@ -285,7 +279,6 @@ new class extends Component
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('period', $this->period)
             ->where('geography', $this->geography)
-            ->where('grain', $this->grain)
             ->count();
 
         return 'sha-account-v'.($existing + 1);
@@ -313,7 +306,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Health Accounts Engine'], ['label' => 'SHA 2011 accounts']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Health Accounts Engine'], ['label' => 'System of Health Accounts']]" />
     @if ($view === 'create')
         <x-layout.page-header eyebrow="Health Accounts Engine" title="Assemble SHA account" description="Create a versioned national-by-default account from approved canonical SHA facts.">
             <x-slot name="actions"><x-ui.button type="button" variant="secondary" wire:click="index">Back to accounts</x-ui.button></x-slot>
@@ -332,10 +325,6 @@ new class extends Component
                         <option value="">Select geography</option>
                         @foreach ($this->availableGeographies as $availableGeography)<option value="{{ $availableGeography }}">{{ $availableGeography }}</option>@endforeach
                     </x-ui.select>
-                    <x-ui.select label="Grain" wire:model.live="grain" required>
-                        <option value="">Select grain</option>
-                        @foreach ($this->availableGrains as $availableGrain)<option value="{{ $availableGrain }}">{{ $availableGrain }}</option>@endforeach
-                    </x-ui.select>
                     <x-ui.input label="Account version" wire:model="version" required />
                     <x-ui.input label="Expected total (optional)" type="number" step="0.01" wire:model="expectedTotal" />
                     <div class="flex items-end justify-end"><x-ui.button type="submit" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
@@ -349,7 +338,7 @@ new class extends Component
         @endif
     @else
         @php
-            $titles = ['sha-accounts' => ['SHA 2011 accounts', 'Review versioned SHA 2011 account outputs and immutable source-data lineage.'], 'account-releases' => ['Account releases', 'Review approved SHA accounts that are ready to enter a statistical release package.'], 'reconciliation-checks' => ['Reconciliation checks', 'Inspect read-only reconciliation results and quantified discrepancies.'], 'balancing-adjustments' => ['Balancing adjustments', 'Review approved and pending estimated adjustment rows.']];
+            $titles = ['sha-accounts' => ['System of Health Accounts', 'Review versioned SHA 2011 account outputs and immutable source-data lineage.'], 'account-releases' => ['Account releases', 'Review approved SHA accounts that are ready to enter a statistical release package.'], 'reconciliation-checks' => ['Reconciliation checks', 'Inspect read-only reconciliation results and quantified discrepancies.'], 'balancing-adjustments' => ['Balancing adjustments', 'Review approved and pending estimated adjustment rows.']];
             $page = $titles[$view] ?? $titles['sha-accounts'];
             $currencyPlaces = config('health_financing.display.currency_decimal_places', 2);
         @endphp

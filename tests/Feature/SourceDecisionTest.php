@@ -22,7 +22,6 @@ function sourceDecisionAttributes(array $candidateIds): array
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
         'staged_source_ids' => $candidateIds,
         'assessments' => [
             $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high', 'notes' => 'Primary candidate.'],

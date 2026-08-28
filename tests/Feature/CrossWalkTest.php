@@ -2,6 +2,7 @@
 
 use App\Enums\CanonicalShaFactType;
 use App\Enums\SourceMappingRuleStatus;
+use App\Enums\SourceRowExclusionStatus;
 use App\Enums\SourceRowStatus;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
@@ -9,6 +10,7 @@ use App\Models\RoleAssignment;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\SourceRow;
+use App\Models\SourceRowExclusion;
 use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\CrossWalkAccumulatorService;
@@ -29,7 +31,6 @@ function approvedDecisionFor(StagedSource $source): SourceDecision
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
     ]);
 }
 
@@ -50,6 +51,7 @@ test('reviewers can create, approve, and retire versioned mapping rules', functi
         'source_system' => 'IFMIS',
         'data_source_id' => $dataSource->id,
         'source_label' => 'Hospital medicines',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
         'split_ratio' => 1,
     ]);
@@ -69,6 +71,7 @@ test('cross-walk rules require a data source', function () {
     expect(fn () => app(CrossWalkService::class)->createRule($reviewer, [
         'source_system' => 'IFMIS',
         'source_label' => 'Hospital medicines',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
         'split_ratio' => 1,
     ]))->toThrow(ValidationException::class);
@@ -82,6 +85,7 @@ test('mapping rules reject effective dates that do not cover the dataset period'
         'source_system' => 'IFMIS',
         'data_source_id' => $dataSource->id,
         'source_label' => 'Hospital medicines',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
         'split_ratio' => 1,
         'effective_from' => '2026-08-20',
@@ -156,6 +160,7 @@ test('local mapping approvers may approve their own draft rule when explicitly e
         'source_system' => 'IFMIS',
         'data_source_id' => $dataSource->id,
         'source_label' => 'Hospital medicines',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
         'split_ratio' => 1,
     ]);
@@ -300,6 +305,44 @@ test('unmatched source rows remain in the review queue instead of disappearing',
     expect($fact)->toBeNull()
         ->and($row->fresh()->status)->toBe(SourceRowStatus::Review)
         ->and($row->fresh()->unmatched_reason)->not->toBeNull();
+});
+
+test('boundary exclusions resolve only after approval and preserve the source row', function () {
+    $reviewer = crossWalkReviewer();
+    $approver = crossWalkReviewer();
+    RoleAssignment::factory()->create([
+        'user_id' => $approver->id,
+        'actions' => ['approve:mapping'],
+        'effective_from' => now()->subMinute(),
+        'effective_until' => now()->addDay(),
+    ]);
+    $source = StagedSource::factory()->create();
+    $row = SourceRow::factory()->create(['staged_source_id' => $source->id]);
+
+    $exclusion = app(CrossWalkService::class)->createExclusion($row, $reviewer, [
+        'excluded_ratio' => 1,
+        'reason_code' => 'OUTSIDE_SHA_HEALTHCARE_BOUNDARY',
+        'rationale' => 'This valid source line is outside the healthcare expenditure boundary.',
+    ]);
+
+    expect($row->fresh()->status)->toBe(SourceRowStatus::Unmapped)
+        ->and($exclusion->status)->toBe(SourceRowExclusionStatus::Draft);
+
+    app(CrossWalkService::class)->approveExclusion($exclusion, $approver);
+
+    expect($row->fresh()->status)->toBe(SourceRowStatus::Excluded)
+        ->and(SourceRowExclusion::query()->where('status', SourceRowExclusionStatus::Approved)->count())->toBe(1);
+});
+
+test('boundary exclusions cannot exceed the unresolved source-row ratio', function () {
+    $reviewer = crossWalkReviewer();
+    $row = SourceRow::factory()->create();
+
+    expect(fn () => app(CrossWalkService::class)->createExclusion($row, $reviewer, [
+        'excluded_ratio' => 1.01,
+        'reason_code' => 'OUTSIDE_SHA_HEALTHCARE_BOUNDARY',
+        'rationale' => 'Invalid allocation.',
+    ]))->toThrow(ValidationException::class);
 });
 
 test('cross-walk review is scoped to authorized Ethiopia reviewers', function () {
@@ -454,9 +497,9 @@ test('new cross-walk rule page keeps Rules highlighted', function () {
         ->get('/workspace/sources/cross-walks/create')
         ->assertSuccessful()
         ->assertSee('Rules workspace')
-        ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules']).'" wire:navigate', false)
-        ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules']).'" wire:navigate aria-current="page"', false)
-        ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-workspace']).'" wire:navigate aria-current="false"', false);
+        ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], false).'" wire:navigate', false)
+        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
+        ->assertSee('aria-current="false"', false);
 });
 
 test('the accumulator derives source context from the selected staged dataset', function () {

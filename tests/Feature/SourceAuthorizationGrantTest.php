@@ -24,19 +24,13 @@ test('an instance administrator can create a draft source authorization grant in
         ->set('dataSourceId', $dataSource->id)
         ->set('sourceName', 'Ethiopia IFMIS health expenditure export')
         ->set('concepts', ['total_health_expenditure'])
-        ->set('periods', ['2024'])
+        ->set('periods', ['FY 2024/25'])
         ->set('geographies', ['national'])
-        ->set('grains', ['national_total'])
         ->set('operations', ['access', 'staging', 'review'])
         ->set('authorizedUserIds', [$submitter->id])
-        ->set('retentionTerms', 'Retain for seven years')
-        ->set('reuseTerms', 'Internal Ethiopia analytical reuse')
-        ->set('publicationTerms', 'No publication without owner clearance')
-        ->set('revocationContact', 'source-owner@example.test')
+        ->set('dataUsageTerms', 'Retain for seven years. Internal Ethiopia analytical reuse. No publication without owner clearance.')
         ->set('effectiveFrom', '2024-01-01')
         ->set('effectiveUntil', '2026-12-31')
-        ->set('evidenceUri', 'https://example.test/mof/ifmis-grant')
-        ->set('reason', 'Authorized treasury source for the first release')
         ->call('createGrant')
         ->assertHasNoErrors()
         ->assertSet('message', 'Source-data authorization grant draft created.')
@@ -48,6 +42,7 @@ test('an instance administrator can create a draft source authorization grant in
         ->and($grant->country_code)->toBe('ETH')
         ->and($grant->data_source_id)->toBe($dataSource->id)
         ->and($grant->source_owner_id)->toBe($owner->id)
+        ->and($grant->data_usage_terms)->toBe('Retain for seven years. Internal Ethiopia analytical reuse. No publication without owner clearance.')
         ->and($grant->authorizedUsers()->whereKey($submitter->id)->exists())->toBeTrue()
         ->and(SourceAuthorizationGrantEvent::query()->where('event_type', 'grant_created')->exists())->toBeTrue();
 });
@@ -91,7 +86,6 @@ test('a valid grant authorizes the requested operation and revoked grants do not
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
-        'grains' => ['national_total'],
         'operations' => ['access', 'staging'],
     ]);
     $grant->authorizedUsers()->attach($submitter);
@@ -102,7 +96,6 @@ test('a valid grant authorizes the requested operation and revoked grants do not
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
     ])->id)->toBe($grant->id);
 
     expect(fn () => $service->authorize($submitter, [
@@ -110,7 +103,6 @@ test('a valid grant authorizes the requested operation and revoked grants do not
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
         'operation' => 'publish',
     ]))->toThrow(ValidationException::class);
 
@@ -121,7 +113,6 @@ test('a valid grant authorizes the requested operation and revoked grants do not
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
         'operation' => 'staging',
     ]))->toThrow(AuthorizationException::class);
 });
@@ -134,7 +125,7 @@ test('the source authorization workspace is limited to its permission', function
         ->assertSuccessful()
         ->assertSee('Grant register')
         ->assertSee('Notifications')
-        ->assertSee('Help')
+        ->assertSee('Guidance &amp; Reference', false)
         ->assertSee('English')
         ->assertSee('French')
         ->assertSeeHtml('wire:navigate');
@@ -161,7 +152,7 @@ test('authorization creation and provider management have separate route-backed 
     $this->actingAs($administrator)
         ->get('/administration/data-providers')
         ->assertSuccessful()
-        ->assertSee('Data providers')
+        ->assertSee('Providers')
         ->assertSee('Add provider')
         ->assertDontSee('Grant register');
 
@@ -169,6 +160,21 @@ test('authorization creation and provider management have separate route-backed 
         ->get('/administration/authorization-grants')
         ->assertSuccessful()
         ->assertDontSee('Manage providers');
+});
+
+test('grant creation presents provider as a readonly field', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/administration/authorization-grants/create')
+        ->assertSuccessful()
+        ->assertSee('id="grant-provider"', false)
+        ->assertSee('Provider')
+        ->assertSee('readonly', false)
+        ->assertSee('The date this grant becomes valid.')
+        ->assertSee('Leave empty for an open-ended grant with no expiry date.')
+        ->assertSee('md:col-span-2', false)
+        ->assertDontSee('Derived from source system');
 });
 
 test('source data and system submenus follow the ingestion lifecycle', function () {
@@ -181,8 +187,9 @@ test('source data and system submenus follow the ingestion lifecycle', function 
             'Source datasets',
             'Source-of-record decisions',
             'Source registry',
-            'Data providers',
-            'Data provider types',
+            'Provider types',
+            'Providers',
+            'Source systems',
             'Source authorization grants',
             'Ingestion pipelines',
             'Access control',
@@ -192,6 +199,7 @@ test('source data and system submenus follow the ingestion lifecycle', function 
         ->assertSee('aria-label="Toggle Sources submenu"', false)
         ->assertSee('aria-controls="sidebar-sources-children"', false)
         ->assertSee('aria-label="Toggle Source registry submenu"', false)
+        ->assertSee('M9 7V3m6 4V3', false)
         ->assertSee('aria-controls="sidebar-system-source-registry-children"', false)
         ->assertSee('aria-label="Toggle Ingestion controls submenu"', false)
         ->assertSee('aria-controls="sidebar-system-ingestion-controls-children"', false)
@@ -222,19 +230,22 @@ test('parent product menus stay expanded on nested create routes', function () {
         ->get('/workspace/statistical-accounts/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'statistical-accounts\') expanded = false"', false)
-        ->assertSee('aria-current="page"', false);
+        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
+        ->assertSee('aria-current="false"', false);
 
     $this->actingAs($administrator)
         ->get('/workspace/indicators/contracts/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'indicators\') expanded = false"', false)
-        ->assertSee('aria-current="page"', false);
+        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
+        ->assertSee('aria-current="false"', false);
 
     $this->actingAs($administrator)
         ->get('/workspace/simulator/runs/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'simulator\') expanded = false"', false)
-        ->assertSee('aria-current="page"', false);
+        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
+        ->assertSee('aria-current="false"', false);
 });
 
 test('data provider management is limited to its permission', function () {
@@ -252,11 +263,11 @@ test('the grant register filters and paginates results through Livewire URL stat
     $administrator = User::factory()->instanceAdministrator()->create();
     SourceAuthorizationGrant::factory()->count(15)->create([
         'status' => SourceAuthorizationGrantStatus::Active,
-        'source_name' => 'Target source supporting entry',
+        'name' => 'Target source supporting entry',
     ]);
     SourceAuthorizationGrant::factory()->create([
         'status' => SourceAuthorizationGrantStatus::Active,
-        'source_name' => 'Target source register entry',
+        'name' => 'Target source register entry',
     ]);
 
     Livewire::withQueryParams(['q' => 'Target source', 'status' => 'ACTIVE'])
@@ -346,18 +357,23 @@ test('source authorization grant events are immutable', function () {
         ->and($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft);
 });
 
-test('the grant form uses data sources and tag inputs for scope fields', function () {
+test('the grant form uses controlled selections for scope fields', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants/create')
         ->assertSuccessful()
-        ->assertSee('Data source')
+        ->assertSee('Source system')
         ->assertDontSee('Select owner')
-        ->assertSee('Type a period and press Enter')
-        ->assertSee('Type a concept and press Enter')
-        ->assertSee('Type a geography and press Enter')
-        ->assertSee('Type a grain and press Enter')
+        ->assertSee('Reporting periods')
+        ->assertSee('Authorized domain concepts')
+        ->assertSee('Data usage terms')
+        ->assertSee('Describe retention requirements, permitted reuse, and conditions for publishing or sharing the data or derived outputs.')
+        ->assertDontSee('Revocation contact')
+        ->assertSee('Choose the actions this grant allows.')
+        ->assertSeeInOrder(['Authorized users', 'Permitted operations'])
+        ->assertSeeInOrder(['Permitted operations', '</fieldset>', 'Choose the actions this grant allows.'])
+        ->assertSee('Select active places from the geography catalogue.')
         ->assertDontSee('Source family');
 });
 
@@ -374,12 +390,9 @@ test('the grant service rejects unauthorized administrators and out of scope gra
         'geographies' => ['national'],
         'operations' => ['staging'],
         'authorized_user_ids' => [$user->id],
-        'retention_terms' => 'Seven years',
-        'reuse_terms' => 'Internal',
-        'publication_terms' => 'Restricted',
+        'data_usage_terms' => 'Retention, reuse, and publication are restricted.',
         'effective_from' => '2024-01-01',
         'effective_until' => '2026-12-31',
-        'reason' => 'Should be denied',
     ]))->toThrow(AuthorizationException::class);
 
     $administrator = User::factory()->instanceAdministrator()->create();

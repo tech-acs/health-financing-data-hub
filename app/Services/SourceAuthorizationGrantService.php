@@ -9,6 +9,7 @@ use App\Enums\SourceAuthorizationOperation;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Models\ApprovalWork;
 use App\Models\DataSource;
+use App\Models\Geography;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
 use App\Models\SourceOwner;
@@ -30,31 +31,28 @@ class SourceAuthorizationGrantService
     public function create(User $administrator, array $attributes): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('create', SourceAuthorizationGrant::class);
+        if (isset($attributes['source_name']) && ! isset($attributes['name'])) {
+            $attributes['name'] = $attributes['source_name'];
+        }
         $validated = Validator::make($attributes, [
             'data_source_id' => ['required', 'integer', 'exists:data_sources,id'],
-            'source_name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255'],
             'concepts' => ['required', 'array', 'min:1'],
-            'concepts.*' => ['required', 'string', 'max:255'],
+            'concepts.*' => ['required', 'string', Rule::exists('domain_concepts', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
             'periods' => ['required', 'array', 'min:1'],
-            'periods.*' => ['required', 'string', 'max:50'],
+            'periods.*' => ['required', 'string', Rule::exists('reporting_periods', 'label')->where('country_code', config('health_financing.instance.country_code'))],
             'geographies' => ['required', 'array', 'min:1'],
-            'geographies.*' => ['required', 'string', 'max:100'],
-            'grains' => ['required', 'array', 'min:1'],
-            'grains.*' => ['required', 'string', 'max:100'],
+            'geographies.*' => ['required', Rule::exists('geographies', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
             'operations' => ['required', 'array', 'min:1'],
             'operations.*' => ['required', Rule::enum(SourceAuthorizationOperation::class)],
             'authorized_user_ids' => ['required', 'array', 'min:1'],
             'authorized_user_ids.*' => ['required', 'integer'],
-            'retention_terms' => ['required', 'string', 'max:2000'],
-            'reuse_terms' => ['required', 'string', 'max:2000'],
-            'publication_terms' => ['required', 'string', 'max:2000'],
-            'revocation_contact' => ['required', 'string', 'max:255'],
+            'data_usage_terms' => ['required', 'string', 'max:6000'],
             'effective_from' => ['required', 'date'],
             'effective_until' => ['nullable', 'date', 'after:effective_from'],
-            'evidence_uri' => ['nullable', 'url', 'max:2048'],
-            'evidence_reference' => ['nullable', 'string', 'max:255'],
-            'reason' => ['required', 'string', 'max:2000'],
         ])->validate();
+        $validated['concepts'] = array_values(array_unique($validated['concepts']));
+        $validated['periods'] = array_values(array_unique($validated['periods']));
         $dataSource = DataSource::query()->with('provider')->findOrFail($validated['data_source_id']);
         if ($dataSource->country_code !== config('health_financing.instance.country_code') || $dataSource->status !== 'ACTIVE') {
             throw ValidationException::withMessages(['data_source_id' => 'The data source must be an active Ethiopia data source.']);
@@ -76,7 +74,7 @@ class SourceAuthorizationGrantService
                 'created_by_user_id' => $administrator->id,
             ]);
             $grant->authorizedUsers()->sync($authorizedUserIds);
-            $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Created, null, SourceAuthorizationGrantStatus::Draft, $validated['reason']);
+            $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Created, null, SourceAuthorizationGrantStatus::Draft, null);
 
             return $grant;
         });
@@ -118,9 +116,6 @@ class SourceAuthorizationGrantService
             $this->assertStatus($grant, SourceAuthorizationGrantStatus::Review);
             if ($grant->approval_work_id === null) {
                 throw ValidationException::withMessages(['approval' => 'Grant approval work is missing.']);
-            }
-            if (! filled($grant->evidence_uri) && ! filled($grant->evidence_reference)) {
-                throw ValidationException::withMessages(['evidence' => 'Source-owner evidence is required before activation.']);
             }
             $this->approvalService->check($administrator, [
                 'work_id' => $grant->approval_work_id,
@@ -190,7 +185,7 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string, operation: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string, operation: string}  $request
      */
     public function authorize(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -198,8 +193,7 @@ class SourceAuthorizationGrantService
             'grant_id' => ['required', 'integer'],
             'concept' => ['required', 'string', 'max:255'],
             'period' => ['required', 'string', 'max:50'],
-            'geography' => ['required', 'string', 'max:100'],
-            'grain' => ['required', 'string', 'max:100'],
+            'geography' => ['required', Rule::exists('geographies', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
             'operation' => ['required', 'string', Rule::in(config('health_financing.source_authorization.operations'))],
         ])->validate();
         if ($actor->country_code !== config('health_financing.instance.country_code')) {
@@ -208,7 +202,6 @@ class SourceAuthorizationGrantService
         $concept = $request['concept'];
         $period = $request['period'];
         $geography = $request['geography'];
-        $grain = $request['grain'];
         $operation = $request['operation'];
         $grant = SourceAuthorizationGrant::query()
             ->whereKey($request['grant_id'])
@@ -224,7 +217,6 @@ class SourceAuthorizationGrantService
         $concepts = $grant?->getAttribute('concepts');
         $periods = $grant?->getAttribute('periods');
         $geographies = $grant?->getAttribute('geographies');
-        $grains = $grant?->getAttribute('grains');
         $operations = $grant?->getAttribute('operations');
 
         if ($grant === null
@@ -233,7 +225,6 @@ class SourceAuthorizationGrantService
             || ! is_array($concepts) || ! in_array($concept, $concepts, true)
             || ! is_array($periods) || ! in_array($period, $periods, true)
             || ! is_array($geographies) || ! in_array($geography, $geographies, true)
-            || ! is_array($grains) || ! in_array($grain, $grains, true)
             || ! is_array($operations) || ! in_array($operation, $operations, true)) {
             throw new AuthorizationException('No valid Ethiopia source authorization grant covers this request.');
         }
@@ -244,7 +235,7 @@ class SourceAuthorizationGrantService
     /**
      * Authorization seam for issue #25: call this before creating a staged submission.
      *
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
      */
     public function authorizeForStaging(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -252,7 +243,7 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
      */
     public function authorizeForReplay(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -260,7 +251,7 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, grain: string}  $request
+     * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
      */
     public function authorizeForTransformation(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -309,7 +300,6 @@ class SourceAuthorizationGrantService
             'from_status' => $fromStatus?->value,
             'to_status' => $toStatus?->value,
             'reason' => $reason,
-            'evidence_uri' => $grant->evidence_uri,
             'superseded_by_id' => $supersededById,
         ]);
     }

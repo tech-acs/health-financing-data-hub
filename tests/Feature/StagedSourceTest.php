@@ -43,7 +43,6 @@ function stagedSourceAttributes(SourceAuthorizationGrant $grant, string $provena
         'period' => '2024',
         'period_type' => 'calendar_year',
         'geography' => 'national',
-        'grain' => 'national_total',
         'format' => 'CSV',
         'units' => 'ETB',
         'currency_basis' => 'current_local_currency',

@@ -1,4 +1,10 @@
-<div class="min-h-screen lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
+@props(['wide' => false])
+
+<div @class([
+    'min-h-screen lg:grid',
+    'lg:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]' => ! $wide,
+    'lg:grid-cols-[minmax(20rem,0.7fr)_minmax(0,1.3fr)]' => $wide,
+])>
     <aside class="hidden border-r border-border bg-surface-muted lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16">
         <div>
             <div class="flex items-center gap-3">
@@ -23,7 +29,7 @@
     </aside>
 
     <main class="flex min-h-screen flex-col px-5 py-8 sm:px-8 sm:py-10 lg:px-12 xl:px-16">
-        <div class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+            <div @class(['mx-auto flex w-full flex-1 flex-col justify-center', 'max-w-5xl' => $wide, 'max-w-md' => ! $wide])>
             <div class="mb-8 lg:hidden">
                 {{ $logo }}
             </div>

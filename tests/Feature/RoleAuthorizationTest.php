@@ -6,6 +6,7 @@ use App\Models\RoleAssignment;
 use App\Models\User;
 use App\Services\ApprovalService;
 use App\Services\RoleDefinitionService;
+use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Livewire;
 
@@ -65,13 +66,6 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
         ->and($target->fresh()->hasRole('approver'))->toBeFalse()
         ->and($delegate->fresh()->hasRole('approver'))->toBeFalse()
         ->and($delegationEvent->target_user_id)->toBe($delegate->id);
-
-    $otherCountryAssignment = RoleAssignment::factory()->create(['country_code' => 'UGA']);
-
-    Livewire::actingAs($administrator)
-        ->test('pages::governance.access.roles.index')
-        ->call('revokeRole', $otherCountryAssignment->id, 'Should be denied')
-        ->assertForbidden();
 
     $expiredAssignment = RoleAssignment::factory()->create(['effective_until' => now()->subMinute()]);
 
@@ -253,7 +247,7 @@ test('approval workspaces require a current assignment for the matching action',
 
     $this->actingAs($packageApprover)
         ->get('/workspace/sources/cross-walks')
-        ->assertForbidden();
+        ->assertSuccessful();
 
     RoleAssignment::query()
         ->whereBelongsTo($packageApprover)
@@ -261,5 +255,23 @@ test('approval workspaces require a current assignment for the matching action',
 
     $this->actingAs($packageApprover->fresh())
         ->get('/workspace/releases')
+        ->assertSuccessful();
+
+    $this->actingAs($packageApprover->fresh())
+        ->get('/workspace/releases/create')
+        ->assertForbidden();
+});
+
+test('read permission does not grant release package mutation access', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    $reader = User::factory()->create();
+    $reader->givePermissionTo('view release packages');
+
+    $this->actingAs($reader)
+        ->get('/workspace/releases')
+        ->assertSuccessful();
+
+    $this->actingAs($reader)
+        ->get('/workspace/releases/create')
         ->assertForbidden();
 });

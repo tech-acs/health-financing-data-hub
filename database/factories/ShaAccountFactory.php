@@ -21,7 +21,7 @@ class ShaAccountFactory extends Factory
     public function definition(): array
     {
         return [
-            'account_id' => (string) Str::uuid(), 'country_code' => 'ETH', 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-v1', 'status' => ShaAccountStatus::Draft, 'method_version' => 'sha-account-method-v1', 'created_by_user_id' => User::factory(), 'reviewer_user_id' => null, 'approver_user_id' => null, 'source_lineage' => [], 'mapping_lineage' => [],
+            'account_id' => (string) Str::uuid(), 'country_code' => 'ETH', 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1', 'status' => ShaAccountStatus::Draft, 'method_version' => 'sha-account-method-v1', 'created_by_user_id' => User::factory(), 'reviewer_user_id' => null, 'approver_user_id' => null, 'source_lineage' => [], 'mapping_lineage' => [],
         ];
     }
 }

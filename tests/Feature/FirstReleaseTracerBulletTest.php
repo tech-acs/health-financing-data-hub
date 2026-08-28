@@ -26,7 +26,7 @@ use App\Services\CrossWalkService;
 use App\Services\DerivedIndicatorService;
 use App\Services\DisclosureClearanceService;
 use App\Services\IndicatorContractService;
-use App\Services\ScorecardService;
+use App\Services\ReleaseOutputService;
 use App\Services\ShaAccountService;
 use App\Services\SimulatorRunService;
 use App\Services\SourceDecisionService;
@@ -68,7 +68,6 @@ function tracerSubmissionAttributes(int $grantId, string $sourceName, string $so
         'period' => '2024',
         'period_type' => 'calendar_year',
         'geography' => 'national',
-        'grain' => 'national_total',
         'format' => 'JSON',
         'units' => 'ETB',
         'currency_basis' => 'current_local_currency',
@@ -91,7 +90,6 @@ function tracerDecisionAttributes(array $candidateIds): array
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
         'staged_source_ids' => $candidateIds,
         'assessments' => [
             $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high', 'value' => 10000000],
@@ -104,7 +102,7 @@ function tracerDecisionAttributes(array $candidateIds): array
     ];
 }
 
-test('the Ethiopia product contract runs from authorized source to published scorecard and isolated simulator baseline', function () {
+test('the Ethiopia product contract runs from authorized source to published release outputs and isolated simulator baseline', function () {
     $this->seed(IndicatorContractPresetSeeder::class);
     Queue::fake();
     $submitter = User::factory()->create();
@@ -112,7 +110,7 @@ test('the Ethiopia product contract runs from authorized source to published sco
     $analyst = tracerAdmin();
     $mappingReviewer = tracerApprover(['approve:mapping']);
     $approver = tracerApprover(['approve:source', 'approve:review', 'approve:reference', 'approve:indicator', 'approve:package']);
-    $analyst->givePermissionTo(['view scorecard', 'export scorecard']);
+    $analyst->givePermissionTo(['view release outputs', 'export release outputs']);
 
     $grant = SourceAuthorizationGrant::factory()->create([
         'status' => 'ACTIVE',
@@ -170,6 +168,7 @@ test('the Ethiopia product contract runs from authorized source to published sco
         'data_source_id' => $ifmisStaged->data_source_id,
         'source_label' => 'Hospital medicines',
         'source_code' => 'MEDICINES',
+        'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['health_care_function' => 'medicines', 'expenditure_type' => 'CURRENT'],
         'split_ratio' => 1,
     ]);
@@ -182,7 +181,7 @@ test('the Ethiopia product contract runs from authorized source to published sco
         ->and($fact->lineage['source_decision_id'])->toBe($decision->decision_id);
 
     $accountService = app(ShaAccountService::class);
-    $account = $accountService->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'grain' => 'national_total', 'version' => 'sha-account-tracer-v1']);
+    $account = $accountService->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-tracer-v1']);
     $accountService->submitForReview($account, $analyst);
     $account = $accountService->approveAccount($account, $approver);
 
@@ -252,8 +251,8 @@ test('the Ethiopia product contract runs from authorized source to published sco
         ->and($package->is_current)->toBeTrue()
         ->and($package->dependency_manifest)->not->toBeEmpty();
 
-    expect(app(ScorecardService::class)->packageFor($analyst, 'published')?->id)->toBe($package->id);
-    $export = app(ScorecardService::class)->export($analyst);
+    expect(app(ReleaseOutputService::class)->packageFor($analyst, 'published')?->id)->toBe($package->id);
+    $export = app(ReleaseOutputService::class)->export($analyst);
     ob_start();
     $export->sendContent();
     $csv = ob_get_clean();
@@ -315,13 +314,13 @@ test('the Ethiopia product contract runs from authorized source to published sco
     $packageService->supersede($analyst, $approver, $package, $replacement, [
         'reason' => 'Tracer replacement release.',
         'affected_scope' => ['geography' => 'national'],
-        'impact' => ['scorecard' => 'replacement'],
+        'impact' => ['release_outputs' => 'replacement'],
         'affected_dependencies' => $package->dependency_manifest,
     ]);
 
     expect($run->fresh()->baseline_version)->toBe('release-tracer-v1')
-        ->and(app(ScorecardService::class)->packageFor($analyst, 'published')?->id)->toBe($replacement->id)
-        ->and(collect(app(ScorecardService::class)->history($analyst))->pluck('id'))->toContain($package->id);
+        ->and(app(ReleaseOutputService::class)->packageFor($analyst, 'published')?->id)->toBe($replacement->id)
+        ->and(collect(app(ReleaseOutputService::class)->history($analyst))->pluck('id'))->toContain($package->id);
 });
 
 test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {

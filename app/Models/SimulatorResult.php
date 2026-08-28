@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SimulatorResultFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ class SimulatorResult extends Model
 {
     /** @use HasFactory<SimulatorResultFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['result_id', 'simulator_run_id', 'country_code', 'result_version', 'data_type', 'value_type', 'payload', 'lineage'];
 

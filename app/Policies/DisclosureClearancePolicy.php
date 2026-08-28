@@ -12,7 +12,7 @@ class DisclosureClearancePolicy
      */
     public function viewAny(User $user): bool
     {
-        return $this->canReview($user);
+        return $this->canView($user);
     }
 
     /**
@@ -20,7 +20,7 @@ class DisclosureClearancePolicy
      */
     public function view(User $user, DisclosureClearance $disclosureClearance): bool
     {
-        return $this->canReview($user) && $disclosureClearance->country_code === config('health_financing.instance.country_code');
+        return $this->canView($user) && $disclosureClearance->country_code === config('health_financing.instance.country_code');
     }
 
     /**
@@ -65,8 +65,18 @@ class DisclosureClearancePolicy
 
     private function canReview(User $user): bool
     {
+        return $this->canView($user)
+            && (
+                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
+                || $user->activeApprovalAssignmentFor('approve:disclosure') !== null
+            );
+    }
+
+    private function canView(User $user): bool
+    {
         return $user->country_code === config('health_financing.instance.country_code')
-            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
+            && ($user->hasPermissionTo('view disclosure clearances')
+                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
                 || $user->activeApprovalAssignmentFor('approve:disclosure') !== null);
     }
 }

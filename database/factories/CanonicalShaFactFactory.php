@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Enums\CanonicalShaFactType;
+use App\Enums\ExpenditureType;
 use App\Models\CanonicalShaFact;
 use App\Models\SourceMappingRule;
 use App\Models\SourceRow;
@@ -28,9 +29,9 @@ class CanonicalShaFactFactory extends Factory
             'staged_source_id' => StagedSource::factory(),
             'mapping_rule_id' => SourceMappingRule::factory(),
             'country_code' => config('health_financing.instance.country_code'),
+            'expenditure_type' => ExpenditureType::Current,
             'period' => '2024',
             'geography' => 'national',
-            'grain' => 'national_total',
             'fact_type' => CanonicalShaFactType::Observed,
             'value' => 10000000,
             'unit' => 'ETB',

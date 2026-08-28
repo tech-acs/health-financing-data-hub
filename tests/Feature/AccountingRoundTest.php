@@ -1,0 +1,140 @@
+<?php
+
+use App\Models\CanonicalShaFact;
+use App\Models\ReportingPeriod;
+use App\Models\User;
+use App\Services\AccountingRoundService;
+use App\Services\ShaAccountService;
+use Illuminate\Validation\ValidationException;
+
+function accountingRoundAdmin(): User
+{
+    return User::factory()->instanceAdministrator()->create();
+}
+
+function accountingPeriod(): ReportingPeriod
+{
+    return ReportingPeriod::query()->firstOrCreate(
+        ['country_code' => config('health_financing.instance.country_code'), 'label' => 'FY 2024/25'],
+        [
+            'period_id' => (string) str()->uuid(),
+            'period_type' => 'fiscal_year',
+            'starts_on' => '2024-07-01',
+            'ends_on' => '2025-06-30',
+            'is_active' => true,
+        ],
+    );
+}
+
+function accountingRoundMetadata(string $name): array
+{
+    return [
+        'name' => $name,
+        'description' => 'Accounting exercise description.',
+        'purpose' => 'Produce the official national health accounts estimate.',
+        'analytical_scope' => 'National current and capital health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'exchange_rate_basis' => 'Not applicable for local-currency reporting.',
+        'assumptions' => 'Approved source facts represent the selected reporting scope.',
+        'limitations' => 'Coverage depends on approved source submissions.',
+        'preparation_notes' => 'Prepared for the annual health financing review.',
+    ];
+}
+
+test('administrators can keep independent rounds open for the same period', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $service = app(AccountingRoundService::class);
+
+    $official = $service->create($administrator, accountingRoundMetadata('Official estimate'), [$period->id]);
+    $research = $service->create($administrator, accountingRoundMetadata('Research scenario'), [$period->id]);
+
+    expect($official->status)->toBe('OPEN')
+        ->and($research->status)->toBe('OPEN')
+        ->and($official->periods)->toHaveCount(1)
+        ->and($research->periods)->toHaveCount(1);
+});
+
+test('round-selected facts do not cross into another round account', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $roundService = app(AccountingRoundService::class);
+    $official = $roundService->create($administrator, accountingRoundMetadata('Official estimate'), [$period->id]);
+    $research = $roundService->create($administrator, accountingRoundMetadata('Research scenario'), [$period->id]);
+    $fact = CanonicalShaFact::factory()->create([
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+    ]);
+
+    $roundService->selectFact($administrator, $official, $fact);
+
+    $officialAccount = app(ShaAccountService::class)->assemble($administrator, [
+        'accounting_round_id' => $official->id,
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+        'version' => 'sha-account-official-v1',
+    ]);
+
+    expect($officialAccount->accounting_round_id)->toBe($official->id)
+        ->and($officialAccount->rows)->toHaveCount(1)
+        ->and(fn () => app(ShaAccountService::class)->assemble($administrator, [
+            'accounting_round_id' => $research->id,
+            'period' => 'FY 2024/25',
+            'geography' => 'national',
+            'version' => 'sha-account-research-v1',
+        ]))->toThrow(ValidationException::class);
+});
+
+test('closed rounds reject further fact selection', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $roundService = app(AccountingRoundService::class);
+    $round = $roundService->create($administrator, accountingRoundMetadata('Closed round'), [$period->id]);
+    $fact = CanonicalShaFact::factory()->create();
+    $roundService->close($administrator, $round);
+
+    expect(fn () => $roundService->selectFact($administrator, $round, $fact))
+        ->toThrow(ValidationException::class);
+});
+
+test('round metadata is persisted with verified classification snapshots', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+
+    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Metadata round'), [$period->id]);
+
+    expect($round->purpose)->toBe('Produce the official national health accounts estimate.')
+        ->and($round->currency_basis->value)->toBe('current_local_currency')
+        ->and($round->classification_versions)->toMatchArray(['HC' => 'SHA-2011', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011', 'FS' => 'SHA-2011']);
+});
+
+test('round metadata can be updated before an account exists and locks after assembly', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $service = app(AccountingRoundService::class);
+    $round = $service->create($administrator, accountingRoundMetadata('Editable round'), [$period->id]);
+
+    $updated = $service->updateMetadata($administrator, $round, accountingRoundMetadata('Updated round'));
+
+    expect($updated->name)->toBe('Updated round')
+        ->and($updated->metadataIsEditable())->toBeTrue()
+        ->and($updated->classification_versions)->toMatchArray(['HC' => 'SHA-2011', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011', 'FS' => 'SHA-2011']);
+
+    $fact = CanonicalShaFact::factory()->create([
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+    ]);
+    $service->selectFact($administrator, $updated, $fact);
+    app(ShaAccountService::class)->assemble($administrator, [
+        'accounting_round_id' => $updated->id,
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+        'version' => 'sha-account-metadata-v1',
+    ]);
+
+    expect($updated->refresh()->metadataIsEditable())->toBeFalse()
+        ->and(fn () => $service->updateMetadata($administrator, $updated, accountingRoundMetadata('Locked update')))
+        ->toThrow(ValidationException::class);
+});

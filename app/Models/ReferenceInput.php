@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\ReferenceInputFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,8 @@ class ReferenceInput extends Model
 {
     /** @use HasFactory<ReferenceInputFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['reference_id', 'country_code', 'series_key', 'label', 'source_name', 'source_path', 'vintage', 'period', 'value', 'unit', 'currency_basis', 'data_type', 'checksum', 'lineage', 'approval_context', 'status', 'version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'approved_at', 'retired_at'];
 

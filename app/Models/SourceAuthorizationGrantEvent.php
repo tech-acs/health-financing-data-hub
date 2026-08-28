@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Illuminate\Database\Eloquent\Model;
 
 class SourceAuthorizationGrantEvent extends Model
 {
+    use HasInstanceScope;
+
     protected static function booted(): void
     {
         static::updating(fn (): never => throw new \LogicException('Source grant events are immutable.'));
@@ -14,6 +17,6 @@ class SourceAuthorizationGrantEvent extends Model
 
     protected $fillable = [
         'source_authorization_grant_id', 'source_owner_id', 'actor_user_id', 'country_code', 'event_type',
-        'from_status', 'to_status', 'reason', 'evidence_uri', 'superseded_by_id',
+        'from_status', 'to_status', 'reason', 'superseded_by_id',
     ];
 }

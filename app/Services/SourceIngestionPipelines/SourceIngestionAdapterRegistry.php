@@ -26,7 +26,7 @@ class SourceIngestionAdapterRegistry
             ],
             SourceIngestionAdapterKey::Aggregation->value => [
                 'label' => 'Aggregation',
-                'description' => 'Roll records up to a declared grain. Available in a future pipeline version.',
+                'description' => 'Roll records up to a declared geography resolution. Available in a future pipeline version.',
                 'version' => 'reserved',
                 'executable' => false,
             ],

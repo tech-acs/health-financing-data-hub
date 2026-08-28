@@ -27,7 +27,6 @@ class SourceDecisionFactory extends Factory
             'concept' => 'total_health_expenditure',
             'period' => '2024',
             'geography' => 'national',
-            'grain' => 'national_total',
             'status' => SourceDecisionStatus::Draft,
             'created_by_user_id' => User::factory(),
             'reviewer_user_id' => null,

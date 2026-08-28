@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\SimulatorRunStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SimulatorRunFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,8 @@ class SimulatorRun extends Model
 {
     /** @use HasFactory<SimulatorRunFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = [
         'run_id', 'country_code', 'statistical_release_package_id', 'baseline_package_id', 'baseline_version',

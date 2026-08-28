@@ -20,7 +20,6 @@ return new class extends Migration
             $table->string('country_code', 3)->index();
             $table->string('period', 50);
             $table->string('geography', 100);
-            $table->string('grain', 100);
             $table->string('fact_type', 20);
             $table->decimal('value', 24, 8);
             $table->string('unit', 100);
@@ -30,7 +29,7 @@ return new class extends Migration
             $table->json('lineage');
             $table->timestamps();
 
-            $table->index(['country_code', 'period', 'geography', 'grain']);
+            $table->index(['country_code', 'period', 'geography']);
             $table->unique(['source_row_id', 'mapping_rule_id']);
         });
     }

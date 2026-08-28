@@ -2,15 +2,20 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalWorkStatus;
 use App\Enums\CanonicalShaFactType;
+use App\Enums\ExpenditureType;
 use App\Enums\SourceMappingRuleStatus;
+use App\Enums\SourceRowExclusionStatus;
 use App\Enums\SourceRowStatus;
+use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
 use App\Models\IchaClassification;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\SourceRow;
+use App\Models\SourceRowExclusion;
 use App\Models\StagedSource;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -18,6 +23,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class CrossWalkService
@@ -33,6 +39,7 @@ class CrossWalkService
             'source_code' => ['nullable', 'string', 'max:255'],
             'source_label' => ['required', 'string', 'max:255'],
             'icha_dimensions' => ['required', 'array', 'min:1'],
+            'expenditure_type' => ['required', Rule::enum(ExpenditureType::class)],
             'split_ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
             'split_basis' => ['nullable', 'string', 'max:2000'],
             'effective_from' => ['nullable', 'date'],
@@ -57,6 +64,7 @@ class CrossWalkService
             }
         }
         $validated['icha_dimensions'] = $this->validatedIchaDimensions($validated['icha_dimensions']);
+        unset($validated['icha_dimensions']['expenditure_type']);
         $dataSource = DataSource::query()->findOrFail($validated['data_source_id']);
         if ($dataSource->country_code !== config('health_financing.instance.country_code') || $dataSource->status !== 'ACTIVE' || $dataSource->code !== strtoupper($validated['source_system'])) {
             throw ValidationException::withMessages(['data_source_id' => 'The data source must be an active Ethiopia source matching the source system.']);
@@ -70,6 +78,7 @@ class CrossWalkService
             'rule_id' => (string) Str::uuid(),
             'country_code' => config('health_financing.instance.country_code'),
             'status' => SourceMappingRuleStatus::Draft,
+            'expenditure_type' => $validated['expenditure_type'],
             'version' => 'cross-walk-v1',
             'created_by_user_id' => $reviewer->id,
         ]);
@@ -130,6 +139,63 @@ class CrossWalkService
         $rule->update(['status' => SourceMappingRuleStatus::Approved, 'approved_by_user_id' => $reviewer->id]);
 
         return $rule->refresh();
+    }
+
+    /** @param array<string, mixed> $attributes */
+    public function createExclusion(SourceRow $row, User $reviewer, array $attributes): SourceRowExclusion
+    {
+        Gate::forUser($reviewer)->authorize('viewAny', SourceMappingRule::class);
+        $validated = validator($attributes, [
+            'excluded_ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
+            'reason_code' => ['required', 'in:OUTSIDE_SHA_HEALTHCARE_BOUNDARY'],
+            'rationale' => ['required', 'string', 'max:5000'],
+            'evidence_reference' => ['nullable', 'string', 'max:2048'],
+        ])->validate();
+
+        $this->assertRowCanBeResolved($row, (float) $validated['excluded_ratio']);
+
+        return DB::transaction(function () use ($row, $reviewer, $validated): SourceRowExclusion {
+            $exclusion = SourceRowExclusion::create([
+                ...$validated,
+                'source_row_id' => $row->id,
+                'country_code' => $row->country_code,
+                'status' => SourceRowExclusionStatus::Draft,
+                'created_by_user_id' => $reviewer->id,
+            ]);
+            $work = ApprovalWork::create([
+                'work_type' => 'review',
+                'owner_id' => $reviewer->id,
+                'country_code' => $row->country_code,
+                'subject_type' => $exclusion->getMorphClass(),
+                'subject_id' => $exclusion->id,
+                'action' => 'approve:mapping',
+                'submitted_by_user_id' => $reviewer->id,
+            ]);
+            $exclusion->update(['approval_work_id' => $work->id]);
+
+            return $exclusion->refresh();
+        });
+    }
+
+    public function approveExclusion(SourceRowExclusion $exclusion, User $reviewer): SourceRowExclusion
+    {
+        Gate::forUser($reviewer)->authorize('viewAny', SourceMappingRule::class);
+        if ($reviewer->activeApprovalAssignmentFor('approve:mapping') === null) {
+            throw new AuthorizationException('The approver role is not authorized for boundary exclusions.');
+        }
+        if ($exclusion->getRawOriginal('status') !== SourceRowExclusionStatus::Draft->value || $exclusion->approval_work_id === null) {
+            throw ValidationException::withMessages(['exclusion' => 'Only draft boundary exclusions can be approved.']);
+        }
+        if ($exclusion->created_by_user_id === $reviewer->id && config('health_financing.governance.allow_self_approval') !== true) {
+            throw new AuthorizationException('Self-approval of boundary exclusions is not permitted.');
+        }
+        $sourceRow = SourceRow::query()->findOrFail($exclusion->source_row_id);
+        $this->assertRowCanBeResolved($sourceRow, (float) $exclusion->excluded_ratio, $exclusion->id);
+        $exclusion->update(['status' => SourceRowExclusionStatus::Approved, 'approved_by_user_id' => $reviewer->id, 'decided_at' => now()]);
+        $this->updateRowResolution(SourceRow::query()->findOrFail($sourceRow->id));
+        $this->approvalService()->complete(ApprovalWork::query()->findOrFail($exclusion->approval_work_id), $reviewer, ApprovalWorkStatus::Approved);
+
+        return $exclusion->refresh();
     }
 
     public function retireRule(SourceMappingRule $rule, User $reviewer): SourceMappingRule
@@ -235,7 +301,6 @@ class CrossWalkService
             'concept' => $row->concept,
             'period' => $row->period,
             'geography' => $row->geography,
-            'grain' => $row->grain,
         ]);
         $periodDate = CarbonImmutable::createFromFormat('Y', substr($row->period, 0, 4))->startOfYear();
         if (($rule->effective_from !== null && $periodDate->isBefore($rule->effective_from)) || ($rule->effective_until !== null && $periodDate->isAfter($rule->effective_until))) {
@@ -261,7 +326,6 @@ class CrossWalkService
             ->where('concept', $row->concept)
             ->where('period', $row->period)
             ->where('geography', $row->geography)
-            ->where('grain', $row->grain)
             ->first();
         if ($decision === null) {
             throw ValidationException::withMessages(['source_decision' => 'An approved source decision is required before mapping this row.']);
@@ -287,11 +351,11 @@ class CrossWalkService
                 'country_code' => $lockedRow->country_code,
                 'period' => $lockedRow->period,
                 'geography' => $lockedRow->geography,
-                'grain' => $lockedRow->grain,
                 'fact_type' => $splitRatio < 1 ? CanonicalShaFactType::Apportioned : CanonicalShaFactType::Observed,
                 'value' => (float) $lockedRow->value * $splitRatio,
                 'unit' => $lockedRow->unit,
                 'icha_dimensions' => $rule->icha_dimensions,
+                'expenditure_type' => $rule->expenditure_type,
                 'split_ratio' => $splitRatio,
                 'split_basis' => $rule->split_basis,
                 'lineage' => [
@@ -304,7 +368,7 @@ class CrossWalkService
                     'split_ratio' => $splitRatio,
                 ],
             ]);
-            $lockedRow->update(['status' => $existingRatio + $splitRatio >= 1 ? SourceRowStatus::Mapped : SourceRowStatus::Review, 'mapping_rule_id' => $rule->id, 'unmatched_reason' => null]);
+            $this->updateRowResolution($lockedRow);
 
             return $fact;
         });
@@ -316,5 +380,34 @@ class CrossWalkService
 
         return ($rule->effective_from === null || ! $periodDate->isBefore($rule->effective_from))
             && ($rule->effective_until === null || ! $periodDate->isAfter($rule->effective_until));
+    }
+
+    private function assertRowCanBeResolved(SourceRow $row, float $ratio, ?int $ignoreExclusionId = null): void
+    {
+        $mapped = (float) $row->canonicalFacts()->sum('split_ratio');
+        $excluded = (float) $row->exclusions()
+            ->where('status', SourceRowExclusionStatus::Approved)
+            ->when($ignoreExclusionId !== null, fn ($query) => $query->where('id', '<>', $ignoreExclusionId))
+            ->sum('excluded_ratio');
+
+        if ($mapped + $excluded + $ratio > 1.00001) {
+            throw ValidationException::withMessages(['excluded_ratio' => 'Mapping and exclusion ratios for one source row cannot exceed 1.']);
+        }
+    }
+
+    private function updateRowResolution(SourceRow $row): void
+    {
+        $mapped = (float) $row->canonicalFacts()->sum('split_ratio');
+        $excluded = (float) $row->exclusions()->where('status', SourceRowExclusionStatus::Approved)->sum('excluded_ratio');
+        $total = $mapped + $excluded;
+        $status = $total >= 0.99999
+            ? ($mapped > 0 && $excluded > 0 ? SourceRowStatus::Resolved : ($excluded > 0 ? SourceRowStatus::Excluded : SourceRowStatus::Mapped))
+            : ($total > 0 ? SourceRowStatus::Review : SourceRowStatus::Unmapped);
+        $row->update(['status' => $status, 'unmatched_reason' => $status === SourceRowStatus::Unmapped ? $row->unmatched_reason : null]);
+    }
+
+    private function approvalService(): ApprovalService
+    {
+        return app(ApprovalService::class);
     }
 }

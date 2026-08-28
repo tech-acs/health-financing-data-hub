@@ -12,11 +12,11 @@ class SourceOwnerType extends Model
     /** @use HasFactory<SourceOwnerTypeFactory> */
     use HasFactory;
 
-    protected $fillable = ['code', 'name', 'description', 'is_active', 'sort_order'];
+    protected $fillable = ['name', 'description', 'is_active'];
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'sort_order' => 'integer'];
+        return ['is_active' => 'boolean'];
     }
 
     /** @return HasMany<SourceOwner, $this> */

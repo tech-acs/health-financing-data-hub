@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\IndicatorContractStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\IndicatorContractFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,8 @@ class IndicatorContract extends Model
 {
     /** @use HasFactory<IndicatorContractFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['contract_id', 'country_code', 'code', 'version', 'title', 'domain', 'definition', 'numerator', 'denominator', 'unit', 'period', 'source_path', 'calculation_method', 'quality_rules', 'limitations', 'status', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'decided_at', 'retired_at', 'supersedes_id'];
 

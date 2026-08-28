@@ -16,7 +16,8 @@
 @endphp
 
 @php($tag = $href ? 'a' : 'button')
+@php($isInternalHref = $href && (str_starts_with($href, '/') || str_starts_with($href, url('/'))))
 
-<{{ $tag }} @if ($href) href="{{ $href }}" @else type="{{ $type }}" @endif {{ $attributes->merge(['class' => 'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 '.$variants[$variant].' '.$sizes[$size]]) }}>
+<{{ $tag }} @if ($href) href="{{ $href }}" @else type="{{ $type }}" @endif @if ($isInternalHref && ! $attributes->has('wire:navigate')) wire:navigate @endif {{ $attributes->merge(['class' => 'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 '.$variants[$variant].' '.$sizes[$size]]) }}>
     {{ $slot }}
 </{{ $tag }}>

@@ -34,7 +34,6 @@ class StoreSourceSubmissionRequest extends FormRequest
             'period' => ['required', 'string', 'max:50'],
             'period_type' => ['required', Rule::in(config('health_financing.source_submission.period_types'))],
             'geography' => ['required', 'string', 'max:100'],
-            'grain' => ['required', 'string', 'max:100'],
             'format' => ['required', Rule::in(config('health_financing.source_submission.formats'))],
             'units' => ['required', Rule::in(config('health_financing.source_submission.units'))],
             'currency_basis' => ['required', Rule::in(config('health_financing.source_submission.currency_bases'))],

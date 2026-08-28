@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\ShaAccountStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\ShaAccountFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,9 @@ class ShaAccount extends Model
     /** @use HasFactory<ShaAccountFactory> */
     use HasFactory;
 
-    protected $fillable = ['account_id', 'country_code', 'period', 'geography', 'grain', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'is_partial', 'partial_scope', 'limitations', 'rejection_reason', 'decided_at', 'source_lineage', 'mapping_lineage'];
+    use HasInstanceScope;
+
+    protected $fillable = ['account_id', 'country_code', 'accounting_round_id', 'period', 'geography', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'is_partial', 'partial_scope', 'limitations', 'rejection_reason', 'decided_at', 'source_lineage', 'mapping_lineage'];
 
     protected function casts(): array
     {
@@ -59,5 +62,10 @@ class ShaAccount extends Model
     public function approvalWork(): BelongsTo
     {
         return $this->belongsTo(ApprovalWork::class);
+    }
+
+    public function accountingRound(): BelongsTo
+    {
+        return $this->belongsTo(AccountingRound::class);
     }
 }

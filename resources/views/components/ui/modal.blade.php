@@ -1,7 +1,7 @@
 @props(['title', 'description' => null, 'closeUrl' => null])
 
 <div
-    class="fixed inset-0 z-50 flex items-end justify-center bg-foreground/40 p-0 sm:items-center sm:p-6"
+    class="fixed !mt-0 inset-0 z-50 flex items-end justify-center bg-foreground/40 p-0 sm:items-center sm:p-6"
     role="dialog"
     aria-modal="true"
     aria-labelledby="{{ $attributes->get('id', 'modal-title') }}"
@@ -13,7 +13,7 @@
                 @if ($description)<p class="mt-1 text-sm text-muted">{{ $description }}</p>@endif
             </div>
             @if ($closeUrl)
-                <a href="{{ $closeUrl }}" aria-label="Close dialog" class="rounded-md p-2 text-muted hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">&times;</a>
+                <a href="{{ $closeUrl }}" wire:navigate aria-label="Close dialog" class="rounded-md p-2 text-muted hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">&times;</a>
             @endif
         </div>
         <div class="p-5">{{ $slot }}</div>

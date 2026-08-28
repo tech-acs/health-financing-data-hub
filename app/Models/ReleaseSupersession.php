@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\ReleaseSupersessionFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ class ReleaseSupersession extends Model
 {
     /** @use HasFactory<ReleaseSupersessionFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['supersession_id', 'superseded_package_id', 'replacement_package_id', 'country_code', 'reference_period', 'reason', 'affected_scope', 'old_manifest', 'new_manifest', 'impact', 'affected_dependencies', 'reviewer_user_id', 'approver_user_id', 'effective_at'];
 

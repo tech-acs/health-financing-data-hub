@@ -28,7 +28,6 @@ return new class extends Migration
             $table->string('period', 50)->nullable();
             $table->string('period_type', 50)->nullable();
             $table->string('geography', 100)->nullable();
-            $table->string('grain', 100)->nullable();
             $table->string('format', 100)->nullable();
             $table->string('units', 100)->nullable();
             $table->string('currency_basis', 100)->nullable();

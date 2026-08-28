@@ -179,7 +179,7 @@ new class extends Component
 ?>
 
 <div class="disclosure-clearances-page space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Home', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Governance'], ['label' => 'Disclosure clearances']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Governance'], ['label' => 'Disclosure clearances']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Disclosure clearances" description="Review restricted outputs for re-identification, statistical, and source-term risk before package inclusion or export.">
         <x-slot name="actions"><x-ui.input wire:model="reReviewAt" label="Re-review date" type="date" /></x-slot>
     </x-layout.page-header>

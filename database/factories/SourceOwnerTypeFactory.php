@@ -15,11 +15,9 @@ class SourceOwnerTypeFactory extends Factory
         $name = fake()->unique()->words(2, true);
 
         return [
-            'code' => str($name)->slug('_')->toString(),
             'name' => str($name)->headline()->toString(),
             'description' => fake()->sentence(),
             'is_active' => true,
-            'sort_order' => 0,
         ];
     }
 }

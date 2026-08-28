@@ -24,7 +24,6 @@ return new class extends Migration
             $table->string('unit', 100);
             $table->string('period', 50);
             $table->string('geography', 100);
-            $table->string('grain', 100);
             $table->string('status', 20)->index();
             $table->text('unmatched_reason')->nullable();
             $table->string('payload_locator', 255);

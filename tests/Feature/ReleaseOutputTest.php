@@ -3,63 +3,63 @@
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
-use App\Services\ScorecardService;
+use App\Services\ReleaseOutputService;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
-test('published scorecard reads only the explicit current approved package', function () {
+test('published release outputs read only the explicit current approved package', function () {
     $user = User::factory()->instanceAdministrator()->create();
     $current = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => false, 'version' => 'release-v2']);
 
-    $package = app(ScorecardService::class)->packageFor($user, 'published');
+    $package = app(ReleaseOutputService::class)->packageFor($user, 'published');
 
     expect($package?->id)->toBe($current->id)
         ->and($package?->quality_assessment['status'])->toBe('PASS');
 });
 
-test('scorecard views and exports are Ethiopia scoped', function () {
+test('release output views and exports are Ethiopia scoped', function () {
     $user = User::factory()->instanceAdministrator()->create();
 
-    $this->actingAs($user)->get('/workspace/scorecard/published')
+    $this->actingAs($user)->get('/workspace/release-outputs/published')
         ->assertSuccessful()
-        ->assertSee('Release scorecard')
-        ->assertSee('Release scorecard')
+        ->assertSee('Release outputs')
+        ->assertSee('Release outputs')
         ->assertSee('Current published package')
-        ->assertSee('Explore working, review, published, and historical views of governed statistical release packages.')
+        ->assertSee('Inspect draft, review, published, and historical outputs from governed statistical release packages.')
         ->assertSee('No current published package')
         ->assertSee('Release packages')
-        ->assertSee('Release scorecard');
+        ->assertSee('Release outputs');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
-        ->get('/workspace/scorecard/published')
+        ->get('/workspace/release-outputs/published')
         ->assertForbidden();
 });
 
-test('scorecard export requires an explicit current approved package', function () {
+test('release output export requires an explicit current approved package', function () {
     $user = User::factory()->instanceAdministrator()->create();
 
-    expect(fn () => app(ScorecardService::class)->export($user))->toThrow(HttpException::class);
+    expect(fn () => app(ReleaseOutputService::class)->export($user))->toThrow(HttpException::class);
 });
 
-test('scorecard consolidates package states behind one filter', function () {
+test('release outputs consolidate package states behind one filter', function () {
     $user = User::factory()->instanceAdministrator()->create();
 
     Livewire::actingAs($user)
-        ->test('pages::analytics.scorecard.index')
-        ->assertSee('Release scorecard views')
+        ->test('pages::analytics.releases.outputs.index')
+        ->assertSee('Release output views')
         ->assertSee('Published')
         ->assertSee('Under review')
         ->assertSee('Drafts')
         ->assertSee('History')
-        ->assertDontSee('id="scorecard-view"', false)
+        ->assertDontSee('id="release-output-view"', false)
         ->assertSee('Draft packages')
         ->set('view', 'history')
         ->assertSee('Release history');
 
     $this->actingAs($user)
-        ->get('/workspace/scorecard/published')
-        ->assertSee('Release scorecard')
+        ->get('/workspace/release-outputs/published')
+        ->assertSee('Release outputs')
         ->assertSee('Analytics & Publication')
         ->assertDontSee('Analytics &amp;amp; Publication', false)
         ->assertDontSee('Working view')

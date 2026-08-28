@@ -29,6 +29,7 @@ class SourceMappingRuleFactory extends Factory
             'source_code' => 'MED-001',
             'source_label' => 'Hospital medicines',
             'icha_dimensions' => ['HC' => 'HC.5.1'],
+            'expenditure_type' => 'CURRENT',
             'split_ratio' => 1,
             'split_basis' => null,
             'status' => SourceMappingRuleStatus::Approved,

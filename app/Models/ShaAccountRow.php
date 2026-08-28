@@ -14,7 +14,7 @@ class ShaAccountRow extends Model
     /** @use HasFactory<ShaAccountRowFactory> */
     use HasFactory;
 
-    protected $fillable = ['sha_account_id', 'canonical_sha_fact_id', 'sha_balancing_adjustment_id', 'hc', 'hp', 'hf', 'fs', 'expenditure_type', 'value', 'unit', 'value_type', 'coverage_status', 'lineage'];
+    protected $fillable = ['sha_account_id', 'canonical_sha_fact_id', 'source_decision_id', 'sha_balancing_adjustment_id', 'hc', 'hp', 'hf', 'fs', 'expenditure_type', 'value', 'unit', 'value_type', 'coverage_status', 'lineage'];
 
     protected static function booted(): void
     {
@@ -35,5 +35,10 @@ class ShaAccountRow extends Model
     public function canonicalFact(): BelongsTo
     {
         return $this->belongsTo(CanonicalShaFact::class);
+    }
+
+    public function sourceDecision(): BelongsTo
+    {
+        return $this->belongsTo(SourceDecision::class);
     }
 }

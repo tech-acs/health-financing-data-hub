@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceIngestionPipelineFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,8 @@ class SourceIngestionPipeline extends Model
 {
     /** @use HasFactory<SourceIngestionPipelineFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = [
         'pipeline_id', 'data_source_id', 'source_authorization_grant_id', 'country_code', 'name', 'description',

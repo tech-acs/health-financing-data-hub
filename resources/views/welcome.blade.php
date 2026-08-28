@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="description" content="A governed data workspace for turning health financing records into comparable, publication-ready evidence.">
+        <meta name="description" content="Connect existing financial and health systems to produce timely, comparable, traceable SHA 2011 evidence.">
         <title>Health Financing Data Hub</title>
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=figtree:400,500,600,700&display=swap" rel="stylesheet" />
@@ -37,7 +37,7 @@
                         <div class="max-w-2xl">
                             <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">A governed data workspace</p>
                             <h1 class="mt-5 max-w-2xl text-4xl font-semibold leading-[1.08] tracking-[-0.04em] text-foreground sm:text-6xl">Turn health financing data into evidence you can trust.</h1>
-                            <p class="mt-6 max-w-xl text-base leading-7 text-muted sm:text-lg">Bring source records, SHA 2011 accounts, indicators, releases, and scenarios into one traceable workflow built for careful decisions.</p>
+                            <p class="mt-6 max-w-xl text-base leading-7 text-muted sm:text-lg">Connect existing financial and health systems to produce timely, granular, comparable SHA 2011 evidence without rebuilding the evidence base through ad hoc studies every few years.</p>
                             <div class="mt-8 flex flex-wrap items-center gap-3">
                                 @auth
                                     <x-ui.button href="{{ route('dashboard') }}">Open the workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>
@@ -47,9 +47,9 @@
                                 <a href="#workflow" class="inline-flex min-h-10 items-center gap-2 rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:border-primary hover:text-primary-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">See how it works <x-ui.icon name="chevron-down" size="4" /></a>
                             </div>
                             <div class="mt-10 flex flex-wrap gap-x-6 gap-y-3 border-t border-border pt-5 text-xs text-muted">
-                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-success"></span>Country-scoped evidence</span>
-                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-primary"></span>Versioned and traceable</span>
-                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-info"></span>Ready for review</span>
+                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-success"></span>Timely, comparable evidence</span>
+                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-primary"></span>Disaggregation for allocation</span>
+                                <span class="inline-flex items-center gap-2"><span class="size-2 rounded-full bg-info"></span>Figures traceable to transactions</span>
                             </div>
                         </div>
 
@@ -95,7 +95,7 @@
                 </section>
 
                 <section id="capabilities" class="mx-auto max-w-7xl scroll-mt-8 px-5 py-16 sm:px-8 lg:px-10 lg:py-24">
-                    <div class="max-w-2xl"><p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">One connected platform</p><h2 class="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Built for the full evidence lifecycle.</h2><p class="mt-4 text-base leading-7 text-muted">Each module has a clear job. Together they make health financing work easier to inspect, explain, and reuse.</p></div>
+                    <div class="max-w-2xl"><p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">One connected platform</p><h2 class="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Built for the full evidence lifecycle.</h2><p class="mt-4 text-base leading-7 text-muted">Together, financial and health data provide the disaggregation needed to direct resources by scheme, provider, function, geography, and period.</p></div>
                     <div class="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                         <article class="group rounded-panel border border-border bg-surface p-5 transition-colors hover:border-primary/50 hover:bg-surface-muted">
                             <div class="flex size-11 items-center justify-center rounded-md bg-primary-soft text-primary-strong"><x-ui.icon name="sources" size="6" /></div><p class="mt-6 text-xs font-bold uppercase tracking-[0.14em] text-primary">01 / Data Ingestion</p><h3 class="mt-2 text-lg font-semibold text-foreground">Start with source truth.</h3><p class="mt-3 text-sm leading-6 text-muted">Authorize, receive, stage, and review source data without losing its original identity or scope.</p><a href="#workflow" class="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary-strong underline-offset-4 group-hover:underline">Explore the workflow <x-ui.icon name="arrow-right" size="4" /></a>
@@ -126,7 +126,7 @@
 
                 <section id="governance" class="mx-auto max-w-7xl scroll-mt-8 px-5 py-16 sm:px-8 lg:px-10 lg:py-24">
                     <div class="grid gap-12 lg:grid-cols-[1fr_1.15fr] lg:items-start">
-                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Designed for confidence</p><h2 class="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Governance is part of the data model.</h2><p class="mt-4 max-w-lg text-base leading-7 text-muted">Trust does not come from a final chart. It comes from knowing what entered the system, what changed, who reviewed it, and what the published result depends on.</p>@auth<x-ui.button class="mt-7" href="{{ route('dashboard') }}">Open the workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>@else<x-ui.button class="mt-7" href="{{ route('login') }}">Sign in to continue <x-ui.icon name="arrow-right" size="4" /></x-ui.button>@endauth</div>
+                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Designed for confidence</p><h2 class="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Governance is part of the data model.</h2><p class="mt-4 max-w-lg text-base leading-7 text-muted">Reported figures remain linked to systems of record, creating an auditable path from source transactions through mapping, review, and release.</p>@auth<x-ui.button class="mt-7" href="{{ route('dashboard') }}">Open the workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>@else<x-ui.button class="mt-7" href="{{ route('login') }}">Sign in to continue <x-ui.icon name="arrow-right" size="4" /></x-ui.button>@endauth</div>
                         <div class="grid gap-3 sm:grid-cols-2">
                             <div class="rounded-panel border border-border bg-surface p-5"><x-ui.icon name="governance" size="6" class="text-primary-strong" /><h3 class="mt-5 text-base font-semibold text-foreground">Explicit approvals</h3><p class="mt-2 text-sm leading-6 text-muted">Review gates keep decisions visible and prevent silent promotion of uncertain records.</p></div>
                             <div class="rounded-panel border border-border bg-surface p-5"><x-ui.icon name="review" size="6" class="text-primary-strong" /><h3 class="mt-5 text-base font-semibold text-foreground">Immutable history</h3><p class="mt-2 text-sm leading-6 text-muted">Changes, rejections, withdrawals, and supersessions remain available for audit.</p></div>

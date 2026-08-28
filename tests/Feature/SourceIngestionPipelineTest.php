@@ -17,7 +17,6 @@ function pipelineGrant(User $administrator, string $status = 'ACTIVE'): SourceAu
         'created_by_user_id' => $administrator->id,
         'status' => $status,
         'operations' => ['access', 'staging'],
-        'evidence_reference' => 'PIPELINE-GRANT-001',
     ]);
 }
 
@@ -50,14 +49,13 @@ test('an active pipeline can parse a CSV through Laravel Pipeline', function () 
 
     $context = app(SourceIngestionPipelineRunner::class)->run($pipeline, new IngestionPipelineContext(
         actor: $administrator,
-        payload: "concept,source_label,value,unit,period,geography,grain\ntotal_health_expenditure,IFMIS,125,ETB,2024,national,national_total",
+        payload: "concept,source_label,value,unit,period,geography\ntotal_health_expenditure,IFMIS,125,ETB,2024,national",
         metadata: [
             'format' => 'CSV',
             'concepts' => ['total_health_expenditure'],
             'units' => 'ETB',
             'period' => '2024',
             'geography' => 'national',
-            'grain' => 'national_total',
         ],
     ));
 

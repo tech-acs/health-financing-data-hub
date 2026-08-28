@@ -10,12 +10,12 @@ class SourceOwnerTypeSeeder extends Seeder
     public function run(): void
     {
         foreach ([
-            ['code' => 'government_ministry', 'name' => 'Government ministry', 'description' => 'A national or subnational government ministry.', 'sort_order' => 10],
-            ['code' => 'government_agency', 'name' => 'Government agency', 'description' => 'A government authority, institute, or agency.', 'sort_order' => 20],
-            ['code' => 'development_partner', 'name' => 'Development partner', 'description' => 'A bilateral, multilateral, or development-financing partner.', 'sort_order' => 30],
-            ['code' => 'external_reference', 'name' => 'External reference', 'description' => 'An external research, publication, or reference source.', 'sort_order' => 40],
+            ['name' => 'Government ministry', 'description' => 'A national or subnational government ministry.'],
+            ['name' => 'Government agency', 'description' => 'A government authority, institute, or agency.'],
+            ['name' => 'Development partner', 'description' => 'A bilateral, multilateral, or development-financing partner.'],
+            ['name' => 'External source', 'description' => 'An external research, publication, or reference source.'],
         ] as $type) {
-            $record = SourceOwnerType::query()->firstOrNew(['code' => $type['code']]);
+            $record = SourceOwnerType::query()->firstOrNew(['name' => $type['name']]);
             $record->fill($type);
             $record->is_active ??= true;
             $record->save();

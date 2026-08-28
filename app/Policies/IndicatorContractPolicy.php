@@ -12,7 +12,7 @@ class IndicatorContractPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $this->canManage($user);
+        return $this->canView($user);
     }
 
     /**
@@ -20,7 +20,7 @@ class IndicatorContractPolicy
      */
     public function view(User $user, IndicatorContract $indicatorContract): bool
     {
-        return $this->canManage($user) && $indicatorContract->country_code === config('health_financing.instance.country_code');
+        return $this->canView($user) && $indicatorContract->country_code === config('health_financing.instance.country_code');
     }
 
     /**
@@ -79,8 +79,19 @@ class IndicatorContractPolicy
 
     private function canManage(User $user): bool
     {
+        return $this->canView($user)
+            && (
+                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
+                || $user->activeApprovalAssignmentFor('approve:indicator') !== null
+                || $user->activeApprovalAssignmentFor('approve:reference') !== null
+            );
+    }
+
+    private function canView(User $user): bool
+    {
         return $user->country_code === config('health_financing.instance.country_code')
-            && (($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
+            && ($user->hasPermissionTo('view indicators')
+                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
                 || $user->activeApprovalAssignmentFor('approve:indicator') !== null
                 || $user->activeApprovalAssignmentFor('approve:reference') !== null);
     }

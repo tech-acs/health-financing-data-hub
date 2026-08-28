@@ -1,6 +1,78 @@
-<x-app-layout>
-    <x-layout.breadcrumbs :items="[['label' => 'Overview'], ['label' => 'Home']]" />
-    <x-layout.page-header eyebrow="Health Financing Data Hub" title="Home" description="A clear view of the current release, data quality, and work that needs attention.">
+<?php
+
+use App\Models\ApprovalWork;
+use App\Models\AuthorizationEvent;
+use App\Models\DerivedIndicator;
+use App\Models\DisclosureClearance;
+use App\Models\SimulatorRun;
+use App\Models\SourceDecision;
+use App\Models\SourceMappingRule;
+use App\Models\SourceSubmission;
+use App\Services\CurrentReleaseService;
+use Illuminate\Support\Collection;
+use Livewire\Component;
+
+new class extends Component
+{
+    public ?\App\Models\StatisticalReleasePackage $currentRelease = null;
+
+    public int $currentReleaseIndicatorCount = 0;
+
+    public int $sourceCount = 0;
+
+    public int $verifiedSourceCount = 0;
+
+    public int $qualityCoverage = 0;
+
+    public int $openReviewCount = 0;
+
+    public array $openReviewItems = [];
+
+    public array $myWork = [];
+
+    public Collection $activities;
+
+    public function mount(CurrentReleaseService $currentReleaseService): void
+    {
+        $countryCode = config('health_financing.instance.country_code');
+        $userId = auth()->id();
+        $this->currentRelease = $currentReleaseService->latestPublishedForInstance();
+        $this->currentReleaseIndicatorCount = $this->currentRelease?->items()->where('output_type', 'derived_indicator')->count() ?? 0;
+        $this->sourceCount = SourceSubmission::query()->where('country_code', $countryCode)->count();
+        $this->verifiedSourceCount = SourceSubmission::query()->where('country_code', $countryCode)->where('status', 'STAGED')->count();
+        $indicatorCount = DerivedIndicator::query()->where('country_code', $countryCode)->count();
+        $passedIndicatorCount = DerivedIndicator::query()->where('country_code', $countryCode)->where('quality_status', 'PASS')->count();
+        $this->openReviewItems = [
+            ['label' => 'Data submissions', 'count' => SourceSubmission::query()->where('country_code', $countryCode)->where('status', 'QUARANTINED')->count(), 'variant' => 'warning', 'url' => route('workspace.sources.index')],
+            ['label' => 'Source-of-record decisions', 'count' => SourceDecision::query()->where('country_code', $countryCode)->where('status', 'REVIEW')->count(), 'variant' => 'info', 'url' => route('workspace.sources.decisions')],
+            ['label' => 'Disclosure clearances', 'count' => DisclosureClearance::query()->where('country_code', $countryCode)->where('decision', 'PENDING')->count(), 'variant' => 'danger', 'url' => route('workspace.governance.disclosure-clearances')],
+            ['label' => 'Mapping review', 'count' => SourceMappingRule::query()->where('country_code', $countryCode)->where('status', 'DRAFT')->count(), 'variant' => 'info', 'url' => route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules', 'status' => 'DRAFT'])],
+        ];
+        $this->openReviewCount = collect($this->openReviewItems)->sum('count');
+        $this->myWork = [
+            ['label' => 'Approval work you own', 'count' => ApprovalWork::query()->where('country_code', $countryCode)->where('owner_id', $userId)->count(), 'variant' => 'warning', 'url' => route('workspace.sources.decisions')],
+            ['label' => 'Quarantined submissions', 'count' => SourceSubmission::query()->where('country_code', $countryCode)->where('submitted_by_user_id', $userId)->where('status', 'QUARANTINED')->count(), 'variant' => 'danger', 'url' => route('workspace.sources.index')],
+            ['label' => 'Disclosure reviews', 'count' => DisclosureClearance::query()->where('country_code', $countryCode)->where('reviewer_user_id', $userId)->where('decision', 'PENDING')->count(), 'variant' => 'info', 'url' => route('workspace.governance.disclosure-clearances')],
+            ['label' => 'Simulator runs in progress', 'count' => SimulatorRun::query()->where('country_code', $countryCode)->where('submitted_by_user_id', $userId)->whereIn('status', ['QUEUED', 'RUNNING'])->count(), 'variant' => 'info', 'url' => route('workspace.simulator.view', ['simulatorView' => 'status'])],
+        ];
+        $this->qualityCoverage = $indicatorCount > 0 ? (int) round(($passedIndicatorCount / $indicatorCount) * 100) : 0;
+        $this->activities = AuthorizationEvent::query()
+            ->where('country_code', $countryCode)
+            ->latest()
+            ->limit(5)
+            ->get()
+            ->map(fn (AuthorizationEvent $event): array => [
+                'title' => str($event->event_type)->replace('_', ' ')->headline()->toString(),
+                'meta' => 'Authorization · '.$event->created_at?->diffForHumans(),
+                'status' => str($event->event_type)->contains(['revoked', 'expired']) ? 'warning' : 'success',
+            ]);
+    }
+};
+
+?>
+
+<div>
+    <x-layout.page-header eyebrow="Health Financing Data Hub" title="Workspace overview" description="A clear view of the current release, data quality, and work that needs attention.">
         <x-slot name="actions"><x-ui.button variant="secondary"><x-ui.icon name="download" size="4" /> Export summary</x-ui.button></x-slot>
     </x-layout.page-header>
 
@@ -18,7 +90,7 @@
                 <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Coverage</p><p class="mt-2 text-xl font-semibold text-foreground">{{ $currentRelease?->reference_period ?? '—' }}</p><p class="mt-1 text-xs text-muted">Reference period</p></div>
                 <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Assurance</p><p class="mt-2"><x-ui.status-indicator :status="$currentRelease ? 'success' : 'warning'" :label="$currentRelease ? 'Approved current release' : 'Release required'" /></p><p class="mt-1 text-xs text-muted">{{ $currentRelease ? 'Ready for governed use' : 'Assemble and approve a package' }}</p></div>
             </div>
-            <div class="mt-6 border-t border-border pt-5"><a href="{{ route('workspace.releases.index') }}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-primary-strong">View release details <x-ui.icon name="arrow-right" size="4" /></a></div>
+            <div class="mt-6 border-t border-border pt-5"><a href="{{ route('workspace.releases.index') }}" wire:navigate class="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-primary-strong">View release details <x-ui.icon name="arrow-right" size="4" /></a></div>
         </x-ui.panel>
         <x-ui.panel title="Data-quality summary" description="Across active release inputs">
             <div class="space-y-4">
@@ -47,4 +119,4 @@
             <div class="mt-5 border-t border-border pt-4"><a href="{{ route('workspace.governance.disclosure-clearances') }}" wire:navigate class="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-primary-strong">View team queues <x-ui.icon name="arrow-right" size="4" /></a></div>
         </x-ui.panel>
     </div>
-</x-app-layout>
+</div>

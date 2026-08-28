@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AuthorizationEvent extends Model
 {
+    use HasInstanceScope;
+
     protected static function booted(): void
     {
         static::updating(function (): void {

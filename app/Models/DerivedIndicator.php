@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\DerivedIndicatorQualityStatus;
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\DerivedIndicatorFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,7 +14,9 @@ class DerivedIndicator extends Model
     /** @use HasFactory<DerivedIndicatorFactory> */
     use HasFactory;
 
-    protected $fillable = ['derived_indicator_id', 'country_code', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'is_restricted', 'restricted_artifact_type', 'restricted_artifact_id', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
+    use HasInstanceScope;
+
+    protected $fillable = ['derived_indicator_id', 'country_code', 'accounting_round_id', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'is_restricted', 'restricted_artifact_type', 'restricted_artifact_id', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
 
     protected static function booted(): void
     {
@@ -34,5 +37,10 @@ class DerivedIndicator extends Model
     public function calculator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'calculated_by_user_id');
+    }
+
+    public function accountingRound(): BelongsTo
+    {
+        return $this->belongsTo(AccountingRound::class);
     }
 }

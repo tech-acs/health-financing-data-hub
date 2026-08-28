@@ -7,6 +7,9 @@ it('the public landing page presents the Data Hub', function () {
 
     $response->assertSuccessful()
         ->assertSee('Turn health financing data into evidence you can trust.')
+        ->assertSee('timely, granular, comparable SHA 2011 evidence')
+        ->assertSee('disaggregation needed to direct resources')
+        ->assertSee('an auditable path from source transactions')
         ->assertSee('Data Ingestion')
         ->assertSee('Health Accounts Engine')
         ->assertSee('Analytics &amp; Publication', false)

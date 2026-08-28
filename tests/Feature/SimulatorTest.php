@@ -8,6 +8,7 @@ use App\Models\SimulatorRun;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\SimulatorRunService;
+use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
@@ -178,4 +179,48 @@ test('simulator runs filter and paginate through URL state', function () {
     Livewire::actingAs($user)
         ->test('pages::simulator.index')
         ->assertSee('Advanced configuration');
+});
+
+test('users see only their own runs while administrators see all current-country runs', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+
+    $user = simulatorUser();
+    $otherUser = simulatorUser();
+    $admin = User::factory()->create();
+    $admin->assignRole('instance-administrator');
+
+    $package = currentSimulatorBaseline();
+    $ownRun = SimulatorRun::factory()->create([
+        'submitted_by_user_id' => $user->id,
+        'statistical_release_package_id' => $package->id,
+    ]);
+    $otherRun = SimulatorRun::factory()->create([
+        'submitted_by_user_id' => $otherUser->id,
+        'statistical_release_package_id' => $package->id,
+    ]);
+
+    expect(collect(app(SimulatorRunService::class)->runs($user))->pluck('id')->all())
+        ->toContain($ownRun->id)
+        ->not->toContain($otherRun->id)
+        ->and(collect(app(SimulatorRunService::class)->runs($admin))->pluck('id')->all())
+        ->toContain($ownRun->id)
+        ->toContain($otherRun->id);
+});
+
+test('administrators can cancel another users queued run', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+
+    $owner = simulatorUser();
+    $admin = User::factory()->create();
+    $admin->assignRole('instance-administrator');
+    $package = currentSimulatorBaseline();
+    $run = SimulatorRun::factory()->create([
+        'submitted_by_user_id' => $owner->id,
+        'statistical_release_package_id' => $package->id,
+        'status' => SimulatorRunStatus::Queued,
+    ]);
+
+    app(SimulatorRunService::class)->cancel($admin, $run);
+
+    expect($run->fresh()->status)->toBe(SimulatorRunStatus::Cancelled);
 });

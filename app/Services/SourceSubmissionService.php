@@ -56,7 +56,6 @@ class SourceSubmissionService
             'period' => ['required', 'string', 'max:50'],
             'period_type' => ['required', Rule::enum(SourcePeriodType::class)],
             'geography' => ['required', 'string', 'max:100'],
-            'grain' => ['required', 'string', 'max:100'],
             'format' => ['required', Rule::enum(SourceFormat::class)],
             'units' => ['required', 'string', 'max:100'],
             'currency_basis' => ['required', Rule::enum(CurrencyBasis::class)],
@@ -96,7 +95,6 @@ class SourceSubmissionService
                         'concept' => (string) $concept,
                         'period' => (string) ($attributes['period'] ?? ''),
                         'geography' => (string) ($attributes['geography'] ?? ''),
-                        'grain' => (string) ($attributes['grain'] ?? ''),
                     ]);
                     $grant ??= $authorizedGrant;
                 } catch (AuthorizationException|ValidationException $exception) {
@@ -180,7 +178,6 @@ class SourceSubmissionService
                     'period' => $attributes['period'] ?? null,
                     'period_type' => $attributes['period_type'] ?? null,
                     'geography' => $attributes['geography'] ?? null,
-                    'grain' => $attributes['grain'] ?? null,
                     'format' => $attributes['format'] ?? null,
                     'units' => $attributes['units'] ?? null,
                     'currency_basis' => $attributes['currency_basis'] ?? null,

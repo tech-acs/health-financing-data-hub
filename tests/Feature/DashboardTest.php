@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\DerivedIndicator;
+use App\Models\RoleAssignment;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -18,6 +20,19 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
     SourceSubmission::factory()->count(2)->create(['status' => 'STAGED']);
     DerivedIndicator::factory()->create(['quality_status' => 'PASS']);
     ApprovalWork::factory()->create(['owner_id' => $user->id]);
+    AccountingRound::create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'FY 2024/25 round',
+        'purpose' => 'Official estimate.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'OPEN',
+        'created_by_user_id' => $user->id,
+        'opened_at' => now(),
+    ]);
 
     $this->actingAs($user)
         ->get(route('dashboard'))
@@ -31,6 +46,22 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
         ->assertSee('Latest published release')
         ->assertSee('release-live')
         ->assertSee('Reference period 2024')
+        ->assertSee('Workspace overview')
+        ->assertSee('>Overview<', false)
+        ->assertDontSee('>Home<', false)
+        ->assertSee('class="flex h-5 items-center leading-none"', false)
+        ->assertSee('border border-transparent px-2.5 text-sm font-semibold', false)
+        ->assertSee('pl-3 pr-10', false)
+        ->assertDontSee('px-3 py-2 text-xs text-foreground', false)
+        ->assertSee('data-sidebar-scroll class="sidebar-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-5" wire:navigate:scroll', false)
+        ->assertSee('class="flex h-16 shrink-0 items-center border-b border-border px-6"', false)
+        ->assertSee('x-persist="sidebar"', false)
+        ->assertSee('href="/workspace/sources" wire:navigate', false)
+        ->assertSee('wire:current.exact="bg-surface-muted font-semibold text-foreground"', false)
+        ->assertSee('lg:sticky lg:top-0 lg:h-screen lg:translate-x-0', false)
+        ->assertDontSee('lg:static', false)
+        ->assertSee('class="sidebar-submenu ml-7 space-y-0.5"', false)
+        ->assertDontSee('space-y-1 border-l border-border/80 pl-2')
         ->assertDontSee('Release cycle 2026.2');
 });
 
@@ -61,6 +92,53 @@ test('sidebar explains when no published release exists', function () {
         ->assertSuccessful()
         ->assertSee('No published release')
         ->assertSee('The first approved package will appear here.');
+});
+
+test('sidebar approval inbox remains permission controlled without a badge', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $owner = User::factory()->create();
+
+    RoleAssignment::factory()->create([
+        'user_id' => $administrator->id,
+        'actions' => ['approve:package'],
+    ]);
+    ApprovalWork::factory()->create([
+        'owner_id' => $owner->id,
+        'subject_type' => StatisticalReleasePackage::class,
+        'subject_id' => 1,
+        'action' => 'approve:package',
+    ]);
+    ApprovalWork::factory()->create([
+        'owner_id' => $owner->id,
+        'subject_type' => StatisticalReleasePackage::class,
+        'subject_id' => 2,
+        'action' => 'approve:source',
+    ]);
+    ApprovalWork::factory()->create([
+        'owner_id' => $administrator->id,
+        'subject_type' => StatisticalReleasePackage::class,
+        'subject_id' => 3,
+        'action' => 'approve:package',
+    ]);
+    ApprovalWork::factory()->create([
+        'owner_id' => $owner->id,
+        'action' => 'approve:package',
+    ]);
+
+    $this->actingAs($administrator)
+        ->get(route('dashboard'))
+        ->assertSuccessful()
+        ->assertSee('Approval inbox')
+        ->assertDontSee('approvals awaiting action')
+        ->assertSee('SHA')
+        ->assertSee('bg-surface-muted px-6 py-4 text-xs text-muted', false)
+        ->assertSee('border-transparent text-muted', false);
+
+    $this->actingAs($administrator)
+        ->get(route('administration.authorization-grants'))
+        ->assertSuccessful()
+        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
+        ->assertSee('sidebar-submenu-link block rounded', false);
 });
 
 test('the dashboard requires authentication', function () {

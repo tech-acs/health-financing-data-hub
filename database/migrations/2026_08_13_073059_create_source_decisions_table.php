@@ -18,7 +18,6 @@ return new class extends Migration
             $table->string('concept', 255);
             $table->string('period', 50);
             $table->string('geography', 100);
-            $table->string('grain', 100);
             $table->string('status', 20)->index();
             $table->foreignId('created_by_user_id')->constrained('users')->restrictOnDelete();
             $table->foreignId('reviewer_user_id')->nullable()->constrained('users')->restrictOnDelete();
@@ -34,7 +33,7 @@ return new class extends Migration
             $table->timestamp('decided_at')->nullable();
             $table->timestamps();
 
-            $table->index(['country_code', 'concept', 'period', 'geography', 'grain']);
+            $table->index(['country_code', 'concept', 'period', 'geography']);
         });
     }
 

@@ -2,6 +2,7 @@
 paths:
   - 'resources/views/components/ui/**'
   - 'resources/views/components/ui/*.php'
+  - resources/views/components/ui/select.blade.php
 ---
 
 # Ui
@@ -11,3 +12,6 @@ x-ui.input, x-ui.select, x-ui.textarea and x-ui.checkbox apply the caller's `cla
 
 ## UI field components render hint/error footers conditionally
 Every x-ui field control (input, select, textarea, icha-code-select, tag-input) renders a footer only when an error or hint exists. The footer uses <p class="mt-1 text-xs leading-5 ..."> with a tight 4px gap. Show errors with text-danger and role=alert; show hints with text-muted. Do not render an empty or invisible footer. Link the control to the footer via aria-describedby when an id is present.
+
+## Use textSize for select control typography
+The select component's `class` attribute belongs to the wrapper for layout. Use the constrained `text-size` prop (`xs` or `sm`) to override inner select typography without exposing arbitrary control classes.

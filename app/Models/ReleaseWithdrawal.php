@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\ReleaseWithdrawalFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ class ReleaseWithdrawal extends Model
 {
     /** @use HasFactory<ReleaseWithdrawalFactory> */
     use HasFactory;
+
+    use HasInstanceScope;
 
     protected $fillable = ['withdrawal_id', 'package_id', 'country_code', 'reference_period', 'reason', 'scope', 'manifest', 'affected_dependencies', 'reviewer_user_id', 'approver_user_id', 'effective_at'];
 

@@ -72,7 +72,7 @@ class CrossWalkAccumulatorService
      */
     private function queueItems(StagedSource $source): Collection
     {
-        $source->loadMissing(['submission', 'dataSource', 'rows']);
+        $source->loadMissing(['submission', 'dataSource', 'rows.exclusions']);
         $sourceSystem = (string) ($source->dataSource?->getAttribute('code') ?? $source->submission?->getAttribute('source_system'));
         $dataSourceId = $source->getAttribute('data_source_id');
 
@@ -94,7 +94,14 @@ class CrossWalkAccumulatorService
                     ->unique()
                     ->values();
                 $allocated = round((float) $rules->sum(fn (SourceMappingRule $rule): float => (float) $rule->split_ratio), 8);
+                $excluded = round((float) $rows->flatMap->exclusions->where('status', 'APPROVED')->sum('excluded_ratio'), 8);
+                $resolved = round($allocated + $excluded, 8);
                 $state = $this->state($allocated);
+                if ($resolved >= 0.99999 && $allocated > 0 && $excluded > 0) {
+                    $state = 'resolved';
+                } elseif ($excluded >= 0.99999) {
+                    $state = 'excluded';
+                }
 
                 return [
                     'source_label' => (string) $firstRow->source_label,
@@ -108,7 +115,9 @@ class CrossWalkAccumulatorService
                     'excluded_rules' => $excludedRules,
                     'validation_messages' => $validationMessages,
                     'allocated' => $allocated,
-                    'remaining' => round(max(0, 1 - $allocated), 8),
+                    'excluded' => $excluded,
+                    'resolved' => $resolved,
+                    'remaining' => round(max(0, 1 - $resolved), 8),
                     'state' => $state,
                     'approval_state' => $this->approvalState($rules, $state, $validationMessages),
                 ];

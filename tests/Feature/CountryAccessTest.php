@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\AccessDecision;
+use App\Models\SourceSubmission;
 use App\Models\User;
 
 test('an authenticated Ethiopia user receives an Ethiopia-scoped session', function () {
@@ -15,7 +16,7 @@ test('an authenticated Ethiopia user receives an Ethiopia-scoped session', funct
 
     $this->get('/dashboard')->assertSuccessful();
 
-    $decision = AccessDecision::query()->latest('id')->first();
+    $decision = AccessDecision::query()->withoutInstanceScope()->latest('id')->first();
 
     expect($decision)
         ->not->toBeNull()
@@ -29,7 +30,7 @@ test('a user without Ethiopia authorization is denied before workspace access', 
 
     $this->actingAs($user)->get('/dashboard')->assertForbidden();
 
-    $decision = AccessDecision::query()->latest('id')->first();
+    $decision = AccessDecision::query()->withoutInstanceScope()->latest('id')->first();
 
     expect($decision)
         ->not->toBeNull()
@@ -41,9 +42,9 @@ test('a user without Ethiopia authorization is denied before workspace access', 
 test('a user with no country scope is denied before workspace access', function () {
     $user = User::factory()->create(['country_code' => null]);
 
-    $this->actingAs($user)->get('/workspace/scorecard')->assertForbidden();
+    $this->actingAs($user)->get('/workspace/release-outputs')->assertForbidden();
 
-    $decision = AccessDecision::query()->latest('id')->first();
+    $decision = AccessDecision::query()->withoutInstanceScope()->latest('id')->first();
 
     expect($decision)
         ->not->toBeNull()
@@ -54,6 +55,17 @@ test('a user with no country scope is denied before workspace access', function 
 
 test('the authenticated workspace has no route for another country scope', function () {
     $this->actingAs(User::factory()->create())
-        ->get('/workspace/uga/scorecard')
+        ->get('/workspace/uga/release-outputs')
         ->assertNotFound();
+});
+
+test('country-owned models are globally scoped to the current instance', function () {
+    $ethiopiaSubmission = SourceSubmission::factory()->create(['country_code' => 'ETH']);
+    $ugandaSubmission = SourceSubmission::factory()->create(['country_code' => 'UGA']);
+
+    expect(SourceSubmission::query()->pluck('id')->all())
+        ->toContain($ethiopiaSubmission->id)
+        ->not->toContain($ugandaSubmission->id)
+        ->and(SourceSubmission::query()->withoutInstanceScope()->pluck('id')->all())
+        ->toContain($ugandaSubmission->id);
 });

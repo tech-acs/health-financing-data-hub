@@ -9,7 +9,7 @@ class SourcePayloadParser
 {
     /**
      * @param  array<string, mixed>  $metadata
-     * @return array<int, array{concept: string, source_code: ?string, source_label: string, value: int|float|string, unit: string, period: string, geography: string, grain: string, payload_locator: string, raw_payload: array<string, mixed>}>
+     * @return array<int, array{concept: string, source_code: ?string, source_label: string, value: int|float|string, unit: string, period: string, geography: string, payload_locator: string, raw_payload: array<string, mixed>}>
      */
     public function parse(string $payload, string $format, array $metadata): array
     {
@@ -74,7 +74,7 @@ class SourcePayloadParser
     /**
      * @param  array<string, mixed>  $record
      * @param  array<string, mixed>  $metadata
-     * @return array{concept: string, source_code: ?string, source_label: string, value: int|float|string, unit: string, period: string, geography: string, grain: string, payload_locator: string, raw_payload: array<string, mixed>}
+     * @return array{concept: string, source_code: ?string, source_label: string, value: int|float|string, unit: string, period: string, geography: string, payload_locator: string, raw_payload: array<string, mixed>}
      */
     private function normalizeRecord(array $record, array $metadata, string $format, int $index): array
     {
@@ -96,7 +96,6 @@ class SourcePayloadParser
         $unit = $this->envelopeValue($record, $metadata, 'unit', 'units');
         $period = $this->envelopeValue($record, $metadata, 'period');
         $geography = $this->envelopeValue($record, $metadata, 'geography');
-        $grain = $this->envelopeValue($record, $metadata, 'grain');
 
         return [
             'concept' => $concept,
@@ -106,7 +105,6 @@ class SourcePayloadParser
             'unit' => $unit,
             'period' => $period,
             'geography' => $geography,
-            'grain' => $grain,
             'payload_locator' => $format === 'JSON' ? "/records/{$index}" : 'row:'.($index + 2),
             'raw_payload' => $record,
         ];

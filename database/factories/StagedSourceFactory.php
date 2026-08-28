@@ -57,10 +57,10 @@ class StagedSourceFactory extends Factory
             'cross_walk_version' => config('health_financing.ingestion.cross_walk_version'),
             'transformation_version' => null,
             'staged_at' => now(),
-            'retention_terms' => 'Retain for seven years',
+            'data_usage_terms' => 'Retain for seven years. Internal Ethiopia analytical reuse. Owner clearance required for publication.',
             'retention_until' => now()->addYears(7),
             'authorization_snapshot' => ['grant_id' => 1],
-            'payload_manifest' => ['metadata' => ['source_system' => 'IFMIS', 'concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national', 'grain' => 'national_total']],
+            'payload_manifest' => ['metadata' => ['source_system' => 'IFMIS', 'concepts' => ['total_health_expenditure'], 'period' => '2024', 'geography' => 'national']],
             'correction_of_submission_id' => null,
         ];
     }

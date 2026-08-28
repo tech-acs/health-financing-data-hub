@@ -22,14 +22,12 @@ test('an administrator can create and archive a provider type', function () {
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.data-provider-types.index')
-        ->set('code', 'research_institute')
         ->set('name', 'Research institute')
         ->set('description', 'An independent research organization.')
-        ->set('sortOrder', 50)
         ->call('saveType')
         ->assertRedirect('/administration/data-provider-types?saved=1');
 
-    $type = SourceOwnerType::query()->where('code', 'research_institute')->firstOrFail();
+    $type = SourceOwnerType::query()->where('name', 'Research institute')->firstOrFail();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.data-provider-types.index')

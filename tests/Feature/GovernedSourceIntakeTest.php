@@ -26,7 +26,6 @@ function governedIntakeGrant(User $submitter, User $analyst): SourceAuthorizatio
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
-        'grains' => ['national_total'],
         'operations' => ['staging', 'transformation', 'replay'],
     ]);
     $grant->authorizedUsers()->attach([$submitter->id, $analyst->id]);
@@ -46,7 +45,6 @@ function governedIntakeAttributes(SourceAuthorizationGrant $grant, SourceSubmiss
         'period' => '2024',
         'period_type' => 'calendar_year',
         'geography' => 'national',
-        'grain' => 'national_total',
         'format' => $channel === SourceSubmissionChannel::File ? 'CSV' : 'JSON',
         'units' => 'ETB',
         'currency_basis' => 'current_local_currency',
@@ -129,18 +127,17 @@ test('a preserved CSV payload emits source rows without manual value entry', fun
         ->and($submission->stagedSource->rows->first()->payload_locator)->toBe('row:2');
 });
 
-test('missing payload and grain outside the grant are quarantined with actionable findings', function () {
+test('missing payload is quarantined with actionable findings', function () {
     $submitter = User::factory()->create();
     $analyst = User::factory()->instanceAdministrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
     $attributes = governedIntakeAttributes($grant, SourceSubmissionChannel::ManualFallback, '');
-    $attributes['grain'] = 'facility';
 
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
     $findingCodes = collect($submission->findings)->pluck('code')->all();
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
-        ->and($findingCodes)->toContain('payload_missing', 'authorization_failed')
+        ->and($findingCodes)->toContain('payload_missing')
         ->and($submission->stagedSource)->toBeNull();
 });
 
@@ -164,7 +161,6 @@ test('revoked transformation authorization blocks canonical facts while preservi
         'concept' => 'total_health_expenditure',
         'period' => '2024',
         'geography' => 'national',
-        'grain' => 'national_total',
     ]);
     $rule = SourceMappingRule::factory()->create([
         'source_system' => 'IFMIS',

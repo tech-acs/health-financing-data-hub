@@ -25,7 +25,6 @@ class DataSourceFactory extends Factory
             'country_code' => config('health_financing.instance.country_code'),
             'code' => 'IFMIS',
             'name' => 'Integrated Financial Management Information System',
-            'type' => 'operational_system',
             'description' => 'Government financial management source system.',
             'status' => 'ACTIVE',
             'contact' => 'health-financing@example.test',

@@ -30,7 +30,7 @@ class ReleaseSupersessionFactory extends Factory
             'affected_scope' => ['geography' => 'national'],
             'old_manifest' => [],
             'new_manifest' => [],
-            'impact' => ['scorecard' => 'replacement required'],
+            'impact' => ['release_outputs' => 'replacement required'],
             'affected_dependencies' => [],
             'reviewer_user_id' => User::factory(),
             'effective_at' => now(),

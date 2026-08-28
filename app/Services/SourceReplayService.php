@@ -42,7 +42,6 @@ class SourceReplayService
                     'concept' => $concept,
                     'period' => (string) ($metadata['period'] ?? ''),
                     'geography' => (string) ($metadata['geography'] ?? ''),
-                    'grain' => (string) ($metadata['grain'] ?? ''),
                 ]);
             }
         } catch (AuthorizationException $exception) {

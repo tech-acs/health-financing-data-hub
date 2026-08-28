@@ -7,7 +7,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-class EnsureEthiopiaScope
+class EnsureCountryScope
 {
     private const DECISION_ALLOWED = 'allowed';
 
@@ -20,37 +20,30 @@ class EnsureEthiopiaScope
 
         if ($user?->country_code === null) {
             $this->recordAccessDecision($request, $user?->id, null, self::DECISION_DENIED, 'country_scope_missing');
-
             abort(403);
         }
 
         if ($user->country_code !== $countryCode) {
             $this->recordAccessDecision($request, $user->id, $user->country_code, self::DECISION_DENIED, 'country_not_authorized');
-
             abort(403);
         }
 
         if ($request->hasSession() && $request->session()->has('country_scope') && $request->session()->get('country_scope') !== $countryCode) {
             $this->recordAccessDecision($request, $user->id, $user->country_code, self::DECISION_DENIED, 'country_scope_mismatch');
-
             abort(403);
         }
 
         if ($request->hasSession()) {
             $request->session()->put('country_scope', $countryCode);
         }
+
         $this->recordAccessDecision($request, $user->id, $countryCode, self::DECISION_ALLOWED, null);
 
         return $next($request);
     }
 
-    private function recordAccessDecision(
-        Request $request,
-        ?int $userId,
-        ?string $countryCode,
-        string $decision,
-        ?string $reason,
-    ): void {
+    private function recordAccessDecision(Request $request, ?int $userId, ?string $countryCode, string $decision, ?string $reason): void
+    {
         AccessDecision::create([
             'user_id' => $userId,
             'country_code' => $countryCode,

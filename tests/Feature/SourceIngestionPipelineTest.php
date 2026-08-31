@@ -9,6 +9,7 @@ use App\Models\SourceIngestionPipeline;
 use App\Models\SourceIngestionPipelineStep;
 use App\Models\User;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
+use App\Services\SourceIngestionPipelines\Pipes\ApiPullPipe;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
 use App\Services\SourceIngestionPipelineService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -123,6 +124,79 @@ test('API pull acquires a payload before file parser decoding', function () {
     expect($context->records)->toHaveCount(1)
         ->and($context->records[0]['value'])->toBe(125)
         ->and($context->manifest['acquisition']['payload_checksum'])->toBe(hash('sha256', $context->payload));
+});
+
+test('API pull supports Basic authentication and deployment-managed headers', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    Http::preventStrayRequests();
+    Http::fake([
+        'source.example.test/api/data' => Http::response(['records' => []], 200, ['Content-Type' => 'application/json; charset=utf-8']),
+    ]);
+    config(['services.ingestion_api_connections.test' => [
+        'base_url' => 'https://source.example.test',
+        'basic_username' => 'client',
+        'basic_password' => 'secret-password',
+        'headers' => ['X-Client-Name' => 'health-hub'],
+        'expected_content_type' => 'application/json',
+    ]]);
+
+    $context = (new ApiPullPipe([
+        'connection' => 'test',
+        'path' => '/api/data',
+    ]))->handle(new IngestionPipelineContext($administrator, '', []), fn (IngestionPipelineContext $context): IngestionPipelineContext => $context);
+
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Basic '.base64_encode('client:secret-password'))
+        && $request->hasHeader('X-Client-Name', 'health-hub')
+        && $request->hasHeader('Accept', 'application/json'));
+    expect($context->manifest['acquisition']['content_type'])->toBe('application/json')
+        ->and($context->manifest)->not->toHaveKey('token')
+        ->and($context->manifest)->not->toHaveKey('headers');
+});
+
+test('API pull supports custom authentication headers', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    Http::preventStrayRequests();
+    Http::fake(['source.example.test/api/data' => Http::response(['records' => []])]);
+    config(['services.ingestion_api_connections.test' => [
+        'base_url' => 'https://source.example.test',
+        'headers' => ['Authorization' => 'ApiToken deployment-token'],
+    ]]);
+
+    (new ApiPullPipe([
+        'connection' => 'test',
+        'path' => '/api/data',
+    ]))->handle(new IngestionPipelineContext($administrator, '', []), fn (IngestionPipelineContext $context): IngestionPipelineContext => $context);
+
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'ApiToken deployment-token'));
+});
+
+test('API pull rejects invalid authentication and response content type configuration', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    Http::preventStrayRequests();
+    Http::fake(['source.example.test/api/data' => Http::response('{"records":[]}', 200, ['Content-Type' => 'text/csv'])]);
+
+    config(['services.ingestion_api_connections.test' => [
+        'base_url' => 'https://source.example.test',
+        'token' => 'bearer-token',
+        'basic_username' => 'client',
+        'basic_password' => 'secret-password',
+        'expected_content_type' => 'application/json',
+    ]]);
+
+    expect(fn () => (new ApiPullPipe(['connection' => 'test', 'path' => '/api/data']))
+        ->handle(new IngestionPipelineContext($administrator, '', []), fn (IngestionPipelineContext $context): IngestionPipelineContext => $context))
+        ->toThrow(ValidationException::class);
+
+    config(['services.ingestion_api_connections.test' => [
+        'base_url' => 'https://source.example.test',
+        'expected_content_type' => 'application/json',
+    ]]);
+
+    expect(fn () => (new ApiPullPipe(['connection' => 'test', 'path' => '/api/data']))
+        ->handle(new IngestionPipelineContext($administrator, '', []), fn (IngestionPipelineContext $context): IngestionPipelineContext => $context))
+        ->toThrow(ValidationException::class);
+
+    Http::assertSentCount(1);
 });
 
 test('SFTP pickup acquires a file before file parser decoding', function () {

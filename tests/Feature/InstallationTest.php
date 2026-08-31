@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\ApplicationInstance;
+use App\Models\DataSource;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 
@@ -37,6 +38,8 @@ test('setup creates immutable country identity and the first administrator', fun
         ->and($instance->timezone)->toBe('Africa/Accra')
         ->and($instance->currency_code)->toBe('GHS')
         ->and(Hash::check('password-password', User::query()->firstOrFail()->password))->toBeTrue();
+
+    expect(DataSource::query()->count())->toBe(0);
 
     $this->get('/setup')->assertNotFound();
     $this->post('/setup', [

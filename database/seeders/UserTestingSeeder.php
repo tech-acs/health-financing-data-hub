@@ -64,6 +64,7 @@ class UserTestingSeeder extends Seeder
         Queue::fake();
 
         $this->seedUsers();
+        app(SourceIngestionPipelineSeeder::class)->run($this->admin);
         $this->seedAccessControl();
         [$ifmisStaged, $dhisStaged] = $this->seedSourceIntake();
         $this->seedCrossWalks($ifmisStaged, $dhisStaged);

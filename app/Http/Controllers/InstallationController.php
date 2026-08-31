@@ -8,11 +8,13 @@ use App\Models\User;
 use App\Services\CountryCatalog;
 use App\Services\InstanceContext;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
+use Database\Seeders\DataSourceSeeder;
 use Database\Seeders\DomainConceptSeeder;
 use Database\Seeders\GeographySeeder;
 use Database\Seeders\IchaCodeListSeeder;
 use Database\Seeders\IndicatorContractPresetSeeder;
 use Database\Seeders\ReportingPeriodSeeder;
+use Database\Seeders\SourceIngestionPipelineSeeder;
 use Database\Seeders\SourceOwnerTypeSeeder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
@@ -25,11 +27,13 @@ class InstallationController extends Controller
         private readonly InstanceContext $instanceContext,
         private readonly ApplicationRolesAndPermissionsSeeder $rolesSeeder,
         private readonly SourceOwnerTypeSeeder $ownerTypeSeeder,
+        private readonly DataSourceSeeder $dataSourceSeeder,
         private readonly IchaCodeListSeeder $ichaCodeListSeeder,
         private readonly DomainConceptSeeder $domainConceptSeeder,
         private readonly GeographySeeder $geographySeeder,
         private readonly ReportingPeriodSeeder $reportingPeriodSeeder,
         private readonly IndicatorContractPresetSeeder $indicatorPresetSeeder,
+        private readonly SourceIngestionPipelineSeeder $pipelineSeeder,
     ) {}
 
     public function create(): View|RedirectResponse
@@ -75,6 +79,7 @@ class InstallationController extends Controller
                 'email_verified_at' => now(),
             ]);
             $administrator->assignRole('instance-administrator');
+            $this->pipelineSeeder->run($administrator);
 
             return $instance;
         }, attempts: 3);
@@ -89,6 +94,7 @@ class InstallationController extends Controller
     {
         $this->rolesSeeder->run();
         $this->ownerTypeSeeder->run();
+        $this->dataSourceSeeder->run();
         $this->ichaCodeListSeeder->run();
         $this->domainConceptSeeder->run();
         $this->reportingPeriodSeeder->run();

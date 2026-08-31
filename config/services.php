@@ -39,6 +39,10 @@ return [
         'default' => [
             'base_url' => env('INGESTION_API_BASE_URL'),
             'token' => env('INGESTION_API_TOKEN'),
+            'basic_username' => env('INGESTION_API_BASIC_USERNAME'),
+            'basic_password' => env('INGESTION_API_BASIC_PASSWORD'),
+            'headers' => json_decode((string) env('INGESTION_API_HEADERS', '{}'), true) ?: [],
+            'expected_content_type' => env('INGESTION_API_EXPECTED_CONTENT_TYPE'),
         ],
     ],
 

@@ -116,6 +116,15 @@ test('role, role assignment, and authorization and audit pages are reserved for 
         ->assertForbidden();
 });
 
+test('access review starts without a user selected', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.authorization.index')
+        ->assertSet('reviewUserId', $administrator->id)
+        ->assertSee('No role assignments');
+});
+
 test('the approval gate grants scoped work and blocks self approval', function () {
     $approver = User::factory()->create();
     $administrator = User::factory()->instanceAdministrator()->create();

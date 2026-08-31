@@ -54,6 +54,7 @@ class ReferenceInput extends Model
         return $this->belongsTo(User::class, 'approver_user_id');
     }
 
+    /** @return BelongsTo<ApprovalWork, $this> */
     public function approvalWork(): BelongsTo
     {
         return $this->belongsTo(ApprovalWork::class);

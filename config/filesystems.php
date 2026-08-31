@@ -60,6 +60,22 @@ return [
             'report' => false,
         ],
 
+        'source_sftp' => [
+            'driver' => 'sftp',
+            'host' => env('SOURCE_SFTP_HOST'),
+            'username' => env('SOURCE_SFTP_USERNAME'),
+            'password' => env('SOURCE_SFTP_PASSWORD'),
+            'privateKey' => env('SOURCE_SFTP_PRIVATE_KEY'),
+            'passphrase' => env('SOURCE_SFTP_PASSPHRASE'),
+            'port' => (int) env('SOURCE_SFTP_PORT', 22),
+            'root' => env('SOURCE_SFTP_ROOT', '/'),
+            'timeout' => (int) env('SOURCE_SFTP_TIMEOUT', 30),
+            'maxTries' => (int) env('SOURCE_SFTP_MAX_TRIES', 3),
+            'hostFingerprint' => env('SOURCE_SFTP_HOST_FINGERPRINT'),
+            'throw' => false,
+            'report' => false,
+        ],
+
     ],
 
     /*

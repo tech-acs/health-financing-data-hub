@@ -115,6 +115,7 @@ class StageSourceSubmissionService
                         'country_code' => $stagedSource->country_code,
                         'status' => SourceRowStatus::Unmapped,
                         'created_by_user_id' => $actor->id,
+                        'lineage' => $record['transformation_lineage'] ?? null,
                     ]);
                 }
 

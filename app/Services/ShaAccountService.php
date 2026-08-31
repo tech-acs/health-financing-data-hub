@@ -111,7 +111,7 @@ class ShaAccountService
                 ShaAccountRow::create([
                     'sha_account_id' => $account->id,
                     'canonical_sha_fact_id' => $fact->id,
-                    'source_decision_id' => $inputs->firstWhere('canonical_sha_fact_id', $fact->id)?->source_decision_id ?? (is_numeric(data_get($fact->getAttribute('lineage'), 'source_decision_id')) ? (int) data_get($fact->getAttribute('lineage'), 'source_decision_id') : null),
+                    'source_decision_id' => $inputs->firstWhere('canonical_sha_fact_id', $fact->id)?->getAttribute('source_decision_id') ?? (is_numeric(data_get($fact->getAttribute('lineage'), 'source_decision_id')) ? (int) data_get($fact->getAttribute('lineage'), 'source_decision_id') : null),
                     'hc' => $this->dimensionCode($dimensions, 'HC', 'health_care_function'),
                     'hp' => $this->dimensionCode($dimensions, 'HP', 'health_care_provider'),
                     'hf' => $this->dimensionCode($dimensions, 'HF', 'health_financing_scheme'),

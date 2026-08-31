@@ -14,8 +14,8 @@ final class IngestionPipelineContext
      */
     public function __construct(
         public readonly User $actor,
-        public readonly string $payload,
-        public readonly array $metadata,
+        public string $payload,
+        public array $metadata,
         public array $records = [],
         public array $manifest = [],
         public ?SourceSubmission $submission = null,

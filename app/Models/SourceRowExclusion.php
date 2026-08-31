@@ -51,6 +51,7 @@ class SourceRowExclusion extends Model
         return $this->belongsTo(User::class, 'approved_by_user_id');
     }
 
+    /** @return BelongsTo<ApprovalWork, $this> */
     public function approvalWork(): BelongsTo
     {
         return $this->belongsTo(ApprovalWork::class);

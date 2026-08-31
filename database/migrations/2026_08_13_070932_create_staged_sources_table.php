@@ -35,7 +35,7 @@ return new class extends Migration
             $table->string('cross_walk_version', 100);
             $table->string('transformation_version', 100)->nullable();
             $table->timestamp('staged_at');
-            $table->text('retention_terms')->nullable();
+            $table->text('data_usage_terms')->nullable();
             $table->timestamp('retention_until')->nullable();
             $table->json('authorization_snapshot');
             $table->json('payload_manifest');

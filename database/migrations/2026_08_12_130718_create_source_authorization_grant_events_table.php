@@ -21,7 +21,6 @@ return new class extends Migration
             $table->string('from_status', 20)->nullable();
             $table->string('to_status', 20)->nullable();
             $table->text('reason')->nullable();
-            $table->string('evidence_uri', 2048)->nullable();
             $table->foreignId('superseded_by_id')->nullable()->constrained('source_authorization_grants')->restrictOnDelete();
             $table->timestamps();
         });

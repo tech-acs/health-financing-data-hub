@@ -70,11 +70,6 @@ class StagedSource extends Model
         return $this->belongsTo(SourceSubmission::class, 'correction_of_submission_id');
     }
 
-    public function replays(): HasMany
-    {
-        return $this->hasMany(SourceReplay::class)->latest('created_at');
-    }
-
     /** @return HasMany<SourceRow, $this> */
     public function rows(): HasMany
     {

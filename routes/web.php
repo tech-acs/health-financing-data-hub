@@ -201,4 +201,8 @@ Route::middleware([
         ->can('viewAny', SourceIngestionPipeline::class)
         ->name('administration.ingestion-pipelines');
 
+    Route::livewire('/administration/ingestion-pipelines/create', 'pages::administration.ingestion-pipelines.index')
+        ->can('create', SourceIngestionPipeline::class)
+        ->name('administration.ingestion-pipelines.create');
+
 });

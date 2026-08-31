@@ -19,13 +19,13 @@ class SourceRow extends Model
 
     protected $fillable = [
         'source_row_id', 'staged_source_id', 'mapping_rule_id', 'country_code', 'concept', 'source_code', 'source_label',
-        'value', 'unit', 'period', 'geography', 'status', 'unmatched_reason', 'payload_locator', 'raw_payload', 'created_by_user_id',
+        'value', 'unit', 'period', 'geography', 'status', 'unmatched_reason', 'payload_locator', 'raw_payload', 'lineage', 'created_by_user_id',
     ];
 
     protected static function booted(): void
     {
         static::updating(function (SourceRow $row): void {
-            $immutableFields = ['staged_source_id', 'concept', 'source_code', 'source_label', 'value', 'unit', 'period', 'geography', 'payload_locator', 'raw_payload'];
+            $immutableFields = ['staged_source_id', 'concept', 'source_code', 'source_label', 'value', 'unit', 'period', 'geography', 'payload_locator', 'raw_payload', 'lineage'];
             if (array_intersect($immutableFields, array_keys($row->getDirty())) !== []) {
                 throw new \LogicException('Source rows are immutable after intake.');
             }
@@ -34,7 +34,7 @@ class SourceRow extends Model
 
     protected function casts(): array
     {
-        return ['status' => SourceRowStatus::class, 'value' => 'decimal:8', 'raw_payload' => 'array'];
+        return ['status' => SourceRowStatus::class, 'value' => 'decimal:8', 'raw_payload' => 'array', 'lineage' => 'array'];
     }
 
     public function stagedSource(): BelongsTo

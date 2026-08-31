@@ -18,7 +18,6 @@ return new class extends Migration
             $table->string('country_code', 3)->index();
             $table->string('code', 100);
             $table->string('name');
-            $table->string('type', 50);
             $table->text('description')->nullable();
             $table->string('status', 20)->default('ACTIVE')->index();
             $table->string('contact')->nullable();

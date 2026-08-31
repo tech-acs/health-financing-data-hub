@@ -19,9 +19,11 @@ return new class extends Migration
             $table->string('period_type', 50);
             $table->date('starts_on');
             $table->date('ends_on');
+            $table->boolean('is_active')->default(true);
             $table->timestamps();
 
             $table->unique(['country_code', 'period_type', 'starts_on', 'ends_on']);
+            $table->unique(['country_code', 'label']);
         });
     }
 

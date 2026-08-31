@@ -16,6 +16,7 @@ return new class extends Migration
             $table->id();
             $table->uuid('package_id')->unique();
             $table->string('country_code', 3)->index();
+            $table->unsignedBigInteger('accounting_round_id')->nullable()->index();
             $table->string('reference_period', 100)->index();
             $table->json('reference_periods');
             $table->string('version', 50);
@@ -52,7 +53,7 @@ return new class extends Migration
         });
 
         if (in_array(DB::getDriverName(), ['pgsql', 'sqlite'], true)) {
-            DB::statement('CREATE UNIQUE INDEX statistical_release_packages_one_current_per_period ON statistical_release_packages (country_code, reference_period) WHERE is_current = true');
+            DB::statement('CREATE UNIQUE INDEX statistical_release_packages_one_current_per_period ON statistical_release_packages (country_code, reference_period) WHERE is_current = 1');
         }
     }
 

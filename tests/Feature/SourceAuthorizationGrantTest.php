@@ -6,6 +6,7 @@ use App\Models\DataSource;
 use App\Models\RoleAssignment;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
+use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
 use App\Models\User;
 use App\Services\SourceAuthorizationGrantService;
@@ -47,6 +48,28 @@ test('an instance administrator can create a draft source authorization grant in
         ->and(SourceAuthorizationGrantEvent::query()->where('event_type', 'grant_created')->exists())->toBeTrue();
 });
 
+test('a draft grant can be created before its source system has an active pipeline', function () {
+    $administrator = User::factory()->instanceAdministrator()->create();
+    $dataSource = DataSource::factory()->create();
+
+    $grant = app(SourceAuthorizationGrantService::class)->create($administrator, [
+        'data_source_id' => $dataSource->id,
+        'name' => 'IFMIS authorization draft',
+        'concepts' => ['total_health_expenditure'],
+        'periods' => ['FY 2024/25'],
+        'geographies' => ['national'],
+        'operations' => ['staging'],
+        'authorized_user_ids' => [$administrator->id],
+        'data_usage_terms' => 'Internal use.',
+        'effective_from' => '2024-01-01',
+        'effective_until' => '2026-12-31',
+    ]);
+
+    expect($grant->status)->toBe(SourceAuthorizationGrantStatus::Draft);
+    expect(fn () => app(SourceAuthorizationGrantService::class)->submitForReview($grant, $administrator))
+        ->toThrow(ValidationException::class);
+});
+
 test('a source authorization grant follows the governed lifecycle', function () {
     $administrator = User::factory()->instanceAdministrator()->create();
     $approver = User::factory()->instanceAdministrator()->create();
@@ -55,6 +78,10 @@ test('a source authorization grant follows the governed lifecycle', function () 
         'actions' => ['approve:grant'],
     ]);
     $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
+    SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id,
+        'status' => 'ACTIVE',
+    ]);
     $replacement = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'data_source_id' => fn () => $grant->data_source_id,

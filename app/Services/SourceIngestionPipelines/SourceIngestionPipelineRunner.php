@@ -12,7 +12,9 @@ class SourceIngestionPipelineRunner
     public function run(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
     {
         $pipeline->loadMissing('steps');
-        $pipes = $pipeline->steps->map(fn ($step): object => $this->registry->resolve($step))->all();
+        $steps = $pipeline->steps;
+        $this->registry->validateExecutableSequence($steps, $context->payload !== '');
+        $pipes = $steps->map(fn ($step): object => $this->registry->resolve($step))->all();
 
         $context->manifest['pipeline_id'] = $pipeline->pipeline_id;
         $context->manifest['pipeline_version'] = $pipeline->version;

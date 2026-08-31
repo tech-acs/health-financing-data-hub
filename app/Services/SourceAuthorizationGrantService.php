@@ -6,12 +6,14 @@ use App\Enums\ApprovalWorkStatus;
 use App\Enums\SourceAuthorizationGrantEventType;
 use App\Enums\SourceAuthorizationGrantStatus;
 use App\Enums\SourceAuthorizationOperation;
+use App\Enums\SourceIngestionPipelineStatus;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Models\ApprovalWork;
 use App\Models\DataSource;
 use App\Models\Geography;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
+use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -88,6 +90,12 @@ class SourceAuthorizationGrantService
         DB::transaction(function () use ($grant, $administrator): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
             $this->assertStatus($grant, SourceAuthorizationGrantStatus::Draft);
+            if (! SourceIngestionPipeline::query()
+                ->where('data_source_id', $grant->data_source_id)
+                ->where('status', SourceIngestionPipelineStatus::Active->value)
+                ->exists()) {
+                throw ValidationException::withMessages(['pipeline' => 'The selected source system must have an active ingestion pipeline before the grant can be submitted for review.']);
+            }
             $approvalWork = ApprovalWork::create([
                 'work_type' => 'grant',
                 'owner_id' => $grant->created_by_user_id,
@@ -245,11 +253,6 @@ class SourceAuthorizationGrantService
     /**
      * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
      */
-    public function authorizeForReplay(User $actor, array $request): SourceAuthorizationGrant
-    {
-        return $this->authorize($actor, [...$request, 'operation' => 'replay']);
-    }
-
     /**
      * @param  array{grant_id: int, concept: string, period: string, geography: string}  $request
      */

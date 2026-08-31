@@ -3,7 +3,7 @@
 namespace Database\Factories;
 
 use App\Enums\SourceIngestionPipelineStatus;
-use App\Models\SourceAuthorizationGrant;
+use App\Models\DataSource;
 use App\Models\SourceIngestionPipeline;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -23,7 +23,7 @@ class SourceIngestionPipelineFactory extends Factory
     {
         return [
             'pipeline_id' => (string) Str::uuid(),
-            'source_authorization_grant_id' => SourceAuthorizationGrant::factory(),
+            'data_source_id' => DataSource::factory(),
             'country_code' => config('health_financing.instance.country_code'),
             'name' => 'File ingestion pipeline',
             'description' => 'Parses governed source files before staging.',

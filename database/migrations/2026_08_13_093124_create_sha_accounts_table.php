@@ -15,6 +15,7 @@ return new class extends Migration
             $table->id();
             $table->uuid('account_id')->unique();
             $table->string('country_code', 3)->index();
+            $table->unsignedBigInteger('accounting_round_id')->nullable()->index();
             $table->string('period', 50);
             $table->string('geography', 100);
             $table->string('version', 50);

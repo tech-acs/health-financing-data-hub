@@ -10,7 +10,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class SourceAuthorizationGrant extends Model
 {
@@ -43,11 +42,13 @@ class SourceAuthorizationGrant extends Model
         return $this->getAttribute('name');
     }
 
+    /** @return BelongsTo<SourceOwner, $this> */
     public function sourceOwner(): BelongsTo
     {
         return $this->belongsTo(SourceOwner::class);
     }
 
+    /** @return BelongsTo<DataSource, $this> */
     public function dataSource(): BelongsTo
     {
         return $this->belongsTo(DataSource::class);
@@ -68,18 +69,9 @@ class SourceAuthorizationGrant extends Model
         return $this->belongsTo(self::class, 'superseded_by_id');
     }
 
+    /** @return BelongsTo<ApprovalWork, $this> */
     public function approvalWork(): BelongsTo
     {
         return $this->belongsTo(ApprovalWork::class);
-    }
-
-    public function ingestionPipelines(): HasMany
-    {
-        return $this->hasMany(SourceIngestionPipeline::class)->latest('id');
-    }
-
-    public function activeIngestionPipeline(): HasOne
-    {
-        return $this->hasOne(SourceIngestionPipeline::class)->where('status', 'ACTIVE')->latestOfMany();
     }
 }

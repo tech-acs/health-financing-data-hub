@@ -8,5 +8,6 @@ enum SourceIngestionAdapterKey: string
     case Aggregation = 'aggregation';
     case OpenHimGateway = 'openhim_gateway';
     case ApiPull = 'api_pull';
+    case SftpPickup = 'sftp_pickup';
     case EventInput = 'event_input';
 }

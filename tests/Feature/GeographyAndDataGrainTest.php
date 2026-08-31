@@ -14,6 +14,7 @@ test('catalogues are seeded and scoped to the configured country', function () {
 
     $administrator = User::factory()->instanceAdministrator()->create();
     $this->actingAs($administrator)->get('/administration/geographies')->assertSuccessful()->assertSee('Geographies');
+    $this->actingAs($administrator)->get('/administration/geographies')->assertSee('flex items-center justify-end gap-2', false);
     $this->actingAs(User::factory()->create())->get('/administration/geographies')->assertForbidden();
 });
 

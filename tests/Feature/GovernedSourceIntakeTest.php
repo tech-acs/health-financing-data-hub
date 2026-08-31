@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\SourceReplayStatus;
 use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\CanonicalShaFact;
@@ -13,7 +12,6 @@ use App\Models\SourceRow;
 use App\Models\User;
 use App\Services\CrossWalkService;
 use App\Services\SourceAuthorizationGrantService;
-use App\Services\SourceReplayService;
 use App\Services\SourceSubmissionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
@@ -26,7 +24,7 @@ function governedIntakeGrant(User $submitter, User $analyst): SourceAuthorizatio
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
-        'operations' => ['staging', 'transformation', 'replay'],
+        'operations' => ['staging', 'transformation'],
     ]);
     $grant->authorizedUsers()->attach([$submitter->id, $analyst->id]);
 
@@ -173,26 +171,4 @@ test('revoked transformation authorization blocks canonical facts while preservi
         ->toThrow(AuthorizationException::class)
         ->and(SourceRow::query()->count())->toBe(1)
         ->and(CanonicalShaFact::query()->count())->toBe(0);
-});
-
-test('replay executes the pinned parser and detects changed staged rows', function () {
-    $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
-    $grant = governedIntakeGrant($submitter, $analyst);
-    $payload = json_encode(['records' => [[
-        'concept' => 'total_health_expenditure',
-        'source_code' => 'MEDICINES',
-        'source_label' => 'Hospital medicines',
-        'value' => 10000000,
-    ]]], JSON_THROW_ON_ERROR);
-    $submission = app(SourceSubmissionService::class)->create(
-        $submitter,
-        governedIntakeAttributes($grant, SourceSubmissionChannel::Api, $payload),
-    );
-    SourceRow::query()->delete();
-
-    $replay = app(SourceReplayService::class)->request($submitter, $submission->stagedSource);
-
-    expect($replay->status)->toBe(SourceReplayStatus::Failed)
-        ->and($replay->failure_details)->toContain('no longer reproduces');
 });

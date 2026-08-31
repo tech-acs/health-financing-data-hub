@@ -2,13 +2,20 @@
 
 namespace App\Services;
 
-use App\Enums\SourceAuthorizationGrantStatus;
-use App\Enums\SourceAuthorizationOperation;
+use App\Enums\CurrencyBasis;
+use App\Enums\GeographyLevel;
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Enums\SourcePeriodType;
+use App\Enums\SourceSubmissionChannel;
+use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
+use App\Models\SourceSubmission;
 use App\Models\User;
+use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\SourceIngestionAdapterRegistry;
+use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
@@ -18,7 +25,12 @@ use Illuminate\Validation\ValidationException;
 
 class SourceIngestionPipelineService
 {
-    public function __construct(private readonly SourceIngestionAdapterRegistry $registry) {}
+    public function __construct(
+        private readonly SourceIngestionAdapterRegistry $registry,
+        private readonly SourceIngestionPipelineRunner $runner,
+        private readonly SourceAuthorizationGrantService $grantService,
+        private readonly SourceSubmissionService $submissionService,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $attributes
@@ -27,13 +39,19 @@ class SourceIngestionPipelineService
     {
         Gate::forUser($administrator)->authorize('create', SourceIngestionPipeline::class);
         $validated = $this->validateAttributes($attributes);
-        $grant = SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['source_authorization_grant_id']);
+        $validated['steps'] = collect($validated['steps'])->map(function (array $step): array {
+            $step['configuration'] = $this->registry->validateConfiguration($step['adapter_key'], $step['configuration'] ?? []);
 
-        return DB::transaction(function () use ($administrator, $grant, $validated): SourceIngestionPipeline {
+            return $step;
+        })->all();
+        $this->registry->validateExecutableSequence($validated['steps'], ! $this->startsWithAcquisition($validated['steps']));
+        $dataSource = DataSource::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['data_source_id']);
+
+        return DB::transaction(function () use ($administrator, $dataSource, $validated): SourceIngestionPipeline {
             $pipeline = SourceIngestionPipeline::create([
                 'pipeline_id' => (string) Str::uuid(),
-                'source_authorization_grant_id' => $grant->id,
-                'country_code' => $grant->country_code,
+                'data_source_id' => $dataSource->getKey(),
+                'country_code' => $dataSource->country_code,
                 'name' => $validated['name'],
                 'description' => $validated['description'],
                 'version' => $validated['version'],
@@ -42,35 +60,29 @@ class SourceIngestionPipelineService
             ]);
             $pipeline->steps()->createMany($this->stepAttributes($validated['steps']));
 
-            return $pipeline->load('steps', 'grant');
+            return $pipeline->load('steps', 'dataSource');
         });
     }
 
     public function activate(User $administrator, SourceIngestionPipeline $pipeline): SourceIngestionPipeline
     {
         Gate::forUser($administrator)->authorize('update', $pipeline);
-        $pipeline->loadMissing('grant', 'steps');
-        $grant = $pipeline->grant;
-        $operations = is_array($grant->operations) ? $grant->operations : [];
-
-        if ($grant->status !== SourceAuthorizationGrantStatus::Active) {
-            throw ValidationException::withMessages(['pipeline' => 'The attached source authorization grant must be active before the pipeline can be activated.']);
-        }
-        if (! in_array(SourceAuthorizationOperation::Staging->value, $operations, true)) {
-            throw ValidationException::withMessages(['pipeline' => 'The attached source authorization grant must permit staging.']);
-        }
-        if ($pipeline->status !== SourceIngestionPipelineStatus::Draft) {
+        $pipeline->loadMissing('steps');
+        if (SourceIngestionPipelineStatus::from((string) $pipeline->getRawOriginal('status')) !== SourceIngestionPipelineStatus::Draft) {
             throw ValidationException::withMessages(['pipeline' => 'Only draft pipelines can be activated.']);
         }
+        $this->registry->validateExecutableSequence($pipeline->steps, ! $this->startsWithAcquisition($pipeline->steps));
         foreach ($pipeline->steps as $step) {
-            if (! $this->registry->isExecutable($step->adapter_key)) {
-                throw ValidationException::withMessages(['pipeline' => "The adapter [{$step->adapter_key}] is not executable in this release."]);
+            $configuration = $step->getAttribute('configuration');
+            $targetLevel = is_array($configuration) ? ($configuration['target_level'] ?? '') : '';
+            if ($step->adapter_key === 'aggregation' && ! GeographyLevel::tryFrom((string) $targetLevel)) {
+                throw ValidationException::withMessages(['pipeline' => 'Aggregation steps require a valid target geography level.']);
             }
         }
 
         return DB::transaction(function () use ($administrator, $pipeline): SourceIngestionPipeline {
             SourceIngestionPipeline::query()
-                ->where('source_authorization_grant_id', $pipeline->source_authorization_grant_id)
+                ->where('data_source_id', $pipeline->data_source_id)
                 ->where('status', SourceIngestionPipelineStatus::Active->value)
                 ->update([
                     'status' => SourceIngestionPipelineStatus::Retired->value,
@@ -90,7 +102,7 @@ class SourceIngestionPipelineService
     public function retire(User $administrator, SourceIngestionPipeline $pipeline, string $reason): SourceIngestionPipeline
     {
         Gate::forUser($administrator)->authorize('update', $pipeline);
-        if ($pipeline->status !== SourceIngestionPipelineStatus::Active) {
+        if (SourceIngestionPipelineStatus::from((string) $pipeline->getRawOriginal('status')) !== SourceIngestionPipelineStatus::Active) {
             throw ValidationException::withMessages(['pipeline' => 'Only active pipelines can be retired.']);
         }
 
@@ -103,11 +115,89 @@ class SourceIngestionPipelineService
         return $pipeline->refresh();
     }
 
+    public function runNow(User $operator, SourceIngestionPipeline $pipeline): SourceSubmission
+    {
+        Gate::forUser($operator)->authorize('update', $pipeline);
+
+        if (SourceIngestionPipelineStatus::from((string) $pipeline->getRawOriginal('status')) !== SourceIngestionPipelineStatus::Active) {
+            throw ValidationException::withMessages(['pipeline' => 'Only active pipelines can be run.']);
+        }
+
+        $pipeline->loadMissing('steps', 'dataSource');
+        $firstStep = $pipeline->steps->first();
+        if ($firstStep === null || ! in_array($firstStep->adapter_key, ['api_pull', 'sftp_pickup'], true)) {
+            throw ValidationException::withMessages(['pipeline' => 'Run now is available only for acquisition-first pipelines.']);
+        }
+
+        $grant = SourceAuthorizationGrant::query()
+            ->where('data_source_id', $pipeline->data_source_id)
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'ACTIVE')
+            ->get()
+            ->first(fn (SourceAuthorizationGrant $candidate): bool => in_array('staging', $candidate->operations ?? [], true));
+
+        if ($grant === null) {
+            throw ValidationException::withMessages(['pipeline' => 'An active staging grant is required before the pipeline can run.']);
+        }
+
+        $concept = (string) ($grant->concepts[0] ?? '');
+        $period = (string) ($grant->periods[0] ?? '');
+        $geography = (string) ($grant->geographies[0] ?? '');
+        $this->grantService->authorizeForStaging($operator, [
+            'grant_id' => $grant->id,
+            'concept' => $concept,
+            'period' => $period,
+            'geography' => $geography,
+        ]);
+
+        $context = $this->runner->run($pipeline, new IngestionPipelineContext(
+            actor: $operator,
+            payload: '',
+            metadata: [
+                'format' => data_get($firstStep->getAttribute('configuration'), 'format', 'JSON'),
+                'concepts' => $grant->concepts ?? [],
+                'units' => (string) (config('health_financing.source_submission.units')[0] ?? 'ETB'),
+                'period' => $period,
+                'geography' => $geography,
+            ],
+        ));
+
+        $dataSource = $pipeline->dataSource;
+        if ($dataSource === null) {
+            throw ValidationException::withMessages(['pipeline' => 'The pipeline must belong to a source system before it can be run.']);
+        }
+        $sourceOwner = $grant->sourceOwner;
+        $channel = $firstStep->adapter_key === 'sftp_pickup'
+            ? SourceSubmissionChannel::Sftp
+            : SourceSubmissionChannel::Api;
+
+        return $this->submissionService->create($operator, [
+            'channel' => $channel->value,
+            'country_code' => $pipeline->country_code,
+            'grant_id' => $grant->id,
+            'publisher' => data_get($sourceOwner, 'name') ?? data_get($dataSource->provider, 'name'),
+            'source_name' => $dataSource->name,
+            'source_system' => $dataSource->code,
+            'concepts' => $grant->concepts ?? [],
+            'period' => $period,
+            'period_type' => SourcePeriodType::CalendarYear->value,
+            'geography' => $geography,
+            'format' => $context->metadata['format'] ?? 'JSON',
+            'units' => $context->metadata['units'] ?? (config('health_financing.source_submission.units')[0] ?? 'ETB'),
+            'currency_basis' => CurrencyBasis::NotApplicable->value,
+            'vintage' => now()->format('Y'),
+            'extracted_at' => now()->toDateTimeString(),
+            'contact' => $dataSource->contact ?? data_get($sourceOwner, 'contact') ?? 'health-financing@example.test',
+            'provenance_uri' => $dataSource->provenance_uri ?? 'https://example.test/source-ingestion/'.$pipeline->pipeline_id,
+            'payload' => $context->payload,
+        ], preparedContext: $context);
+    }
+
     /** @return array<string, mixed> */
     private function validateAttributes(array $attributes): array
     {
         return Validator::make($attributes, [
-            'source_authorization_grant_id' => ['required', 'integer'],
+            'data_source_id' => ['required', 'integer'],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
             'version' => ['required', 'string', 'max:50', 'regex:/^\\d+\\.\\d+\\.\\d+$/'],
@@ -127,5 +217,17 @@ class SourceIngestionPipelineService
             'adapter_version' => $step['adapter_version'],
             'configuration' => $step['configuration'] ?? [],
         ])->all();
+    }
+
+    /** @param array<int, array<string, mixed>>|Collection<int, mixed> $steps */
+    private function startsWithAcquisition(iterable $steps): bool
+    {
+        $first = collect($steps)->first();
+
+        if (is_array($first)) {
+            return in_array($first['adapter_key'] ?? null, ['api_pull', 'sftp_pickup'], true);
+        }
+
+        return in_array($first?->adapter_key, ['api_pull', 'sftp_pickup'], true);
     }
 }

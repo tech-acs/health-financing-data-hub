@@ -15,6 +15,7 @@ return new class extends Migration
             $table->id();
             $table->uuid('derived_indicator_id')->unique();
             $table->string('country_code', 3)->index();
+            $table->unsignedBigInteger('accounting_round_id')->nullable()->index();
             $table->foreignId('indicator_contract_id')->constrained();
             $table->string('contract_version', 50);
             $table->string('code', 100)->index();

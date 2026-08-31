@@ -28,6 +28,7 @@ return new class extends Migration
             $table->text('unmatched_reason')->nullable();
             $table->string('payload_locator', 255);
             $table->json('raw_payload')->nullable();
+            $table->json('lineage')->nullable();
             $table->foreignId('created_by_user_id')->constrained('users')->restrictOnDelete();
             $table->timestamps();
 

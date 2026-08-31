@@ -13,7 +13,7 @@ class RoleDefinitionService
      */
     public function create(array $attributes): Role
     {
-        $role = Role::create([
+        $role = Role::query()->create([
             'name' => $attributes['name'],
             'guard_name' => 'web',
         ]);

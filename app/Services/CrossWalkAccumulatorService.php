@@ -31,7 +31,7 @@ class CrossWalkAccumulatorService
     public function snapshot(StagedSource $source): array
     {
         $source->loadMissing(['submission', 'dataSource.provider', 'rows']);
-        $items = $this->queueItems($source);
+        $items = collect($this->queueItems($source));
         $configured = $items->filter(fn (array $item): bool => $item['state'] === 'configured')->count();
 
         return [
@@ -47,7 +47,7 @@ class CrossWalkAccumulatorService
      */
     public function item(StagedSource $source, int $index): array
     {
-        $items = $this->queueItems($source);
+        $items = collect($this->queueItems($source));
 
         return $items->get($index) ?? $items->first() ?? [
             'source_label' => '',
@@ -68,9 +68,9 @@ class CrossWalkAccumulatorService
     }
 
     /**
-     * @return Collection<int, array<string, mixed>>
+     * @return array<int, array<string, mixed>>
      */
-    private function queueItems(StagedSource $source): Collection
+    private function queueItems(StagedSource $source): array
     {
         $source->loadMissing(['submission', 'dataSource', 'rows.exclusions']);
         $sourceSystem = (string) ($source->dataSource?->getAttribute('code') ?? $source->submission?->getAttribute('source_system'));
@@ -123,7 +123,8 @@ class CrossWalkAccumulatorService
                 ];
             })
             ->sortBy(fn (array $item): string => $item['source_label'].'\0'.((string) $item['source_code']))
-            ->values();
+            ->values()
+            ->all();
     }
 
     /**
@@ -147,7 +148,7 @@ class CrossWalkAccumulatorService
         $year = substr($period, 0, 4);
         $periodDate = CarbonImmutable::createFromFormat('Y', $year);
 
-        if ($periodDate === false) {
+        if ($periodDate === null) {
             return false;
         }
 
@@ -179,7 +180,7 @@ class CrossWalkAccumulatorService
             return 'unconfigured';
         }
 
-        if ($rules->contains(fn (SourceMappingRule $rule): bool => $rule->status === SourceMappingRuleStatus::Draft)) {
+        if ($rules->contains(fn (SourceMappingRule $rule): bool => $rule->getRawOriginal('status') === SourceMappingRuleStatus::Draft->value)) {
             return 'draft';
         }
 

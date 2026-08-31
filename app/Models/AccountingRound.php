@@ -35,6 +35,7 @@ class AccountingRound extends Model
         return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
+    /** @return BelongsToMany<ReportingPeriod, $this> */
     public function periods(): BelongsToMany
     {
         return $this->belongsToMany(ReportingPeriod::class, 'accounting_round_reporting_period');

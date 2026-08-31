@@ -55,16 +55,16 @@ class Sidebar extends Component
         return array_values(array_filter([
             [
                 'label' => 'Data Ingestion',
-                'items' => array_values(array_filter([
+                'items' => array_filter([
                     $this->item('Sources', 'workspace.sources.index', 'sources', 'sources', [
                         $this->child('Source datasets', 'workspace.sources.index', activeRoutes: ['workspace.sources.index', 'workspace.sources.create']),
                         $this->child('Source-of-record decisions', 'workspace.sources.decisions', activeRoutes: ['workspace.sources.decisions', 'workspace.sources.decisions.create'], visible: Gate::allows('viewAny', SourceDecision::class)),
                     ], visible: Gate::allows('viewAny', SourceSubmission::class)),
-                ], $this->visibleItem(...))),
+                ], $this->visibleItem(...)),
             ],
             [
                 'label' => 'Health Accounts Engine',
-                'items' => array_values(array_filter([
+                'items' => array_filter([
                     $this->item('ICHA cross-walks', 'workspace.sources.crosswalks', 'cross-walks', 'crosswalks', [
                         $this->child('Dataset mapping', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-workspace'], ['workspace.sources.crosswalks', 'workspace.sources.crosswalks.view']),
                         $this->child('Cross-walk rules', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], ['workspace.sources.crosswalks.view', 'workspace.sources.crosswalks.create']),
@@ -77,11 +77,11 @@ class Sidebar extends Component
                         $this->child('Balancing adjustments', 'workspace.sha.accounts.view', ['shaView' => 'balancing-adjustments']),
                         $this->child('Release-ready accounts', 'workspace.sha.accounts.view', ['shaView' => 'account-releases']),
                     ], visible: Gate::allows('viewAny', ShaAccount::class)),
-                ], $this->visibleItem(...))),
+                ], $this->visibleItem(...)),
             ],
             [
                 'label' => 'Analytics & Publication',
-                'items' => array_values(array_filter([
+                'items' => array_filter([
                     $this->item('Indicators', 'workspace.analytics.indicators', 'indicators', 'indicators', [
                         $this->child('Indicator catalogue', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create', 'workspace.analytics.indicators.references.create']),
                         $this->child('Reference inputs', 'workspace.analytics.indicators.view', ['indicatorView' => 'reference-inputs']),
@@ -93,17 +93,17 @@ class Sidebar extends Component
                         $this->child('Release packages', 'workspace.releases.view', ['releaseView' => 'catalogue'], ['workspace.releases.index', 'workspace.releases.view', 'workspace.releases.create'], visible: $this->canViewReleasePackages),
                         $this->child('Release outputs', 'workspace.release-outputs.view', ['releaseOutputView' => 'published'], ['workspace.release-outputs.index', 'workspace.release-outputs.view'], visible: $this->canViewReleasePackages),
                     ], visible: Gate::allows('viewAny', DisclosureClearance::class) || $this->canViewReleasePackages),
-                ], $this->visibleItem(...))),
+                ], $this->visibleItem(...)),
             ],
             [
                 'label' => 'Simulator',
-                'items' => array_values(array_filter([
+                'items' => array_filter([
                     $this->item('Scenarios', 'workspace.simulator.index', 'simulator', 'simulator', [
                         $this->child('Approved baselines', 'workspace.simulator.view', ['simulatorView' => 'baselines']),
                         $this->child('Scenario runs', 'workspace.simulator.view', ['simulatorView' => 'runs'], ['workspace.simulator.view', 'workspace.simulator.runs.create']),
                         $this->child('Modeled results', 'workspace.simulator.view', ['simulatorView' => 'results']),
                     ], visible: Gate::allows('viewAny', SimulatorRun::class)),
-                ], $this->visibleItem(...))),
+                ], $this->visibleItem(...)),
             ],
         ], fn (array $module): bool => $module['items'] !== []));
     }

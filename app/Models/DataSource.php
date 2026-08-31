@@ -46,6 +46,7 @@ class DataSource extends Model
         'contact', 'provenance_uri',
     ];
 
+    /** @return BelongsTo<SourceOwner, $this> */
     public function provider(): BelongsTo
     {
         return $this->belongsTo(SourceOwner::class, 'source_owner_id');
@@ -61,6 +62,7 @@ class DataSource extends Model
         return $this->hasMany(SourceSubmission::class);
     }
 
+    /** @return HasMany<SourceIngestionPipeline, $this> */
     public function ingestionPipelines(): HasMany
     {
         return $this->hasMany(SourceIngestionPipeline::class);

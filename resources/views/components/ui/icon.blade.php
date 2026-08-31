@@ -31,6 +31,7 @@
         'menu' => '<path d="M4 6h16M4 12h16M4 18h16"/>',
         'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
         'chevron-down' => '<path d="m6 9 6 6 6-6"/>',
+        'chevron-up' => '<path d="m6 15 6-6 6 6"/>',
         'arrow-right' => '<path d="M4 12h16M13 5l7 7-7 7"/>',
         'download' => '<path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14"/>',
         'save' => '<path d="M5 4h14v16H5z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',

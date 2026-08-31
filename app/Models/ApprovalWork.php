@@ -49,7 +49,11 @@ class ApprovalWork extends Model
                 $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
             })
             ->get()
-            ->flatMap(fn (RoleAssignment $assignment): array => is_array($assignment->actions) ? $assignment->actions : [])
+            ->flatMap(function (RoleAssignment $assignment): array {
+                $actions = $assignment->getAttribute('actions');
+
+                return is_array($actions) ? $actions : [];
+            })
             ->filter(fn (mixed $action): bool => is_string($action) && str_starts_with($action, 'approve:'))
             ->unique()
             ->values()

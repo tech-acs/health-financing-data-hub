@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'ingestion_api_connections' => [
+        'default' => [
+            'base_url' => env('INGESTION_API_BASE_URL'),
+            'token' => env('INGESTION_API_TOKEN'),
+        ],
+    ],
+
 ];

@@ -20,6 +20,7 @@ return new class extends Migration
             $table->string('source_code', 255)->nullable();
             $table->string('source_label', 255);
             $table->json('icha_dimensions');
+            $table->string('expenditure_type', 20)->nullable();
             $table->decimal('split_ratio', 12, 8)->default(1);
             $table->text('split_basis')->nullable();
             $table->string('status', 20)->index();

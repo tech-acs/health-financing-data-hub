@@ -21,12 +21,12 @@ class SourceAuthorizationGrantFactory extends Factory
                 $grant->source_owner_id = $grant->dataSource?->source_owner_id;
             }
         })->afterCreating(function (SourceAuthorizationGrant $grant): void {
-            if ($grant->getRawOriginal('status') !== 'ACTIVE' || $grant->ingestionPipelines()->exists()) {
+            if ($grant->getRawOriginal('status') !== 'ACTIVE' || $grant->dataSource->ingestionPipelines()->exists()) {
                 return;
             }
 
             $pipeline = SourceIngestionPipeline::factory()->create([
-                'source_authorization_grant_id' => $grant->id,
+                'data_source_id' => $grant->data_source_id,
                 'country_code' => $grant->country_code,
                 'status' => 'ACTIVE',
             ]);

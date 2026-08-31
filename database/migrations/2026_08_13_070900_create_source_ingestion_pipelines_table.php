@@ -14,8 +14,7 @@ return new class extends Migration
         Schema::create('source_ingestion_pipelines', function (Blueprint $table) {
             $table->id();
             $table->uuid('pipeline_id')->unique();
-            $table->foreignId('data_source_id')->nullable()->constrained('data_sources')->nullOnDelete()->index();
-            $table->foreignId('source_authorization_grant_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('data_source_id')->constrained('data_sources')->restrictOnDelete()->index();
             $table->string('country_code', 3)->index();
             $table->string('name', 255);
             $table->text('description')->nullable();
@@ -26,7 +25,7 @@ return new class extends Migration
             $table->timestamp('activated_at')->nullable();
             $table->timestamp('retired_at')->nullable();
             $table->text('retirement_reason')->nullable();
-            $table->unique(['source_authorization_grant_id', 'version']);
+            $table->unique(['data_source_id', 'version']);
             $table->timestamps();
         });
     }

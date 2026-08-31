@@ -18,7 +18,7 @@ class SourceIngestionPipeline extends Model
     use HasInstanceScope;
 
     protected $fillable = [
-        'pipeline_id', 'data_source_id', 'source_authorization_grant_id', 'country_code', 'name', 'description',
+        'pipeline_id', 'data_source_id', 'country_code', 'name', 'description',
         'version', 'status', 'created_by_user_id', 'activated_by_user_id', 'activated_at',
         'retired_at', 'retirement_reason',
     ];
@@ -32,11 +32,7 @@ class SourceIngestionPipeline extends Model
         ];
     }
 
-    public function grant(): BelongsTo
-    {
-        return $this->belongsTo(SourceAuthorizationGrant::class, 'source_authorization_grant_id');
-    }
-
+    /** @return BelongsTo<DataSource, $this> */
     public function dataSource(): BelongsTo
     {
         return $this->belongsTo(DataSource::class);
@@ -52,6 +48,7 @@ class SourceIngestionPipeline extends Model
         return $this->belongsTo(User::class, 'activated_by_user_id');
     }
 
+    /** @return HasMany<SourceIngestionPipelineStep, $this> */
     public function steps(): HasMany
     {
         return $this->hasMany(SourceIngestionPipelineStep::class)->orderBy('position');

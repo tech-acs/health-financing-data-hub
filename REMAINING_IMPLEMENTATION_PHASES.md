@@ -15,7 +15,7 @@ Phase 1 established the country-scoped correctness and governance foundation. Ph
 At the Phase 2 boundary:
 
 - Payloads are preserved for API, file, manual, and external-reference submissions.
-- Staging and replay use pinned parser behavior and immutable payload identity.
+- Staging uses pinned parser behavior and immutable payload identity.
 - Cross-walking revalidates current grant scope and approved source decisions.
 - Grant and mapping approval require active action-scoped authority and prevent self-approval.
 - Canonical allocations prevent duplicate rule application and lock split-ratio checks.
@@ -89,7 +89,7 @@ Finish the first-release contract seam without implementing simulator science.
 - Pin an approved baseline package, selected SHA cells, external input versions, parameters and units, model and calibration versions, horizon, contract/schema version, country, and environment.
 - Enforce asynchronous `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, and `CANCELLED` transitions.
 - Keep `MODELED/PROJECTED` results private, run-scoped, and physically and semantically separate from observed facts and statistical releases.
-- Preserve reproducibility through bundle fingerprints and report explicit incompatibility when replay is impossible.
+- Preserve reproducibility through bundle fingerprints and report explicit incompatibility when a pinned simulator baseline is unavailable.
 - Disclose superseded or withdrawn baselines on existing runs without mutating their pinned history.
 - Complete the externally observable Ethiopia acceptance flow: authorized submission -> staged source -> reviewed mapping -> SHA account -> indicator -> disclosure and quality gates -> approved package -> published private release outputs.
 - Exercise PostgreSQL constraints, country scope, authorization expiry/revocation, self-approval prevention, immutable history, dependency propagation, and failure paths across the complete flow.

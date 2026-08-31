@@ -7,7 +7,6 @@ use App\Enums\SourceFormat;
 use App\Enums\SourcePeriodType;
 use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
-use App\Models\DataSource;
 use App\Models\SourceOwner;
 use App\Models\SourceSubmission;
 use App\Models\User;
@@ -36,7 +35,7 @@ class SourceSubmissionService
     /**
      * @param  array<string, mixed>  $attributes
      */
-    public function create(User $actor, array $attributes, ?UploadedFile $file = null): SourceSubmission
+    public function create(User $actor, array $attributes, ?UploadedFile $file = null, ?IngestionPipelineContext $preparedContext = null): SourceSubmission
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
 
@@ -82,7 +81,9 @@ class SourceSubmissionService
         }
 
         $this->validateControlledValues($attributes, $findings);
-        $this->validatePayload($channel, $file, $payload, $attributes, $findings);
+        if ($preparedContext === null) {
+            $this->validatePayload($channel, $file, $payload, $attributes, $findings);
+        }
 
         $grant = null;
         $dataSource = null;
@@ -110,39 +111,27 @@ class SourceSubmissionService
             $publisher = SourceOwner::query()->whereKey($grant->source_owner_id)->value('name');
             $attributes['publisher'] = $publisher ?? $attributes['publisher'] ?? null;
             $metadata['publisher'] = $attributes['publisher'];
-            $dataSource = DataSource::query()->firstOrCreate(
-                [
-                    'source_owner_id' => $grant->source_owner_id,
-                    'country_code' => $countryCode,
-                    'code' => strtoupper(trim((string) ($attributes['source_system'] ?? ''))),
-                ],
-                [
-                    'data_source_id' => (string) Str::uuid(),
-                    'name' => (string) ($attributes['source_system'] ?? 'Source system'),
-                    'type' => 'operational_system',
-                    'status' => 'ACTIVE',
-                ],
-            );
-            if ($grant->getAttribute('data_source_id') !== null && $grant->getAttribute('data_source_id') !== $dataSource->getKey()) {
+            $dataSource = $grant->dataSource;
+            if ($dataSource === null || $dataSource->code !== strtoupper(trim((string) ($attributes['source_system'] ?? '')))) {
                 $this->addFinding($findings, 'source_mismatch', 'source_system', 'The submitted data source does not match the authorization grant.');
-                $dataSource = $grant->dataSource;
             }
-            $grant->load('activeIngestionPipeline.steps');
-            $pipeline = $grant->activeIngestionPipeline;
+            $dataSource?->load('ingestionPipelines.steps');
+            $pipeline = $dataSource?->ingestionPipelines()->where('status', 'ACTIVE')->latest('id')->first();
             if ($pipeline === null) {
-                $this->addFinding($findings, 'pipeline_missing', 'grant_id', 'The source authorization grant has no active ingestion pipeline.');
+                $this->addFinding($findings, 'pipeline_missing', 'source_system', 'The source system has no active ingestion pipeline.');
             }
         }
 
         $parsedRows = [];
         $pipelineManifest = [];
-        if ($findings === [] && $pipeline !== null) {
+        if ($findings === [] && $pipeline !== null && $preparedContext === null) {
             try {
                 $pipelineContext = $this->pipelineRunner->run($pipeline, new IngestionPipelineContext(
                     actor: $actor,
                     payload: $payload,
                     metadata: $metadata,
                 ));
+                $payload = $pipelineContext->payload;
                 $parsedRows = $pipelineContext->records;
                 $pipelineManifest = $pipelineContext->manifest;
             } catch (ValidationException $exception) {
@@ -152,6 +141,12 @@ class SourceSubmissionService
                     }
                 }
             }
+        }
+
+        if ($preparedContext !== null) {
+            $payload = $preparedContext->payload;
+            $parsedRows = $preparedContext->records;
+            $pipelineManifest = $preparedContext->manifest;
         }
 
         $correction = $this->correction($actor, $attributes['corrects_submission_id'] ?? null, $findings);

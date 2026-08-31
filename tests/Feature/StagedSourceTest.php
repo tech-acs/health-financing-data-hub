@@ -1,14 +1,10 @@
 <?php
 
-use App\Enums\SourceReplayStatus;
 use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
-use App\Models\SourceReplay;
 use App\Models\StagedSource;
 use App\Models\User;
-use App\Services\SourceAuthorizationGrantService;
-use App\Services\SourceReplayService;
 use App\Services\SourceSubmissionService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -21,7 +17,7 @@ function stagedSourceGrantFor(User $submitter): SourceAuthorizationGrant
         'status' => 'ACTIVE',
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addYear(),
-        'operations' => ['access', 'staging', 'replay'],
+        'operations' => ['access', 'staging'],
         'concepts' => ['total_health_expenditure'],
         'periods' => ['2024'],
         'geographies' => ['national'],
@@ -122,33 +118,4 @@ test('staged sources cannot be edited or deleted', function () {
 
     expect(fn () => $stagedSource->update(['adapter_version' => '2.0.0']))->toThrow(LogicException::class)
         ->and(fn () => $stagedSource->delete())->toThrow(LogicException::class);
-});
-
-test('replay requests pin staged versions and active authorization', function () {
-    $submitter = User::factory()->create();
-    $grant = stagedSourceGrantFor($submitter);
-    $stagedSource = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant))->stagedSource;
-
-    $replay = app(SourceReplayService::class)->request($submitter, $stagedSource);
-
-    expect($replay->status)->toBe(SourceReplayStatus::Completed)
-        ->and($replay->input_checksum)->toBe($stagedSource->checksum)
-        ->and($replay->output_checksum)->toBe($stagedSource->checksum)
-        ->and($replay->version_bundle['adapter_version'])->toBe($stagedSource->adapter_version)
-        ->and($replay->version_bundle['cross_walk_version'])->toBe($stagedSource->cross_walk_version);
-});
-
-test('replay is blocked after authorization revocation while staged history remains', function () {
-    $submitter = User::factory()->create();
-    $grant = stagedSourceGrantFor($submitter);
-    $stagedSource = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant))->stagedSource;
-    $administrator = User::query()->whereHas('roles', fn ($query) => $query->where('name', 'instance-administrator'))->latest('id')->firstOrFail();
-
-    app(SourceAuthorizationGrantService::class)->revoke($grant, $administrator, 'Source authorization withdrawn.');
-    $replay = app(SourceReplayService::class)->request($submitter, $stagedSource);
-
-    expect($replay->status)->toBe(SourceReplayStatus::Blocked)
-        ->and($replay->blocked_reason)->not->toBeNull()
-        ->and($stagedSource->fresh())->not->toBeNull()
-        ->and(SourceReplay::query()->count())->toBe(1);
 });

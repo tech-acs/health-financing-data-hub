@@ -75,15 +75,15 @@ function submissionAttributes(SourceAuthorizationGrant $grant, SourceSubmissionC
 test('an active grant without an active ingestion pipeline is quarantined', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
-    $grant->ingestionPipelines()->delete();
+    $grant->dataSource->ingestionPipelines()->delete();
 
     $submission = app(SourceSubmissionService::class)->create($submitter, submissionAttributes($grant));
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
         ->and($submission->findings)->toContainEqual([
             'code' => 'pipeline_missing',
-            'field' => 'grant_id',
-            'message' => 'The source authorization grant has no active ingestion pipeline.',
+            'field' => 'source_system',
+            'message' => 'The source system has no active ingestion pipeline.',
             'severity' => 'error',
         ])
         ->and($submission->stagedSource)->toBeNull();

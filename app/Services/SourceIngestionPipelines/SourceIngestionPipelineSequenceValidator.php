@@ -57,7 +57,9 @@ final class SourceIngestionPipelineSequenceValidator
         }
 
         if ($artifact !== SourceIngestionArtifactType::SourceRecords) {
-            throw ValidationException::withMessages(['pipeline' => 'The final pipeline artifact must be normalized source records.']);
+            throw ValidationException::withMessages([
+                'pipeline' => 'This pipeline ends with a data-acquisition step, which only retrieves the source payload. Add a File parser step after it so the pipeline can convert the payload into source records. Valid examples: API pull -> File parser or SFTP pickup -> File parser.',
+            ]);
         }
     }
 }

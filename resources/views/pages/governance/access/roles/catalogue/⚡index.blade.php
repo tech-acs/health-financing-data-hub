@@ -142,7 +142,7 @@ new class extends Component
     {
         $user = auth()->user();
 
-        return $user?->hasRole('instance-administrator') === true
+        return $user?->hasRole('administrator') === true
             && $user->hasPermissionTo('manage roles');
     }
 }
@@ -186,10 +186,10 @@ new class extends Component
                             </td>
                             <td class="whitespace-nowrap px-5 py-4 text-right">
                                 <div class="inline-flex items-center justify-end gap-2">
-                                    @if ($role->name !== 'instance-administrator')
+                                    @if ($role->name !== 'administrator')
                                         <x-ui.button type="button" size="compact" variant="secondary" wire:click="openEdit({{ $role->id }})">Edit</x-ui.button>
                                     @endif
-                                    @if (! in_array($role->name, ['instance-administrator', 'approver'], true))
+                                    @if (! in_array($role->name, ['administrator', 'approver'], true))
                                         <x-ui.action-menu label="More actions for {{ $role->name }}">
                                             <button type="button" role="menuitem" wire:click="requestDelete({{ $role->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Delete</button>
                                         </x-ui.action-menu>

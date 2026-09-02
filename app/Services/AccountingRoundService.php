@@ -108,7 +108,7 @@ class AccountingRoundService
 
     private function authorizeAdministrator(User $administrator): void
     {
-        if (! $administrator->hasRole('instance-administrator') || ! $administrator->hasPermissionTo('manage accounting rounds')) {
+        if (! $administrator->hasRole('administrator') || ! $administrator->hasPermissionTo('manage accounting rounds')) {
             abort(403);
         }
     }

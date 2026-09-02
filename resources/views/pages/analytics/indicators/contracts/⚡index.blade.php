@@ -277,7 +277,7 @@ new class extends Component
             ? AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round)
             : null;
         $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography, $accountingRound);
-        $this->message = 'Derived indicator calculated from approved dependencies.';
+        $this->message = 'Indicator calculated from approved dependencies.';
         $this->view = 'derived-results';
     }
 
@@ -371,8 +371,19 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Indicators and contracts']]" />
-    <x-layout.page-header eyebrow="Analytics & Publication" title="Indicator contracts" description="Define versioned indicator evidence, formulas, denominators, quality rules, and pinned dependencies before calculating results.">
+    @php
+        $headers = [
+            'catalogue' => ['Indicator templates', 'Browse indicator templates and check whether their approved evidence paths are ready.'],
+            'contracts' => ['Indicator contracts', 'Define versioned indicator evidence, formulas, denominators, quality rules, and pinned dependencies before calculating results.'],
+            'reference-inputs' => ['Reference data', 'Review versioned reference inputs that support approved indicator calculations.'],
+            'derived-results' => ['Indicators', 'Calculate and inspect derived indicators from approved contracts and pinned dependencies.'],
+            'create-contract' => ['Create indicator contract', 'Define a versioned indicator contract and pin its approved dependencies.'],
+            'create-reference' => ['Register reference data', 'Register a versioned reference input for review before it can support an indicator calculation.'],
+        ];
+        $header = $headers[$view] ?? $headers['contracts'];
+    @endphp
+    <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Indicators'], ['label' => $header[0]]]" />
+    <x-layout.page-header eyebrow="Analytics & Publication" :title="$header[0]" :description="$header[1]">
         <x-slot name="actions">
             @if ($view === 'contracts')
                 <x-ui.button href="{{ route('workspace.analytics.indicators.contracts.create') }}"><x-ui.icon name="plus" size="4" /> Add contract</x-ui.button>
@@ -386,8 +397,7 @@ new class extends Component
     <x-ui.validation-summary />
 
     @if ($view === 'catalogue')
-        <x-ui.panel title="First-release candidate definitions" description="Candidates remain unavailable until a contract and eligible evidence path are approved.">
-            <div class="mb-5 flex items-start justify-end gap-4"><x-ui.badge variant="info">Evidence gated</x-ui.badge></div>
+        <x-ui.panel title="Indicator templates" description="Templates remain unavailable until a contract and eligible evidence path are approved.">
             <div class="grid gap-3 md:grid-cols-2">
                 @foreach ($this->candidates as $candidateCode => $candidate)
                     <div class="rounded-md border border-border bg-surface-muted p-4"><div class="flex items-start justify-between gap-3"><h3 class="text-sm font-semibold text-foreground">{{ $candidate['title'] }}</h3><span class="font-mono text-[11px] text-muted">{{ $candidateCode }}</span></div><div class="mt-3 flex gap-2 text-xs text-muted"><span>{{ $candidate['domain'] }}</span><span class="text-border">|</span><span>{{ $candidate['unit'] }}</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-muted">@if ($candidate['readiness']['ready']) Ready to configure @else Missing: {{ implode(', ', $candidate['readiness']['missing']) }} @endif</div><x-ui.button wire:click="usePreset('{{ $candidateCode }}')" wire:loading.attr="disabled" wire:target="usePreset('{{ $candidateCode }}')" variant="secondary" size="sm" :disabled="! $candidate['readiness']['ready']">Use preset</x-ui.button></div></div>
@@ -395,7 +405,7 @@ new class extends Component
             </div>
         </x-ui.panel>
     @elseif ($view === 'derived-results')
-        <x-ui.panel title="Calculate derived result" description="Calculations use only approved contracts and their pinned approved dependencies.">
+        <x-ui.panel title="Calculate indicator" description="Calculations use only approved contracts and their pinned approved dependencies.">
             <div class="grid gap-4 md:grid-cols-3"><x-ui.input wire:model="calculationPeriod" label="Period" required /><x-ui.input wire:model="calculationGeography" label="Geography" required /><div class="flex items-end"><span wire:loading wire:target="calculate" class="text-xs text-muted">Calculating from approved dependencies...</span></div></div>
             <div class="mt-5 grid gap-3 md:grid-cols-2">@foreach ($this->contracts->filter(fn ($contract) => $contract->status->value === 'APPROVED') as $contract)@php($existingResult = $this->results->first(fn ($result): bool => $result->indicator_contract_id === $contract->id && $result->period === $calculationPeriod && $result->geography === $calculationGeography))<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-muted p-4"><div><p class="text-sm font-semibold text-foreground">{{ $contract->title }}</p><p class="font-mono text-xs text-muted">{{ $contract->code }} / {{ $contract->version }}</p></div>@if ($existingResult)<x-ui.badge variant="success">Already calculated · {{ $existingResult->result_version }}</x-ui.badge>@else<x-ui.button wire:click="calculate({{ $contract->id }})" wire:loading.attr="disabled" variant="primary" size="sm">Calculate</x-ui.button>@endif</div>@endforeach</div>
         </x-ui.panel>

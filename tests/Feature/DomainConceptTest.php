@@ -8,7 +8,7 @@ test('domain concept catalogue contains the five controlled domains', function (
     expect(DomainConcept::query()->count())->toBe(73)
         ->and(DomainConcept::query()->distinct('domain')->count('domain'))->toBe(5);
 
-    $this->actingAs(User::factory()->instanceAdministrator()->create())
+    $this->actingAs(User::factory()->administrator()->create())
         ->get('/administration/domain-concepts')
         ->assertSuccessful()
         ->assertSee('Economic growth')
@@ -17,7 +17,7 @@ test('domain concept catalogue contains the five controlled domains', function (
 });
 
 test('an administrator can create, edit, archive, and reactivate a domain concept', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.domain-concepts.index')

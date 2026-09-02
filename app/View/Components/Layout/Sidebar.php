@@ -39,12 +39,15 @@ class Sidebar extends Component
     /** @var array<int, array{label: string, section: string, icon: string, children: array<int, array<string, mixed>>}> */
     public readonly array $systemGroups;
 
+    public readonly bool $canManagePresentationModules;
+
     public function __construct(CurrentReleaseService $currentReleaseService)
     {
         $this->latestPublishedRelease = $currentReleaseService->latestPublishedForInstance();
         $this->canViewReleasePackages = Gate::allows('viewAny', StatisticalReleasePackage::class);
         $this->canViewApprovalInbox = Gate::allows('view approval inbox');
         $this->canViewGovernanceAudit = Gate::allows('view governance audit');
+        $this->canManagePresentationModules = Gate::allows('manage presentation modules');
         $this->modules = $this->modules();
         $this->systemGroups = $this->systemGroups();
     }
@@ -83,10 +86,10 @@ class Sidebar extends Component
                 'label' => 'Analytics & Publication',
                 'items' => array_filter([
                     $this->item('Indicators', 'workspace.analytics.indicators', 'indicators', 'indicators', [
-                        $this->child('Indicator catalogue', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create', 'workspace.analytics.indicators.references.create']),
-                        $this->child('Reference inputs', 'workspace.analytics.indicators.view', ['indicatorView' => 'reference-inputs']),
+                        $this->child('Indicator templates', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create', 'workspace.analytics.indicators.references.create']),
                         $this->child('Indicator contracts', 'workspace.analytics.indicators.view', ['indicatorView' => 'contracts'], ['workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create']),
-                        $this->child('Derived indicators', 'workspace.analytics.indicators.view', ['indicatorView' => 'derived-results']),
+                        $this->child('Indicators', 'workspace.analytics.indicators.view', ['indicatorView' => 'derived-results']),
+                        $this->child('Reference data', 'workspace.analytics.indicators.view', ['indicatorView' => 'reference-inputs']),
                     ], visible: Gate::allows('viewAny', IndicatorContract::class)),
                     $this->item('Publication', null, 'publication', 'releases', [
                         $this->child('Disclosure clearances', 'workspace.governance.disclosure-clearances', visible: Gate::allows('viewAny', DisclosureClearance::class)),
@@ -128,6 +131,9 @@ class Sidebar extends Component
                 $this->child('Roles', 'administration.roles', visible: Gate::allows('manage roles')),
                 $this->child('Role assignment', 'administration.roles.assign', visible: Gate::allows('manage roles')),
                 $this->child('Authorization & audit', 'administration.authorization', visible: Gate::allows('manage roles')),
+            ]),
+            $this->group('Presentation & dissemination', 'system-presentation', 'releases', [
+                $this->child('Module access', 'administration.presentation-modules', visible: $this->canManagePresentationModules),
             ]),
         ], fn (array $group): bool => $group['children'] !== []));
     }

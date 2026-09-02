@@ -23,7 +23,7 @@ function accountingRoundContextRound(User $user, string $name, string $status = 
 }
 
 test('an explicit accounting round persists across navigation', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $round = accountingRoundContextRound($user, 'FY 2024/25 round');
 
     $this->actingAs($user)
@@ -40,7 +40,7 @@ test('an explicit accounting round persists across navigation', function () {
 });
 
 test('the remembered accounting round scopes a Livewire page after navigation', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $round = accountingRoundContextRound($user, 'Selected round');
     $otherRound = accountingRoundContextRound($user, 'Other round');
     SourceDecision::factory()->create([
@@ -63,7 +63,7 @@ test('the remembered accounting round scopes a Livewire page after navigation', 
 });
 
 test('an explicit accounting round query overrides the remembered round', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $rememberedRound = accountingRoundContextRound($user, 'Remembered round');
     $requestedRound = accountingRoundContextRound($user, 'Requested round');
 
@@ -76,7 +76,7 @@ test('an explicit accounting round query overrides the remembered round', functi
 });
 
 test('an empty accounting round query clears the remembered round', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $round = accountingRoundContextRound($user, 'Round to clear');
 
     $this->actingAs($user)
@@ -88,7 +88,7 @@ test('an empty accounting round query clears the remembered round', function () 
 });
 
 test('invalid remembered accounting rounds are discarded', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $closedRound = accountingRoundContextRound($user, 'Closed round', 'CLOSED');
     $foreignRound = accountingRoundContextRound($user, 'Foreign round', 'OPEN', 'UGA');
 

@@ -48,7 +48,10 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Release outputs']]" />
+    @php
+        $breadcrumbLabels = ['published' => 'Published', 'review' => 'Under review', 'working' => 'Drafts', 'history' => 'History'];
+    @endphp
+    <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Publication'], ['label' => 'Release outputs'], ['label' => $breadcrumbLabels[$view] ?? 'Published']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Release outputs" description="Inspect draft, review, published, and historical outputs from governed statistical release packages.">
         <x-slot name="actions">@if ($view === 'published' && $this->package)<x-ui.button wire:click="export" wire:loading.attr="disabled" variant="secondary">Export approved package</x-ui.button>@endif</x-slot>
     </x-layout.page-header>

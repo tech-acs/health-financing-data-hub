@@ -306,7 +306,10 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Health Accounts Engine'], ['label' => 'System of Health Accounts']]" />
+    @php
+        $breadcrumbLabels = ['index' => 'Accounts', 'sha-accounts' => 'Accounts', 'account-releases' => 'Release-ready accounts', 'reconciliation-checks' => 'Reconciliation checks', 'balancing-adjustments' => 'Balancing adjustments', 'create' => 'Assemble SHA account'];
+    @endphp
+    <x-layout.breadcrumbs :items="[['label' => 'Health Accounts Engine'], ['label' => 'SHA'], ['label' => $breadcrumbLabels[$view] ?? 'Accounts']]" />
     @if ($view === 'create')
         <x-layout.page-header eyebrow="Health Accounts Engine" title="Assemble SHA account" description="Create a versioned national-by-default account from approved canonical SHA facts.">
             <x-slot name="actions"><x-ui.button type="button" variant="secondary" wire:click="index">Back to accounts</x-ui.button></x-slot>

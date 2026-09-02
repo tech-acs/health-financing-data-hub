@@ -4,7 +4,7 @@ use App\Models\User;
 use Livewire\Livewire;
 
 it('renders the disclosure clearances page SFC for an authorized reviewer', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     Livewire::actingAs($reviewer)
         ->test('pages::governance.disclosure-clearances.index')
@@ -15,7 +15,7 @@ it('renders the disclosure clearances page SFC for an authorized reviewer', func
 });
 
 it('mounts the disclosure clearances route as the page SFC', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     $this->actingAs($reviewer)
         ->get(route('workspace.governance.disclosure-clearances'))

@@ -31,7 +31,14 @@ test('setup creates immutable country identity and the first administrator', fun
     ]);
 
     $response->assertRedirectToRoute('dashboard');
-    $this->assertAuthenticatedAs(User::query()->where('email', 'admin@ghana.test')->first());
+    $administrator = User::query()->where('email', 'admin@ghana.test')->firstOrFail();
+
+    $this->assertAuthenticatedAs($administrator);
+    expect($administrator->email_verified_at)->not->toBeNull();
+
+    $this->get(route('dashboard'))
+        ->assertSuccessful()
+        ->assertSee('Workspace overview');
 
     $instance = ApplicationInstance::query()->firstOrFail();
     expect($instance->country_code)->toBe('GHA')

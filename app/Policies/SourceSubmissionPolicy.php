@@ -66,7 +66,7 @@ class SourceSubmissionPolicy
     private function canViewAll(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && $user->hasRole('instance-administrator')
+            && $user->hasRole('administrator')
             && $user->hasPermissionTo('manage source grants');
     }
 }

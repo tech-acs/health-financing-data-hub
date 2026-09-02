@@ -50,7 +50,7 @@ function packageIndicator(array $overrides = []): DerivedIndicator
 }
 
 test('a steward can assemble, submit, and approve a complete immutable release package', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $account = packageAccount();
     $indicator = packageIndicator();
     $service = app(StatisticalReleasePackageService::class);
@@ -69,7 +69,7 @@ test('a steward can assemble, submit, and approve a complete immutable release p
 });
 
 test('package approval blocks ineligible output and self approval', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $account = packageAccount(['status' => ShaAccountStatus::Draft]);
     $service = app(StatisticalReleasePackageService::class);
     $package = $service->assemble($steward, packageAttributes(), [['type' => 'sha_account', 'id' => $account->id]]);
@@ -80,7 +80,7 @@ test('package approval blocks ineligible output and self approval', function () 
 });
 
 test('partial packages require explicit exclusions, gaps, and limitations', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $account = packageAccount();
     $service = app(StatisticalReleasePackageService::class);
 
@@ -95,7 +95,7 @@ test('partial packages require explicit exclusions, gaps, and limitations', func
 });
 
 test('restricted derived outputs require audience clearance before package approval', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $indicator = packageIndicator(['is_restricted' => true]);
     $service = app(StatisticalReleasePackageService::class);
     $package = $service->assemble($steward, packageAttributes(), [['type' => 'derived_indicator', 'id' => $indicator->id]]);
@@ -112,7 +112,7 @@ test('restricted derived outputs require audience clearance before package appro
 });
 
 test('only one approved package is current for an Ethiopia reference period', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $service = app(StatisticalReleasePackageService::class);
     $account = packageAccount();
     $approver = packageApprover();
@@ -130,7 +130,7 @@ test('only one approved package is current for an Ethiopia reference period', fu
 });
 
 test('release workspace is country scoped', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)->get('/workspace/releases/catalogue')
         ->assertSuccessful()
@@ -145,7 +145,7 @@ test('release workspace is country scoped', function () {
 });
 
 test('release package register filters and paginates through URL state', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     StatisticalReleasePackage::factory()
         ->count(16)
         ->sequence(fn (Sequence $sequence): array => [
@@ -163,7 +163,7 @@ test('release package register filters and paginates through URL state', functio
 });
 
 test('release creation derives geography from approved account outputs', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $account = packageAccount(['geography' => 'ETH']);
 
     Livewire::actingAs($administrator)
@@ -174,7 +174,7 @@ test('release creation derives geography from approved account outputs', functio
 });
 
 test('release creation suggests the next available version for a reference period', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     StatisticalReleasePackage::factory()->create(['reference_period' => '2024', 'version' => 'release-v1']);
 
     Livewire::actingAs($administrator)
@@ -184,7 +184,7 @@ test('release creation suggests the next available version for a reference perio
 });
 
 test('duplicate release versions produce a validation error', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $account = packageAccount();
     $service = app(StatisticalReleasePackageService::class);
     $service->assemble($steward, packageAttributes(), [['type' => 'sha_account', 'id' => $account->id]]);
@@ -194,7 +194,7 @@ test('duplicate release versions produce a validation error', function () {
 });
 
 test('release register uses one status filter and exposes package manifests inline', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $current = StatisticalReleasePackage::factory()->create([
         'status' => StatisticalReleasePackageStatus::Approved,
         'is_current' => true,
@@ -220,7 +220,7 @@ test('release register uses one status filter and exposes package manifests inli
 });
 
 test('package governance fields open in a row-scoped modal', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
 
     Livewire::actingAs($administrator)

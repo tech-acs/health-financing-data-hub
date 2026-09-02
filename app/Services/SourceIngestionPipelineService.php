@@ -6,7 +6,6 @@ use App\Enums\CurrencyBasis;
 use App\Enums\GeographyLevel;
 use App\Enums\SourceIngestionPipelineStatus;
 use App\Enums\SourcePeriodType;
-use App\Enums\SourceSubmissionChannel;
 use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
@@ -31,6 +30,25 @@ class SourceIngestionPipelineService
         private readonly SourceAuthorizationGrantService $grantService,
         private readonly SourceSubmissionService $submissionService,
     ) {}
+
+    public function nextVersionForDataSource(int $dataSourceId): string
+    {
+        $highestVersion = SourceIngestionPipeline::query()
+            ->where('data_source_id', $dataSourceId)
+            ->pluck('version')
+            ->map(function (mixed $version): int {
+                $version = (string) $version;
+
+                if (preg_match('/^v(\d+)$/', $version, $matches) === 1) {
+                    return (int) $matches[1];
+                }
+
+                return preg_match('/^(\d+)\.\d+\.\d+$/', $version, $matches) === 1 ? (int) $matches[1] : 0;
+            })
+            ->max();
+
+        return 'v'.($highestVersion + 1);
+    }
 
     /**
      * @param  array<string, mixed>  $attributes
@@ -115,9 +133,12 @@ class SourceIngestionPipelineService
         return $pipeline->refresh();
     }
 
-    public function runNow(User $operator, SourceIngestionPipeline $pipeline): SourceSubmission
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function run(User $operator, SourceIngestionPipeline $pipeline, array $attributes): SourceSubmission
     {
-        Gate::forUser($operator)->authorize('update', $pipeline);
+        Gate::forUser($operator)->authorize('create', SourceSubmission::class);
 
         if (SourceIngestionPipelineStatus::from((string) $pipeline->getRawOriginal('status')) !== SourceIngestionPipelineStatus::Active) {
             throw ValidationException::withMessages(['pipeline' => 'Only active pipelines can be run.']);
@@ -130,6 +151,7 @@ class SourceIngestionPipelineService
         }
 
         $grant = SourceAuthorizationGrant::query()
+            ->whereKey($attributes['grant_id'] ?? null)
             ->where('data_source_id', $pipeline->data_source_id)
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('status', 'ACTIVE')
@@ -140,22 +162,27 @@ class SourceIngestionPipelineService
             throw ValidationException::withMessages(['pipeline' => 'An active staging grant is required before the pipeline can run.']);
         }
 
-        $concept = (string) ($grant->concepts[0] ?? '');
-        $period = (string) ($grant->periods[0] ?? '');
-        $geography = (string) ($grant->geographies[0] ?? '');
-        $this->grantService->authorizeForStaging($operator, [
-            'grant_id' => $grant->id,
-            'concept' => $concept,
-            'period' => $period,
-            'geography' => $geography,
-        ]);
+        $concepts = array_values(array_filter(array_map('strval', (array) ($attributes['concepts'] ?? []))));
+        $period = (string) ($attributes['period'] ?? '');
+        $geography = (string) ($attributes['geography'] ?? '');
+        foreach ($concepts as $concept) {
+            $this->grantService->authorizeForStaging($operator, [
+                'grant_id' => $grant->id,
+                'concept' => $concept,
+                'period' => $period,
+                'geography' => $geography,
+            ]);
+        }
+        if ($concepts === []) {
+            throw ValidationException::withMessages(['concepts' => 'At least one concept is required.']);
+        }
 
         $context = $this->runner->run($pipeline, new IngestionPipelineContext(
             actor: $operator,
             payload: '',
             metadata: [
                 'format' => data_get($firstStep->getAttribute('configuration'), 'format', 'JSON'),
-                'concepts' => $grant->concepts ?? [],
+                'concepts' => $concepts,
                 'units' => (string) (config('health_financing.source_submission.units')[0] ?? 'ETB'),
                 'period' => $period,
                 'geography' => $geography,
@@ -167,28 +194,24 @@ class SourceIngestionPipelineService
             throw ValidationException::withMessages(['pipeline' => 'The pipeline must belong to a source system before it can be run.']);
         }
         $sourceOwner = $grant->sourceOwner;
-        $channel = $firstStep->adapter_key === 'sftp_pickup'
-            ? SourceSubmissionChannel::Sftp
-            : SourceSubmissionChannel::Api;
 
         return $this->submissionService->create($operator, [
-            'channel' => $channel->value,
             'country_code' => $pipeline->country_code,
             'grant_id' => $grant->id,
             'publisher' => data_get($sourceOwner, 'name') ?? data_get($dataSource->provider, 'name'),
             'source_name' => $dataSource->name,
             'source_system' => $dataSource->code,
-            'concepts' => $grant->concepts ?? [],
+            'concepts' => $concepts,
             'period' => $period,
-            'period_type' => SourcePeriodType::CalendarYear->value,
+            'period_type' => $attributes['period_type'] ?? SourcePeriodType::CalendarYear->value,
             'geography' => $geography,
             'format' => $context->metadata['format'] ?? 'JSON',
             'units' => $context->metadata['units'] ?? (config('health_financing.source_submission.units')[0] ?? 'ETB'),
-            'currency_basis' => CurrencyBasis::NotApplicable->value,
-            'vintage' => now()->format('Y'),
-            'extracted_at' => now()->toDateTimeString(),
-            'contact' => $dataSource->contact ?? data_get($sourceOwner, 'contact') ?? 'health-financing@example.test',
-            'provenance_uri' => $dataSource->provenance_uri ?? 'https://example.test/source-ingestion/'.$pipeline->pipeline_id,
+            'currency_basis' => $attributes['currency_basis'] ?? CurrencyBasis::NotApplicable->value,
+            'vintage' => $attributes['vintage'] ?? now()->format('Y'),
+            'extracted_at' => $attributes['extracted_at'] ?? now()->toDateTimeString(),
+            'contact' => $attributes['contact'] ?? $dataSource->contact ?? data_get($sourceOwner, 'contact') ?? 'health-financing@example.test',
+            'provenance_uri' => $attributes['provenance_uri'] ?? $dataSource->provenance_uri ?? 'https://example.test/source-ingestion/'.$pipeline->pipeline_id,
             'payload' => $context->payload,
         ], preparedContext: $context);
     }
@@ -200,7 +223,7 @@ class SourceIngestionPipelineService
             'data_source_id' => ['required', 'integer'],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'version' => ['required', 'string', 'max:50', 'regex:/^\\d+\\.\\d+\\.\\d+$/'],
+            'version' => ['required', 'string', 'max:50', 'regex:/^v\\d+$/'],
             'steps' => ['required', 'array', 'min:1'],
             'steps.*.adapter_key' => ['required', 'string', Rule::in(array_keys($this->registry->descriptors()))],
             'steps.*.adapter_version' => ['required', 'string', 'max:50'],

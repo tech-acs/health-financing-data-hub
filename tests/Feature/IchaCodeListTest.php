@@ -28,7 +28,7 @@ test('the ICHA seed is idempotent and preserves provenance metadata', function (
 });
 
 test('verified FS codes can be used in a mapping rule', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $dataSource = DataSource::factory()->create(['code' => 'IFMIS']);
 
     $rule = app(CrossWalkService::class)->createRule($reviewer, [
@@ -44,7 +44,7 @@ test('verified FS codes can be used in a mapping rule', function () {
 });
 
 test('mapping rules reject codes outside the selected SHA 2011 classification', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     expect(fn () => app(CrossWalkService::class)->createRule($reviewer, [
         'source_system' => 'IFMIS',

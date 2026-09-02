@@ -81,7 +81,7 @@ class IndicatorContractPolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review indicator contracts'))
                 || $user->activeApprovalAssignmentFor('approve:indicator') !== null
                 || $user->activeApprovalAssignmentFor('approve:reference') !== null
             );
@@ -91,7 +91,7 @@ class IndicatorContractPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && ($user->hasPermissionTo('view indicators')
-                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review indicator contracts'))
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review indicator contracts'))
                 || $user->activeApprovalAssignmentFor('approve:indicator') !== null
                 || $user->activeApprovalAssignmentFor('approve:reference') !== null);
     }

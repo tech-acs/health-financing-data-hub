@@ -4,7 +4,7 @@ use App\Models\User;
 use Livewire\Livewire;
 
 it('renders the release packages page SFC for an authorized steward', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
 
     Livewire::actingAs($steward)
         ->test('pages::analytics.releases.packages.index')
@@ -16,7 +16,7 @@ it('renders the release packages page SFC for an authorized steward', function (
 });
 
 it('mounts a release package route view as the page SFC', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
 
     $this->actingAs($steward)
         ->get(route('workspace.releases.view', ['releaseView' => 'catalogue']))

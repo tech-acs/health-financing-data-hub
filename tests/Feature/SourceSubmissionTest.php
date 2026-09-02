@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceSubmission;
@@ -13,7 +12,7 @@ use Livewire\Livewire;
 
 function activeGrantFor(User $submitter): SourceAuthorizationGrant
 {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => 'ACTIVE',
@@ -30,7 +29,7 @@ function activeGrantFor(User $submitter): SourceAuthorizationGrant
 }
 
 test('source datasets do not include an ungoverned static reference catalogue', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/workspace/sources')
@@ -40,7 +39,7 @@ test('source datasets do not include an ungoverned static reference catalogue', 
 });
 
 test('staged datasets expose the transform action', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     StagedSource::factory()->create();
 
     Livewire::actingAs($administrator)
@@ -48,10 +47,10 @@ test('staged datasets expose the transform action', function () {
         ->assertSee('Transform');
 });
 
-function submissionAttributes(SourceAuthorizationGrant $grant, SourceSubmissionChannel $channel = SourceSubmissionChannel::File): array
+function submissionAttributes(SourceAuthorizationGrant $grant): array
 {
     return [
-        'channel' => $channel->value,
+        'data_source_id' => $grant->data_source_id,
         'grant_id' => $grant->id,
         'publisher' => 'Ministry of Health',
         'source_name' => 'Ethiopia IFMIS health expenditure export',
@@ -67,7 +66,6 @@ function submissionAttributes(SourceAuthorizationGrant $grant, SourceSubmissionC
         'extracted_at' => '2025-01-15 12:00:00',
         'contact' => 'health-financing@example.test',
         'provenance_uri' => 'https://example.test/ifmis',
-        'external_reference' => $channel === SourceSubmissionChannel::ExternalReference ? 'https://example.test/reference' : null,
         'payload' => "concept,source_code,source_label,value\ntotal_health_expenditure,MEDICINES,Hospital medicines,10000000\n",
     ];
 }
@@ -82,8 +80,8 @@ test('an active grant without an active ingestion pipeline is quarantined', func
     expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
         ->and($submission->findings)->toContainEqual([
             'code' => 'pipeline_missing',
-            'field' => 'source_system',
-            'message' => 'The source system has no active ingestion pipeline.',
+            'field' => 'data_source_id',
+            'message' => 'The selected data source has no active ingestion pipeline.',
             'severity' => 'error',
         ])
         ->and($submission->stagedSource)->toBeNull();
@@ -98,7 +96,6 @@ test('an authorized submitter can stage a file with its metadata envelope', func
     $submission = app(SourceSubmissionService::class)->create($submitter, submissionAttributes($grant), $file);
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
-        ->and($submission->channel)->toBe(SourceSubmissionChannel::File)
         ->and($submission->source_authorization_grant_id)->toBe($grant->id)
         ->and($submission->submitted_by_user_id)->toBe($submitter->id)
         ->and($submission->checksum)->toHaveLength(64)
@@ -107,21 +104,17 @@ test('an authorized submitter can stage a file with its metadata envelope', func
     Storage::disk(config('filesystems.default'))->assertExists($submission->file_path);
 });
 
-test('an authorized submitter can stage an external reference and manual fallback', function () {
+test('an authorized submitter stores source identity from the selected data source and grant', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
 
-    $reference = $service->create($submitter, submissionAttributes($grant, SourceSubmissionChannel::ExternalReference));
-    $manual = $service->create($submitter, submissionAttributes($grant, SourceSubmissionChannel::ManualFallback));
+    $submission = $service->create($submitter, submissionAttributes($grant), UploadedFile::fake()->createWithContent('source.csv', submissionAttributes($grant)['payload']));
 
-    expect($reference->channel)->toBe(SourceSubmissionChannel::ExternalReference)
-        ->and($reference->external_reference)->toBe('https://example.test/reference')
-        ->and($reference->file_path)->toBeNull()
-        ->and($reference->checksum)->toHaveLength(64)
-        ->and($manual->channel)->toBe(SourceSubmissionChannel::ManualFallback)
-        ->and($manual->external_reference)->toBeNull()
-        ->and($manual->checksum)->toHaveLength(64);
+    expect($submission->source_name)->toBe($grant->dataSource->name)
+        ->and($submission->source_system)->toBe($grant->dataSource->code)
+        ->and($submission->publisher)->toBe($grant->sourceOwner->name)
+        ->and($submission->contact)->toBe($grant->sourceOwner->contact);
 });
 
 test('source submission derives publisher from the authorized data provider', function () {
@@ -154,7 +147,7 @@ test('source submission quarantines failed staging authorization', function () {
 test('source submission quarantines invalid country period unit and currency metadata', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
-    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $attributes = submissionAttributes($grant);
     $attributes['country_code'] = 'UGA';
     $attributes['period'] = 'not-a-period';
     $attributes['units'] = 'unknown-unit';
@@ -178,29 +171,20 @@ test('unreadable payloads are quarantined and preserved', function () {
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes, $file);
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Quarantined)
-        ->and(collect($submission->findings)->pluck('code')->all())->toContain('payload_unreadable');
+        ->and(collect($submission->findings)->pluck('code')->all())->toContain('payload_schema_invalid');
     Storage::disk(config('filesystems.default'))->assertExists($submission->file_path);
 });
 
-test('missing channel, file, and external reference failures are recorded independently', function () {
+test('missing file failures are recorded independently', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
+    $attributes = submissionAttributes($grant);
+    $attributes['payload'] = '';
 
-    $missingChannel = submissionAttributes($grant);
-    $missingChannel['channel'] = null;
-    $missingFile = submissionAttributes($grant);
-    $missingFile['channel'] = SourceSubmissionChannel::File->value;
-    $missingReference = submissionAttributes($grant, SourceSubmissionChannel::ExternalReference);
-    $missingReference['external_reference'] = null;
+    $fileSubmission = $service->create($submitter, $attributes);
 
-    $channelSubmission = $service->create($submitter, $missingChannel);
-    $fileSubmission = $service->create($submitter, $missingFile);
-    $referenceSubmission = $service->create($submitter, $missingReference);
-
-    expect(collect($channelSubmission->findings)->pluck('code')->all())->toContain('missing_metadata', 'invalid_channel')
-        ->and(collect($fileSubmission->findings)->pluck('code')->all())->toContain('payload_missing')
-        ->and(collect($referenceSubmission->findings)->pluck('code')->all())->toContain('reference_missing');
+    expect(collect($fileSubmission->findings)->pluck('code')->all())->toContain('payload_missing');
 });
 
 test('unsupported payload types are quarantined', function () {
@@ -220,11 +204,12 @@ test('unsupported payload types are quarantined', function () {
 test('duplicate submissions are quarantined without discarding the attempt', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
-    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
+    $attributes = submissionAttributes($grant);
+    $file = UploadedFile::fake()->createWithContent('source.csv', $attributes['payload']);
     $service = app(SourceSubmissionService::class);
 
-    $first = $service->create($submitter, $attributes);
-    $duplicate = $service->create($submitter, $attributes);
+    $first = $service->create($submitter, $attributes, $file);
+    $duplicate = $service->create($submitter, $attributes, UploadedFile::fake()->createWithContent('source.csv', $attributes['payload']));
 
     expect($first->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($duplicate->status)->toBe(SourceSubmissionStatus::Quarantined)
@@ -235,11 +220,11 @@ test('duplicate submissions are quarantined without discarding the attempt', fun
 test('corrected submissions link to quarantined attempts without editing them', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
-    $invalid = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
-    $invalid['source_name'] = null;
+    $invalid = submissionAttributes($grant);
+    $invalid['format'] = 'INVALID';
     $service = app(SourceSubmissionService::class);
     $quarantined = $service->create($submitter, $invalid);
-    $corrected = $service->create($submitter, submissionAttributes($grant, SourceSubmissionChannel::ManualFallback) + ['corrects_submission_id' => $quarantined->id]);
+    $corrected = $service->create($submitter, submissionAttributes($grant) + ['corrects_submission_id' => $quarantined->id], UploadedFile::fake()->createWithContent('source.csv', submissionAttributes($grant)['payload']));
 
     expect($quarantined->status)->toBe(SourceSubmissionStatus::Quarantined)
         ->and($corrected->status)->toBe(SourceSubmissionStatus::Staged)
@@ -252,7 +237,7 @@ test('a corrected file submission can reuse the original bytes and provenance', 
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
     $invalid = submissionAttributes($grant);
-    $invalid['source_name'] = null;
+    $invalid['format'] = 'INVALID';
     $service = app(SourceSubmissionService::class);
     $firstFile = UploadedFile::fake()->createWithContent('source.csv', submissionAttributes($grant)['payload']);
     $quarantined = $service->create($submitter, $invalid, $firstFile);
@@ -265,8 +250,8 @@ test('a corrected file submission can reuse the original bytes and provenance', 
 test('quarantined submissions are excluded from the staged source boundary', function () {
     $submitter = User::factory()->create();
     $grant = activeGrantFor($submitter);
-    $attributes = submissionAttributes($grant, SourceSubmissionChannel::ManualFallback);
-    $attributes['source_name'] = null;
+    $attributes = submissionAttributes($grant);
+    $attributes['format'] = 'INVALID';
 
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
 
@@ -280,8 +265,8 @@ test('submitters see their own intake records and administrators see the Ethiopi
     $secondGrant = activeGrantFor($otherSubmitter);
     $service = app(SourceSubmissionService::class);
 
-    $first = $service->create($submitter, submissionAttributes($firstGrant, SourceSubmissionChannel::ManualFallback));
-    $second = $service->create($otherSubmitter, submissionAttributes($secondGrant, SourceSubmissionChannel::ManualFallback));
+    $first = $service->create($submitter, submissionAttributes($firstGrant));
+    $second = $service->create($otherSubmitter, submissionAttributes($secondGrant));
 
     $this->actingAs($submitter)
         ->get('/workspace/sources')
@@ -290,7 +275,7 @@ test('submitters see their own intake records and administrators see the Ethiopi
         ->assertSee($first->submission_id)
         ->assertDontSee($second->submission_id);
 
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/workspace/sources')
@@ -310,27 +295,27 @@ test('the intake workspace can submit through Livewire', function () {
         ->assertSet('view', 'index')
         ->call('create')
         ->assertSet('view', 'create')
-        ->assertSee('Uploading source payload...')
+        ->assertSee('Data source')
+        ->assertDontSee('Submission channel')
+        ->set('dataSourceId', $grant->data_source_id)
         ->set('grantId', $grant->id)
         ->set('publisher', $attributes['publisher'])
         ->set('sourceName', $attributes['source_name'])
         ->set('sourceSystem', $attributes['source_system'])
-        ->set('concepts', 'total_health_expenditure')
-        ->set('period', $attributes['period'])
-        ->set('geography', $attributes['geography'])
-        ->set('format', $attributes['format'])
-        ->set('units', $attributes['units'])
-        ->set('currencyBasis', $attributes['currency_basis'])
+        ->set('concepts', ['total_health_expenditure'])
+        ->set('periods', [$attributes['period']])
+        ->set('geographies', [$attributes['geography']])
         ->set('vintage', $attributes['vintage'])
         ->set('contact', $attributes['contact'])
         ->set('provenanceUri', $attributes['provenance_uri'])
+        ->assertSee('Source file')
         ->set('file', UploadedFile::fake()->createWithContent('livewire.csv', $attributes['payload']))
         ->call('submit')
         ->assertHasNoErrors()
         ->assertSet('view', 'index')
         ->assertSet('successMessage', 'Source dataset submitted and staged successfully.');
 
-    expect(SourceSubmission::query()->where('source_name', $attributes['source_name'])->exists())->toBeTrue();
+    expect(SourceSubmission::query()->where('source_name', $grant->dataSource->name)->exists())->toBeTrue();
 });
 
 test('the intake workspace defaults to the index and opens the form explicitly', function () {

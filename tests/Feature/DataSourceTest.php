@@ -7,7 +7,7 @@ use App\Services\SourcePayloadParser;
 use Livewire\Livewire;
 
 test('the data source register lists sources with their providers', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['name' => 'IFMIS source register']);
 
     $this->actingAs($administrator)
@@ -19,7 +19,7 @@ test('the data source register lists sources with their providers', function () 
 });
 
 test('an administrator can register a data source under a provider', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $provider = SourceOwner::factory()->create(['name' => 'Ministry of Finance']);
 
     Livewire::actingAs($administrator)
@@ -40,7 +40,7 @@ test('an administrator can register a data source under a provider', function ()
 });
 
 test('an administrator can edit a provider', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $provider = SourceOwner::factory()->create(['name' => 'Original provider']);
 
     Livewire::actingAs($administrator)
@@ -56,7 +56,7 @@ test('an administrator can edit a provider', function () {
 });
 
 test('an administrator can edit a data source without changing its stable identity', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['code' => 'STABLE_SOURCE', 'name' => 'Original source']);
 
     Livewire::actingAs($administrator)
@@ -73,7 +73,7 @@ test('an administrator can edit a data source without changing its stable identi
 });
 
 test('generated data source codes are unique within the country', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['code' => 'UNIQUE_SOURCE']);
 
     Livewire::actingAs($administrator)

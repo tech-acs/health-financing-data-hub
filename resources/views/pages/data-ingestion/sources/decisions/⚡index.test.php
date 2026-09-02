@@ -5,7 +5,7 @@ use App\Models\StagedSource;
 use Livewire\Livewire;
 
 it('renders the source decisions page SFC for an authorized reviewer', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     Livewire::actingAs($reviewer)
         ->test('pages::data-ingestion.sources.decisions.index')
@@ -16,7 +16,7 @@ it('renders the source decisions page SFC for an authorized reviewer', function 
 });
 
 it('mounts the source decisions route as the page SFC', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     $this->actingAs($reviewer)
         ->get(route('workspace.sources.decisions'))
@@ -25,7 +25,7 @@ it('mounts the source decisions route as the page SFC', function () {
 });
 
 it('reveals candidate assessments when a staged source is selected', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $source = StagedSource::factory()->create();
 
     Livewire::actingAs($reviewer)

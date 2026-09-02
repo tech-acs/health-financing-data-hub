@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\SourceRowStatus;
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
@@ -53,10 +52,15 @@ class StageSourceSubmissionService
             $detectedMime = strtoupper((string) $submission->format) === 'JSON' ? 'application/json' : 'text/plain';
         }
 
-        $channel = SourceSubmissionChannel::from((string) $submission->getRawOriginal('channel'))->value;
-        $adapter = config("health_financing.ingestion.adapters.{$channel}", config('health_financing.ingestion.adapters.unknown'));
+        $firstAdapter = $pipeline?->steps()->orderBy('position')->first()->adapter_key ?? 'file_parser';
+        $adapterKey = match ($firstAdapter) {
+            'api_pull' => 'api',
+            'sftp_pickup' => 'sftp',
+            default => 'file',
+        };
+        $adapter = config("health_financing.ingestion.adapters.{$adapterKey}", config('health_financing.ingestion.adapters.unknown'));
         try {
-            return DB::transaction(function () use ($submission, $actor, $grant, $disk, $byteSize, $detectedMime, $adapter, $channel, $stagedPath, $payloadContent, $records, $pipeline, $pipelineManifest): StagedSource {
+            return DB::transaction(function () use ($submission, $actor, $grant, $disk, $byteSize, $detectedMime, $adapter, $stagedPath, $payloadContent, $records, $pipeline, $pipelineManifest): StagedSource {
                 $stagedSource = StagedSource::create([
                     'staged_source_id' => (string) Str::uuid(),
                     'data_source_id' => $submission->getAttribute('data_source_id'),
@@ -71,7 +75,6 @@ class StageSourceSubmissionService
                     'payload_content' => $payloadContent,
                     'original_filename' => $submission->original_filename,
                     'detected_mime' => $detectedMime,
-                    'channel' => $channel,
                     'schema_version' => config('health_financing.ingestion.schema_version'),
                     'adapter_name' => $adapter['name'],
                     'adapter_version' => $adapter['version'],

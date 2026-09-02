@@ -67,8 +67,6 @@ return [
             'file' => ['name' => 'generic-file', 'version' => '1.0.0'],
             'api' => ['name' => 'api-result', 'version' => '1.0.0'],
             'sftp' => ['name' => 'sftp-pickup', 'version' => '1.0.0'],
-            'external_reference' => ['name' => 'labelled-reference', 'version' => '1.0.0'],
-            'manual_fallback' => ['name' => 'manual-envelope', 'version' => '1.0.0'],
             'unknown' => ['name' => 'unknown', 'version' => '0.0.0'],
         ],
         'parser_version' => 'source-parser-v1',

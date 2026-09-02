@@ -47,7 +47,6 @@ class StagedSourceFactory extends Factory
             'payload_content' => '{"metadata":{}}',
             'original_filename' => null,
             'detected_mime' => null,
-            'channel' => 'manual_fallback',
             'schema_version' => config('health_financing.ingestion.schema_version'),
             'adapter_name' => 'manual-envelope',
             'adapter_version' => '1.0.0',

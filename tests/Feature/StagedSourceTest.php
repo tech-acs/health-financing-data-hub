@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\StagedSource;
@@ -11,7 +10,7 @@ use Illuminate\Support\Facades\Storage;
 
 function stagedSourceGrantFor(User $submitter): SourceAuthorizationGrant
 {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => 'ACTIVE',
@@ -30,7 +29,7 @@ function stagedSourceGrantFor(User $submitter): SourceAuthorizationGrant
 function stagedSourceAttributes(SourceAuthorizationGrant $grant, string $provenance = 'https://example.test/staged-source'): array
 {
     return [
-        'channel' => SourceSubmissionChannel::ManualFallback->value,
+        'data_source_id' => $grant->data_source_id,
         'grant_id' => $grant->id,
         'publisher' => 'Ministry of Health',
         'source_name' => 'Ethiopia health financing source',
@@ -54,7 +53,7 @@ test('valid submissions create immutable staged source artifacts with pinned ver
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
 
-    $submission = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant));
+    $submission = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant), UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
     $stagedSource = $submission->stagedSource;
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
@@ -62,7 +61,7 @@ test('valid submissions create immutable staged source artifacts with pinned ver
         ->and($stagedSource->source_submission_id)->toBe($submission->id)
         ->and($stagedSource->checksum)->toBe($submission->checksum)
         ->and($stagedSource->schema_version)->toBe('source-envelope-v1')
-        ->and($stagedSource->adapter_name)->toBe('manual-envelope')
+        ->and($stagedSource->adapter_name)->toBe('generic-file')
         ->and($stagedSource->validation_version)->toBe('source-validation-v1')
         ->and($stagedSource->authorization_snapshot['grant_id'])->toBe($grant->id)
         ->and($stagedSource->payload_manifest['submission_id'])->toBe($submission->submission_id);
@@ -72,7 +71,7 @@ test('quarantined submissions never create staged source artifacts', function ()
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
     $attributes = stagedSourceAttributes($grant);
-    $attributes['source_name'] = null;
+    $attributes['format'] = 'INVALID';
 
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
 
@@ -86,8 +85,8 @@ test('identical payload bytes with different provenance create distinct staged s
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
-    $first = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/first'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
-    $second = $service->create($submitter, [...stagedSourceAttributes($grant, 'https://example.test/second'), 'channel' => SourceSubmissionChannel::File->value], UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
+    $first = $service->create($submitter, stagedSourceAttributes($grant, 'https://example.test/first'), UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
+    $second = $service->create($submitter, stagedSourceAttributes($grant, 'https://example.test/second'), UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
 
     expect($first->checksum)->toBe($second->checksum)
         ->and($first->stagedSource->id)->not->toBe($second->stagedSource->id)
@@ -101,9 +100,9 @@ test('corrected submissions create linked staged source versions', function () {
     $grant = stagedSourceGrantFor($submitter);
     $service = app(SourceSubmissionService::class);
     $invalid = stagedSourceAttributes($grant);
-    $invalid['source_name'] = null;
+    $invalid['format'] = 'INVALID';
     $quarantined = $service->create($submitter, $invalid);
-    $corrected = $service->create($submitter, stagedSourceAttributes($grant) + ['corrects_submission_id' => $quarantined->id]);
+    $corrected = $service->create($submitter, stagedSourceAttributes($grant) + ['corrects_submission_id' => $quarantined->id], UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']));
 
     expect($corrected->stagedSource)->toBeInstanceOf(StagedSource::class)
         ->and($corrected->corrects_submission_id)->toBe($quarantined->id)
@@ -114,7 +113,7 @@ test('corrected submissions create linked staged source versions', function () {
 test('staged sources cannot be edited or deleted', function () {
     $submitter = User::factory()->create();
     $grant = stagedSourceGrantFor($submitter);
-    $stagedSource = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant))->stagedSource;
+    $stagedSource = app(SourceSubmissionService::class)->create($submitter, stagedSourceAttributes($grant), UploadedFile::fake()->createWithContent('source.csv', stagedSourceAttributes($grant)['payload']))->stagedSource;
 
     expect(fn () => $stagedSource->update(['adapter_version' => '2.0.0']))->toThrow(LogicException::class)
         ->and(fn () => $stagedSource->delete())->toThrow(LogicException::class);

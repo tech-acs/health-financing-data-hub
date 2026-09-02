@@ -4,7 +4,7 @@ use App\Models\User;
 use Livewire\Livewire;
 
 it('renders the source authorization grants page SFC for an administrator', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.authorization-grants.index')
@@ -14,7 +14,7 @@ it('renders the source authorization grants page SFC for an administrator', func
 });
 
 it('mounts the source authorization route as the page SFC', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get(route('administration.authorization-grants'))

@@ -47,7 +47,7 @@ function attachDerivedDependencies(IndicatorContract $contract, ShaAccount $acco
 }
 
 test('an approved contract calculates a precise immutable derived indicator', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = derivedContract();
     $account = derivedAccount(100);
     $reference = derivedReference(3);
@@ -70,7 +70,7 @@ test('an approved contract calculates a precise immutable derived indicator', fu
 });
 
 test('derived results inherit partial and non-reported dependency quality', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = derivedContract();
     $account = derivedAccount(250, ['is_partial' => true, 'partial_scope' => ['geography' => 'national'], 'limitations' => ['impact' => 'Coverage gap']], ['value_type' => ShaValueType::Estimated]);
     $reference = derivedReference(1000, ['data_type' => 'ESTIMATED']);
@@ -84,7 +84,7 @@ test('derived results inherit partial and non-reported dependency quality', func
 });
 
 test('critical or unapproved dependencies block calculation', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = derivedContract();
     $account = derivedAccount(100);
     $reference = derivedReference(1000, ['status' => ReferenceInputStatus::Draft]);
@@ -101,7 +101,7 @@ test('critical or unapproved dependencies block calculation', function () {
 });
 
 test('preparedness spending requires an explicit evidence dependency', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = IndicatorContract::factory()->create(['code' => 'PREPAREDNESS_SPENDING', 'status' => IndicatorContractStatus::Approved, 'quality_rules' => ['evidence_gated' => true]]);
     $account = derivedAccount(250);
     $reference = derivedReference(1);
@@ -114,7 +114,7 @@ test('preparedness spending requires an explicit evidence dependency', function 
 });
 
 test('period, geography, and country scope are enforced for dependencies', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = derivedContract();
     $account = derivedAccount(100, ['geography' => 'regional']);
     $reference = derivedReference(1000);
@@ -125,11 +125,11 @@ test('period, geography, and country scope are enforced for dependencies', funct
 });
 
 test('derived results are visible in the country-scoped analytics workspace', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)->get('/workspace/indicators/derived-results')
         ->assertSuccessful()
-        ->assertSee('Derived indicators');
+        ->assertSee('Indicators');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/indicators/derived-results')
@@ -137,7 +137,7 @@ test('derived results are visible in the country-scoped analytics workspace', fu
 });
 
 test('currency-valued derived results use the configured currency precision', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     config(['health_financing.display.currency_decimal_places' => 3]);
     DerivedIndicator::factory()->create(['unit' => 'CURRENCY', 'display_value' => 1234.5]);
 
@@ -149,7 +149,7 @@ test('currency-valued derived results use the configured currency precision', fu
 });
 
 test('calculation workspace marks an existing result instead of offering a duplicate calculation', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $contract = derivedContract();
     $account = derivedAccount(100);
     $reference = derivedReference(3);

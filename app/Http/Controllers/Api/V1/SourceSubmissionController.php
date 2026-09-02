@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Enums\SourceSubmissionChannel;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreSourceSubmissionRequest;
 use App\Http\Resources\SourceSubmissionResource;
@@ -17,7 +16,7 @@ class SourceSubmissionController extends Controller
     {
         $submission = $this->submissionService->create($request->user(), [
             ...$request->validated(),
-            'channel' => SourceSubmissionChannel::Api->value,
+            'payload' => $request->input('payload'),
             'country_code' => config('health_financing.instance.country_code'),
         ]);
 

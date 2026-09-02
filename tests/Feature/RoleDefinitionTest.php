@@ -6,8 +6,8 @@ use App\Services\RoleDefinitionService;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
-it('lets an instance administrator create a role with permissions through Livewire', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+it('lets an administrator create a role with permissions through Livewire', function () {
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.catalogue')
@@ -24,7 +24,7 @@ it('lets an instance administrator create a role with permissions through Livewi
 });
 
 it('rejects a duplicate role name', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.catalogue')
@@ -33,8 +33,8 @@ it('rejects a duplicate role name', function () {
         ->assertHasErrors('roleName');
 });
 
-it('lets an instance administrator rename a role and sync its permissions and assignments', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+it('lets an administrator rename a role and sync its permissions and assignments', function () {
+    $administrator = User::factory()->administrator()->create();
     $role = app(RoleDefinitionService::class)->create([
         'name' => 'package-reviewer',
         'permissions' => ['approve:package'],
@@ -61,9 +61,9 @@ it('lets an instance administrator rename a role and sync its permissions and as
         ->toEqualCanonicalizing(['approve:package', 'review release packages']);
 });
 
-it('blocks renaming the instance administrator role', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
-    $role = Role::query()->where('name', 'instance-administrator')->firstOrFail();
+it('blocks renaming the administrator role', function () {
+    $administrator = User::factory()->administrator()->create();
+    $role = Role::query()->where('name', 'administrator')->firstOrFail();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.catalogue')
@@ -74,7 +74,7 @@ it('blocks renaming the instance administrator role', function () {
 });
 
 it('blocks deleting system roles', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = Role::query()->where('name', 'approver')->firstOrFail();
 
     Livewire::actingAs($administrator)
@@ -87,7 +87,7 @@ it('blocks deleting system roles', function () {
 });
 
 it('blocks deleting a role that has role assignments', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $role = app(RoleDefinitionService::class)->create([
         'name' => 'package-reviewer',
         'permissions' => ['approve:package'],
@@ -106,7 +106,7 @@ it('blocks deleting a role that has role assignments', function () {
 });
 
 it('blocks deleting a role assigned to a user', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $role = app(RoleDefinitionService::class)->create([
         'name' => 'package-reviewer',
         'permissions' => ['approve:package'],
@@ -121,7 +121,7 @@ it('blocks deleting a role assigned to a user', function () {
 });
 
 it('deletes an unused custom role', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $role = app(RoleDefinitionService::class)->create([
         'name' => 'package-reviewer',
         'permissions' => ['approve:package'],
@@ -163,13 +163,13 @@ it('does not allow regular users to manage role definitions', function () {
 });
 
 it('lists application roles and permissions for the catalogue', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get(route('administration.roles'))
         ->assertSuccessful()
         ->assertSee('Application roles')
         ->assertSee('Permissions')
-        ->assertSee('Instance Administrator')
+        ->assertSee('Administrator')
         ->assertSee('approve:package');
 });

@@ -5,9 +5,8 @@ namespace App\Services;
 use App\Enums\CurrencyBasis;
 use App\Enums\SourceFormat;
 use App\Enums\SourcePeriodType;
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
-use App\Models\SourceOwner;
+use App\Models\SourceIngestionPipeline;
 use App\Models\SourceSubmission;
 use App\Models\User;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
@@ -39,17 +38,16 @@ class SourceSubmissionService
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
 
+        $attributes['units'] ??= config('health_financing.source_submission.units')[0] ?? 'ETB';
+        $attributes['currency_basis'] ??= CurrencyBasis::NotApplicable->value;
+        $attributes['format'] ??= $this->fileFormat($file);
         $findings = [];
-        $channel = SourceSubmissionChannel::tryFrom((string) ($attributes['channel'] ?? '')) ?? SourceSubmissionChannel::Unknown;
         $countryCode = (string) ($attributes['country_code'] ?? config('health_financing.instance.country_code'));
         $payload = $this->payload($file, $attributes);
         $metadata = Arr::except($attributes, ['payload']);
         $validated = Validator::make($attributes, [
-            'channel' => ['required', Rule::enum(SourceSubmissionChannel::class)],
+            'data_source_id' => ['nullable', 'integer', Rule::exists('data_sources', 'id')->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')],
             'grant_id' => ['nullable', 'integer'],
-            'publisher' => ['nullable', 'string', 'max:255'],
-            'source_name' => ['required', 'string', 'max:255'],
-            'source_system' => ['required', 'string', 'max:255'],
             'concepts' => ['required', 'array', 'min:1'],
             'concepts.*' => ['string', 'max:255'],
             'period' => ['required', 'string', 'max:50'],
@@ -60,9 +58,7 @@ class SourceSubmissionService
             'currency_basis' => ['required', Rule::enum(CurrencyBasis::class)],
             'vintage' => ['required', 'string', 'max:100'],
             'extracted_at' => ['required', 'date'],
-            'contact' => ['required', 'string', 'max:255'],
             'provenance_uri' => ['required', 'url', 'max:2048'],
-            'external_reference' => ['nullable', 'url', 'max:2048'],
             'corrects_submission_id' => ['nullable', 'integer'],
         ])->errors()->toArray();
 
@@ -72,18 +68,11 @@ class SourceSubmissionService
             }
         }
 
-        if ($channel === SourceSubmissionChannel::Unknown) {
-            $this->addFinding($findings, 'invalid_channel', 'channel', 'The submission channel is not supported.');
-        }
-
         if ($countryCode !== config('health_financing.instance.country_code')) {
             $this->addFinding($findings, 'invalid_country', 'country_code', 'The submission country must be Ethiopia.');
         }
 
         $this->validateControlledValues($attributes, $findings);
-        if ($preparedContext === null) {
-            $this->validatePayload($channel, $file, $payload, $attributes, $findings);
-        }
 
         $grant = null;
         $dataSource = null;
@@ -108,18 +97,19 @@ class SourceSubmissionService
         }
 
         if ($grant !== null) {
-            $publisher = SourceOwner::query()->whereKey($grant->source_owner_id)->value('name');
-            $attributes['publisher'] = $publisher ?? $attributes['publisher'] ?? null;
-            $metadata['publisher'] = $attributes['publisher'];
             $dataSource = $grant->dataSource;
-            if ($dataSource === null || $dataSource->code !== strtoupper(trim((string) ($attributes['source_system'] ?? '')))) {
-                $this->addFinding($findings, 'source_mismatch', 'source_system', 'The submitted data source does not match the authorization grant.');
+            if ($dataSource === null || (isset($attributes['data_source_id']) && $dataSource->id !== (int) $attributes['data_source_id'])) {
+                $this->addFinding($findings, 'source_mismatch', 'data_source_id', 'The selected data source does not match the authorization grant.');
             }
             $dataSource?->load('ingestionPipelines.steps');
-            $pipeline = $dataSource?->ingestionPipelines()->where('status', 'ACTIVE')->latest('id')->first();
+            $pipeline = $dataSource?->ingestionPipelines()->with('steps')->where('status', 'ACTIVE')->latest('id')->first();
             if ($pipeline === null) {
-                $this->addFinding($findings, 'pipeline_missing', 'source_system', 'The source system has no active ingestion pipeline.');
+                $this->addFinding($findings, 'pipeline_missing', 'data_source_id', 'The selected data source has no active ingestion pipeline.');
             }
+        }
+
+        if ($preparedContext === null && $pipeline !== null) {
+            $this->validatePayload($pipeline, $file, $payload, $attributes, $findings);
         }
 
         $parsedRows = [];
@@ -129,7 +119,7 @@ class SourceSubmissionService
                 $pipelineContext = $this->pipelineRunner->run($pipeline, new IngestionPipelineContext(
                     actor: $actor,
                     payload: $payload,
-                    metadata: $metadata,
+                    metadata: [...$metadata, 'format' => $attributes['format'] ?? null],
                 ));
                 $payload = $pipelineContext->payload;
                 $parsedRows = $pipelineContext->records;
@@ -156,7 +146,7 @@ class SourceSubmissionService
         $status = $findings === [] ? SourceSubmissionStatus::Staged : SourceSubmissionStatus::Quarantined;
 
         try {
-            $submission = DB::transaction(function () use ($actor, $attributes, $metadata, $channel, $grant, $dataSource, $pipeline, $pipelineManifest, $correction, $storedPath, $payload, $checksum, $duplicate, $findings, $status, $file, $parsedRows): SourceSubmission {
+            $submission = DB::transaction(function () use ($actor, $attributes, $metadata, $grant, $dataSource, $pipeline, $pipelineManifest, $correction, $storedPath, $payload, $checksum, $duplicate, $findings, $status, $file, $parsedRows): SourceSubmission {
                 $submission = SourceSubmission::create([
                     'submission_id' => (string) Str::uuid(),
                     'data_source_id' => $dataSource?->getKey(),
@@ -164,24 +154,22 @@ class SourceSubmissionService
                     'source_owner_id' => $grant?->source_owner_id,
                     'submitted_by_user_id' => $actor->id,
                     'country_code' => config('health_financing.instance.country_code'),
-                    'channel' => $channel,
                     'status' => $status,
-                    'publisher' => $attributes['publisher'] ?? null,
-                    'source_name' => $attributes['source_name'] ?? null,
-                    'source_system' => $attributes['source_system'] ?? null,
+                    'publisher' => $grant?->sourceOwner?->name,
+                    'source_name' => $dataSource?->name,
+                    'source_system' => $dataSource?->code,
                     'concepts' => $attributes['concepts'] ?? null,
                     'period' => $attributes['period'] ?? null,
                     'period_type' => $attributes['period_type'] ?? null,
                     'geography' => $attributes['geography'] ?? null,
                     'format' => $attributes['format'] ?? null,
-                    'units' => $attributes['units'] ?? null,
-                    'currency_basis' => $attributes['currency_basis'] ?? null,
+                    'units' => $attributes['units'],
+                    'currency_basis' => $attributes['currency_basis'],
                     'vintage' => $attributes['vintage'] ?? null,
                     'extracted_at' => $this->dateOrNull($attributes['extracted_at'] ?? null),
                     'submitted_at' => now(),
-                    'contact' => $attributes['contact'] ?? null,
+                    'contact' => data_get($dataSource, 'contact') ?? $grant?->sourceOwner?->contact,
                     'provenance_uri' => $attributes['provenance_uri'] ?? null,
-                    'external_reference' => $attributes['external_reference'] ?? null,
                     'file_path' => $storedPath,
                     'payload_content' => $file === null ? $payload : null,
                     'original_filename' => $file?->getClientOriginalName(),
@@ -237,28 +225,19 @@ class SourceSubmissionService
      * @param  array<string, mixed>  $attributes
      * @param  array<int, array{code: string, field: string, message: string, severity: string}>  $findings
      */
-    private function validatePayload(SourceSubmissionChannel $channel, ?UploadedFile $file, string $payload, array $attributes, array &$findings): void
+    private function validatePayload(SourceIngestionPipeline $pipeline, ?UploadedFile $file, string $payload, array $attributes, array &$findings): void
     {
-        if ($channel === SourceSubmissionChannel::File && $file === null) {
+        $firstAdapter = $pipeline->steps->sortBy('position')->first()?->adapter_key;
+        $requiresFile = $firstAdapter === 'file_parser';
+
+        if ($requiresFile && $file === null && $payload === '') {
             $this->addFinding($findings, 'payload_missing', 'file', 'A source file is required for file submissions.');
 
             return;
         }
 
-        if ($channel === SourceSubmissionChannel::File && $payload === '') {
-            $this->addFinding($findings, 'payload_unreadable', 'file', 'The uploaded payload is unreadable or empty.');
-        }
-
-        if ($channel !== SourceSubmissionChannel::File && $file !== null) {
-            $this->addFinding($findings, 'payload_not_allowed', 'file', 'Files are only accepted for file submissions.');
-        }
-
-        if ($channel !== SourceSubmissionChannel::File && $payload === '') {
-            $this->addFinding($findings, 'payload_missing', 'payload', 'The original source payload is required for this submission channel.');
-        }
-
-        if ($channel === SourceSubmissionChannel::ExternalReference && ! filled($attributes['external_reference'] ?? null)) {
-            $this->addFinding($findings, 'reference_missing', 'external_reference', 'A labelled external reference is required.');
+        if (! $requiresFile && $payload === '') {
+            $this->addFinding($findings, 'payload_missing', 'payload', 'The original source payload is required by the selected ingestion pipeline.');
         }
 
         if ($payload === '' && $file === null) {
@@ -312,6 +291,17 @@ class SourceSubmissionService
         }
 
         return is_string($attributes['payload'] ?? null) ? $attributes['payload'] : '';
+    }
+
+    private function fileFormat(?UploadedFile $file): ?string
+    {
+        return match (strtolower((string) $file?->getClientOriginalExtension())) {
+            'csv' => SourceFormat::Csv->value,
+            'json' => SourceFormat::Json->value,
+            'xlsx', 'xls' => SourceFormat::Xlsx->value,
+            'pdf' => SourceFormat::Pdf->value,
+            default => null,
+        };
     }
 
     private function duplicate(string $checksum, mixed $provenanceUri, ?int $correctionId, array &$findings): ?SourceSubmission

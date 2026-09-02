@@ -4,7 +4,7 @@ use App\Models\User;
 use Livewire\Livewire;
 
 it('renders the SHA accounts page SFC for an authorized analyst', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
 
     Livewire::actingAs($analyst)
         ->test('pages::health-accounts.accounts.index')
@@ -14,7 +14,7 @@ it('renders the SHA accounts page SFC for an authorized analyst', function () {
 });
 
 it('mounts a statistical accounts submenu route as the page SFC', function () {
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
 
     $this->actingAs($analyst)
         ->get(route('workspace.sha.accounts.view', ['shaView' => 'reconciliation-checks']))

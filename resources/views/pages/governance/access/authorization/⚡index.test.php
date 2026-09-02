@@ -7,8 +7,8 @@ use App\Models\User;
 use App\Services\ApprovalService;
 use Livewire\Livewire;
 
-it('renders the authorization and audit SFC for an instance administrator', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+it('renders the authorization and audit SFC for an administrator', function () {
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
@@ -19,7 +19,7 @@ it('renders the authorization and audit SFC for an instance administrator', func
 });
 
 it('shows a user role assignments and current approval actions in access review', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
 
     RoleAssignment::factory()->create([
@@ -41,7 +41,7 @@ it('shows a user role assignments and current approval actions in access review'
 });
 
 it('reports an allowed verdict without recording an audit event', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
     $subjectOwner = User::factory()->create();
 
@@ -69,7 +69,7 @@ it('reports an allowed verdict without recording an audit event', function () {
 });
 
 it('explains why a check is blocked without recording an audit event', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
     $selfOwnedWork = ApprovalWork::factory()->create(['owner_id' => $approver->id]);
 
@@ -87,7 +87,7 @@ it('explains why a check is blocked without recording an audit event', function 
 });
 
 it('reports an action work mismatch for the wrong approval action', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
     $subjectOwner = User::factory()->create();
 
@@ -114,7 +114,7 @@ it('reports an action work mismatch for the wrong approval action', function () 
 });
 
 it('reports when the user has no authorized assignment', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $reviewer = User::factory()->create();
     $approvalWork = ApprovalWork::factory()->create();
 
@@ -132,7 +132,7 @@ it('reports when the user has no authorized assignment', function () {
 it('reports self approval as allowed when the local gate is enabled', function () {
     config(['health_financing.governance.allow_self_approval' => true]);
 
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
 
     RoleAssignment::factory()->create([
@@ -160,7 +160,7 @@ it('reports self approval as allowed when the local gate is enabled', function (
 });
 
 it('surfaces recorded authorization events in the audit ledger', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->create();
     $subjectOwner = User::factory()->create();
 
@@ -205,16 +205,16 @@ it('does not let regular users run authorization checks', function () {
         ->assertForbidden();
 });
 
-it('pre-selects the current administrator for review', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+it('does not pre-select a user for review', function () {
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
-        ->assertSet('reviewUserId', $administrator->id);
+        ->assertSet('reviewUserId', null);
 });
 
 it('surfaces a validation error when the work item is missing', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')

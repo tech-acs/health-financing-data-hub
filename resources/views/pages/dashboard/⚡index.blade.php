@@ -79,7 +79,7 @@ new class extends Component
     <div class="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <x-data.metric-card label="Current release" :value="$currentRelease?->version ?? 'Not published'" :change="$currentRelease ? 'Updated '.$currentRelease->updated_at?->toFormattedDateString() : 'No approved current package'" />
         <x-data.metric-card label="Source datasets in catalogue" :value="(string) $sourceCount" :change="$verifiedSourceCount.' staged and verified'" />
-        <x-data.metric-card label="Quality coverage" :value="$qualityCoverage.'%'" change="Derived indicators passing quality checks" />
+        <x-data.metric-card label="Quality coverage" :value="$qualityCoverage.'%'" change="Indicators passing quality checks" />
         <x-data.metric-card label="Open review items" :value="(string) $openReviewCount" change="Across active review queues" />
     </div>
 

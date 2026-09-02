@@ -134,7 +134,7 @@ class SimulatorRunService
         return SimulatorRun::query()
             ->with(['package', 'result'])
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when(! $user->hasRole('instance-administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
+            ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
             ->latest()
             ->limit(100)
             ->get()
@@ -148,7 +148,7 @@ class SimulatorRunService
         return SimulatorRun::query()
             ->with(['package', 'result'])
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when(! $user->hasRole('instance-administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
+            ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
             ->when(trim($search) !== '', function ($query) use ($search): void {
                 $term = '%'.trim($search).'%';
                 $query->where(function ($query) use ($term): void {
@@ -169,7 +169,7 @@ class SimulatorRunService
 
         $query = SimulatorRun::query()
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when(! $user->hasRole('instance-administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
+            ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
             ->when(trim($search) !== '', function ($query) use ($search): void {
                 $term = '%'.trim($search).'%';
                 $query->where(function ($query) use ($term): void {
@@ -192,7 +192,7 @@ class SimulatorRunService
         return SimulatorResult::query()
             ->with('run.package')
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when(! $user->hasRole('instance-administrator'), fn ($query) => $query->whereHas('run', fn ($query) => $query->whereBelongsTo($user, 'submitter')))
+            ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereHas('run', fn ($query) => $query->whereBelongsTo($user, 'submitter')))
             ->latest()
             ->limit(100)
             ->get()

@@ -35,7 +35,7 @@ function sourceDecisionAttributes(array $candidateIds): array
 }
 
 test('a reviewer can create a source decision with separately assessed candidates', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $candidateIds = sourceDecisionCandidates();
 
     $decision = app(SourceDecisionService::class)->create($reviewer, sourceDecisionAttributes($candidateIds));
@@ -47,7 +47,7 @@ test('a reviewer can create a source decision with separately assessed candidate
 });
 
 test('the source decision workspace is Ethiopia scoped and index first', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)
         ->get('/workspace/sources/decisions')
@@ -61,7 +61,7 @@ test('the source decision workspace is Ethiopia scoped and index first', functio
 });
 
 test('source navigation groups the catalogue authorization and decision workspaces', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)
         ->get('/workspace/sources/decisions')
@@ -75,7 +75,7 @@ test('source navigation groups the catalogue authorization and decision workspac
 });
 
 test('a source decision uses approval work and retains selected and corroborating evidence', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $approver = User::factory()->create();
     $candidateIds = sourceDecisionCandidates();
     $decisionService = app(SourceDecisionService::class);
@@ -105,7 +105,7 @@ test('a source decision uses approval work and retains selected and corroboratin
 });
 
 test('self approval is blocked and unresolved scope can be blocked without selecting a source', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $candidateIds = sourceDecisionCandidates();
     $service = app(SourceDecisionService::class);
     $decision = $service->create($reviewer, sourceDecisionAttributes($candidateIds));
@@ -131,8 +131,8 @@ test('self approval is blocked and unresolved scope can be blocked without selec
 });
 
 test('the approval panel labels the source of record and excludes it from corroborating evidence', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
-    $approver = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
+    $approver = User::factory()->administrator()->create();
     $candidateIds = sourceDecisionCandidates();
     $decisionService = app(SourceDecisionService::class);
     $decision = $decisionService->create($reviewer, sourceDecisionAttributes($candidateIds));
@@ -153,7 +153,7 @@ test('the approval panel labels the source of record and excludes it from corrob
 });
 
 test('decision register renders candidate currency at configured display precision', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $candidateIds = sourceDecisionCandidates();
     $decision = app(SourceDecisionService::class)->create($reviewer, sourceDecisionAttributes($candidateIds));
     $decision->candidates()->first()->update(['value_snapshot' => ['value' => 2500000, 'unit' => 'ETB']]);
@@ -166,7 +166,7 @@ test('decision register renders candidate currency at configured display precisi
 });
 
 test('source decision queue filters and paginates through URL state', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     SourceDecision::factory()->count(16)->create([
         'status' => SourceDecisionStatus::Draft,
         'concept' => 'queue-filter',

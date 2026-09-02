@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
 
 function accountingRoundAdmin(): User
 {
-    return User::factory()->instanceAdministrator()->create();
+    return User::factory()->administrator()->create();
 }
 
 function accountingPeriod(): ReportingPeriod

@@ -143,7 +143,8 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Simulator'], ['label' => 'Scenario workspace']]" />
+    @php($breadcrumbLabels = ['baselines' => 'Approved baselines', 'runs' => 'Scenario runs', 'status' => 'Run status', 'results' => 'Modeled results'])
+    <x-layout.breadcrumbs :items="[['label' => 'Simulator'], ['label' => 'Scenarios'], ['label' => $breadcrumbLabels[$view] ?? 'Approved baselines']]" />
     <x-layout.page-header eyebrow="Simulator" title="Scenario workspace" description="Pin an approved release as a baseline and submit a reproducible asynchronous scenario run." />
 
     @if ($message)

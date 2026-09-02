@@ -27,7 +27,7 @@ class SourceIngestionPipelineFactory extends Factory
             'country_code' => config('health_financing.instance.country_code'),
             'name' => 'File ingestion pipeline',
             'description' => 'Parses governed source files before staging.',
-            'version' => '1.0.0',
+            'version' => 'v1',
             'status' => SourceIngestionPipelineStatus::Draft,
             'created_by_user_id' => User::factory(),
             'activated_by_user_id' => null,

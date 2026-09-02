@@ -6,7 +6,6 @@ Run these commands from the repository root:
 
 ```bash
 php artisan migrate:fresh --seed --no-interaction
-php artisan db:seed --class=Database\\Seeders\\UserTestingSeeder --no-interaction
 ```
 
 The seeded accounts use the password `password`:
@@ -29,11 +28,3 @@ The seeded accounts use the password `password`:
 - [ ] Run the Simulator using the approved current release package.
 - [ ] Sign in as the approver and verify approval actions are available only to the approver.
 - [ ] Confirm restricted outputs remain governed by disclosure clearance before publication.
-
-## Verification
-
-The fixture invariant test can be run with:
-
-```bash
-php artisan test --compact tests/Feature/UserTestingSeederTest.php
-```

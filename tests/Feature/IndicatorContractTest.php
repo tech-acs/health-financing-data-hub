@@ -49,7 +49,7 @@ function contractAttributes(): array
 }
 
 test('an indicator steward can register and approve an immutable reference input', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $service = app(IndicatorContractService::class);
     $input = $service->createReferenceInput($steward, referenceAttributes());
     $service->submitReferenceForReview($input, $steward);
@@ -60,7 +60,7 @@ test('an indicator steward can register and approve an immutable reference input
 });
 
 test('a contract approval requires an approved Ethiopia-scoped dependency path', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $service = app(IndicatorContractService::class);
     $input = $service->createReferenceInput($steward, referenceAttributes());
     $service->submitReferenceForReview($input, $steward);
@@ -79,7 +79,7 @@ test('a contract approval requires an approved Ethiopia-scoped dependency path',
 });
 
 test('unapproved and foreign dependencies cannot be used to approve a contract', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $service = app(IndicatorContractService::class);
     $foreign = ReferenceInput::factory()->create(['country_code' => 'UGA']);
 
@@ -95,7 +95,7 @@ test('unapproved and foreign dependencies cannot be used to approve a contract',
 });
 
 test('self approval is blocked for indicator contracts', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $service = app(IndicatorContractService::class);
     $input = ReferenceInput::factory()->create(['created_by_user_id' => $steward->id, 'status' => ReferenceInputStatus::Approved]);
     $contract = $service->createContract($steward, contractAttributes(), [['type' => 'reference_input', 'id' => $input->id, 'role' => 'denominator']]);
@@ -105,23 +105,35 @@ test('self approval is blocked for indicator contracts', function () {
 });
 
 test('unsupported indicator contract codes are rejected before calculation', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
 
     expect(fn () => app(IndicatorContractService::class)->createContract($steward, [...contractAttributes(), 'code' => 'UNSUPPORTED_PROXY'], []))
         ->toThrow(ValidationException::class);
 });
 
 test('indicator workspace is country scoped and exposes the contract registry', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)->get('/workspace/indicators/catalogue')
         ->assertSuccessful()
-        ->assertSee('First-release candidate definitions')
-        ->assertSee('First-release candidate definitions')
-        ->assertSee('Reference inputs')
+        ->assertSee('Indicator templates')
+        ->assertDontSee('Evidence gated')
+        ->assertSee('Reference data')
         ->assertSee('Indicators')
         ->assertDontSee('Approved indicator contracts')
         ->assertDontSee('Domain gaps and limitations');
+
+    $this->actingAs($user)->get('/workspace/indicators/contracts')
+        ->assertSuccessful()
+        ->assertSee('Indicator contracts');
+
+    $this->actingAs($user)->get('/workspace/indicators/reference-inputs')
+        ->assertSuccessful()
+        ->assertSee('Reference data');
+
+    $this->actingAs($user)->get('/workspace/indicators/derived-results')
+        ->assertSuccessful()
+        ->assertSee('Indicators');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/indicators/catalogue')
@@ -129,7 +141,7 @@ test('indicator workspace is country scoped and exposes the contract registry', 
 });
 
 test('the indicator catalogue gates presets on approved environment dependencies', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $preset = IndicatorContractPreset::query()->where('code', 'CHE_GDP')->firstOrFail();
 
     expect(app(IndicatorContractService::class)->presetReadiness($preset))
@@ -145,7 +157,7 @@ test('the indicator catalogue gates presets on approved environment dependencies
 });
 
 test('a realizable preset pre-fills a contract draft with approved dependencies', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved]);
     $reference = ReferenceInput::factory()->create(['status' => ReferenceInputStatus::Approved]);
 
@@ -161,7 +173,7 @@ test('a realizable preset pre-fills a contract draft with approved dependencies'
 });
 
 test('indicator forms expose progressive provenance and targeted draft feedback', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     Livewire::actingAs($user)
         ->test('pages::analytics.indicators.contracts.index')
@@ -176,7 +188,7 @@ test('indicator forms expose progressive provenance and targeted draft feedback'
 });
 
 test('indicator contract registry filters all contract statuses in one view', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     IndicatorContract::factory()->create(['code' => 'DRAFT_CHE', 'status' => IndicatorContractStatus::Draft, 'title' => 'Draft contract']);
     IndicatorContract::factory()->create(['code' => 'REVIEW_CHE', 'status' => IndicatorContractStatus::Review, 'title' => 'Review contract']);
     IndicatorContract::factory()->create(['code' => 'APPROVED_CHE', 'status' => IndicatorContractStatus::Approved, 'title' => 'Approved contract']);
@@ -195,7 +207,7 @@ test('indicator contract registry filters all contract statuses in one view', fu
 });
 
 test('reference input values use configured currency precision in the registry', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     ReferenceInput::factory()->create(['value' => 1234.5, 'unit' => 'ETB']);
 
     Livewire::actingAs($user)
@@ -205,7 +217,7 @@ test('reference input values use configured currency precision in the registry',
 });
 
 test('indicator workspace header actions match the active page', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     Livewire::actingAs($user)
         ->test('pages::analytics.indicators.contracts.index')

@@ -35,7 +35,7 @@ function governancePackage(User $steward, string $version): StatisticalReleasePa
 }
 
 test('materially changed releases supersede prior history without mutation', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $old = governancePackage($steward, 'release-v1');
     $replacement = governancePackage($steward, 'release-v2');
     $service = app(StatisticalReleasePackageService::class);
@@ -53,7 +53,7 @@ test('materially changed releases supersede prior history without mutation', fun
 });
 
 test('withdrawn releases are no longer current or eligible for publication', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $package = governancePackage($steward, 'release-v1');
     $service = app(StatisticalReleasePackageService::class);
     $approver = User::factory()->create();
@@ -69,7 +69,7 @@ test('withdrawn releases are no longer current or eligible for publication', fun
 });
 
 test('supersession requires a distinct approved package for the same period', function () {
-    $steward = User::factory()->instanceAdministrator()->create();
+    $steward = User::factory()->administrator()->create();
     $old = governancePackage($steward, 'release-v1');
     $replacement = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Draft, 'reference_period' => '2025', 'version' => 'release-v2']);
 
@@ -78,7 +78,7 @@ test('supersession requires a distinct approved package for the same period', fu
 });
 
 test('release rejection requires a reason in the governance workspace', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $account = governanceAccount('sha-release-review');
     $package = app(StatisticalReleasePackageService::class)->assemble($reviewer, [
         'reference_period' => '2024',
@@ -100,7 +100,7 @@ test('release rejection requires a reason in the governance workspace', function
 });
 
 test('release status filter options render human-readable labels', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
 
     Livewire::actingAs($reviewer)
         ->test('pages::analytics.releases.packages.index')

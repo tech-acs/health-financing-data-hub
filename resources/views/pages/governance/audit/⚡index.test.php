@@ -4,8 +4,8 @@ use App\Models\AuthorizationEvent;
 use App\Models\User;
 use Livewire\Livewire;
 
-it('renders the governance audit for an instance administrator', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+it('renders the governance audit for an administrator', function () {
+    $administrator = User::factory()->administrator()->create();
     AuthorizationEvent::create([
         'event_type' => 'approval_allowed',
         'actor_user_id' => $administrator->id,
@@ -33,7 +33,7 @@ it('denies governance audit access without its permission', function () {
 });
 
 it('filters governance audit events by outcome tabs', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     AuthorizationEvent::create([
         'actor_user_id' => $administrator->id,

@@ -236,7 +236,7 @@ new class extends Component
     #[Computed]
     public function assignableRoles()
     {
-        return Role::query()->where('name', '!=', 'instance-administrator')->orderBy('name')->get();
+        return Role::query()->where('name', '!=', 'administrator')->orderBy('name')->get();
     }
 
     #[Computed]
@@ -277,7 +277,7 @@ new class extends Component
     {
         $user = auth()->user();
 
-        return $user?->hasRole('instance-administrator') === true
+        return $user?->hasRole('administrator') === true
             && $user->hasPermissionTo('manage roles');
     }
 }
@@ -288,7 +288,7 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Access control', 'url' => route('administration.roles')], ['label' => 'Role assignment']]" />
     <x-layout.page-header eyebrow="System" title="Role assignment" description="Assign, delegate, expire, and revoke application roles without changing statistical authority." />
     @if (! $this->canManage)
-<x-ui.empty-state title="Role management is restricted" description="You need instance administrator permission to manage roles and access assignments." icon="governance" />
+<x-ui.empty-state title="Role management is restricted" description="You need administrator permission to manage roles and access assignments." icon="governance" />
     @else
     @if ($message)<x-ui.alert variant="success" title="Access updated">{{ $message }}</x-ui.alert>@endif
     <x-ui.validation-summary title="Role change requires attention" />

@@ -9,7 +9,7 @@
                 [
                     'number' => '01',
                     'title' => 'Register and authorize sources',
-                    'roles' => 'Instance administrator',
+                    'roles' => 'Administrator',
                     'input' => 'A provider, source system definition, intended country use, and responsible users.',
                     'action' => 'Register the provider and source, configure an ingestion pipeline where needed, and issue a time- and scope-bound source grant.',
                     'output' => 'An active grant defining allowed concepts, periods, geographies, operations, retention, reuse, and publication terms.',

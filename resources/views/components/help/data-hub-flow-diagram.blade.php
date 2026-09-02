@@ -163,7 +163,7 @@
             </g>
             <g>
                 <rect x="274" y="582" width="174" height="96" rx="7" class="fill-surface stroke-success" stroke-width="1.5" />
-                <text x="361" y="610" text-anchor="middle" class="fill-foreground text-[13px] font-semibold">Derived indicators</text>
+                <text x="361" y="610" text-anchor="middle" class="fill-foreground text-[13px] font-semibold">Indicators</text>
                 <text x="361" y="632" text-anchor="middle" class="fill-muted text-[11px]">Versioned calculation</text>
                 <text x="361" y="650" text-anchor="middle" class="fill-muted text-[11px]">quality + limitation rules</text>
                 <text x="361" y="668" text-anchor="middle" class="fill-muted text-[11px]">dependency manifest</text>
@@ -261,7 +261,7 @@
             <g><path d="M180 792 244 842 180 892 116 842Z" class="fill-surface stroke-warning" /><text x="180" y="837" text-anchor="middle" class="fill-foreground text-[11px] font-semibold">Reconciliation and quality</text><text x="180" y="854" text-anchor="middle" class="fill-muted text-[9px]">resolve before approval</text></g>
 
             <text x="20" y="908" class="fill-success text-[11px] font-bold uppercase tracking-wider">Analytics &amp; Publication</text>
-            <g><rect x="92" y="914" width="176" height="64" rx="7" class="fill-surface stroke-success" /><text x="180" y="939" text-anchor="middle" class="fill-foreground text-[13px] font-semibold">Derived indicators</text><text x="180" y="958" text-anchor="middle" class="fill-muted text-[10px]">Approved dependencies only</text></g>
+            <g><rect x="92" y="914" width="176" height="64" rx="7" class="fill-surface stroke-success" /><text x="180" y="939" text-anchor="middle" class="fill-foreground text-[13px] font-semibold">Indicators</text><text x="180" y="958" text-anchor="middle" class="fill-muted text-[10px]">Approved dependencies only</text></g>
             <g><rect x="92" y="1008" width="176" height="64" rx="7" class="fill-primary-soft stroke-success" /><text x="180" y="1033" text-anchor="middle" class="fill-foreground text-[13px] font-semibold">Release manifest</text><text x="180" y="1052" text-anchor="middle" class="fill-muted text-[10px]">Methods + limits + lineage</text></g>
             <g><path d="M180 1094 244 1144 180 1194 116 1144Z" class="fill-surface stroke-warning" /><text x="180" y="1139" text-anchor="middle" class="fill-foreground text-[11px] font-semibold">Disclosure + approval</text><text x="180" y="1156" text-anchor="middle" class="fill-muted text-[9px]">return or approve package</text></g>
             <g><rect x="92" y="1216" width="176" height="64" rx="7" class="fill-primary-soft stroke-success" /><text x="180" y="1241" text-anchor="middle" class="fill-foreground text-[12px] font-semibold">Approved current package</text><text x="180" y="1260" text-anchor="middle" class="fill-muted text-[10px]">Immutable release unit</text></g>

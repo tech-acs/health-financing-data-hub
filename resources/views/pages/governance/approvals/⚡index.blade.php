@@ -139,7 +139,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Governance'], ['label' => 'Approval inbox']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Governance'], ['label' => 'Approval inbox']]" />
     <x-layout.page-header eyebrow="Governance" title="Approval inbox" description="Review governed work that is awaiting your action or track decisions connected to your work." />
 
     <div class="max-w-md"><x-data.search-input id="approval-search" wire:model.live.debounce.300ms="search" placeholder="Domain, action, or submitter" /></div>

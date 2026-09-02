@@ -41,7 +41,7 @@ use function Pest\Laravel\mock;
 
 function tracerAdmin(): User
 {
-    return User::factory()->instanceAdministrator()->create();
+    return User::factory()->administrator()->create();
 }
 
 function tracerApprover(array $actions): User
@@ -59,7 +59,6 @@ function tracerApprover(array $actions): User
 function tracerSubmissionAttributes(int $grantId, string $sourceName, string $sourceSystem, string $provenance): array
 {
     return [
-        'channel' => 'manual_fallback',
         'grant_id' => $grantId,
         'publisher' => $sourceSystem === 'IFMIS' ? 'Ministry of Finance' : 'Ministry of Health',
         'source_name' => $sourceName,
@@ -332,7 +331,7 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
     ]);
     $grant->authorizedUsers()->attach($submitter);
     $attributes = tracerSubmissionAttributes($grant->id, 'Malformed IFMIS export', 'IFMIS', 'https://example.test/malformed');
-    $attributes['source_name'] = null;
+    $attributes['payload'] = '{malformed';
     $quarantined = app(SourceSubmissionService::class)->create($submitter, $attributes);
 
     expect($quarantined->status)->toBe(SourceSubmissionStatus::Quarantined)

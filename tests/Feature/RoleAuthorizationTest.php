@@ -10,8 +10,8 @@ use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Livewire;
 
-test('an instance administrator can assign an action and time scoped approver role in Livewire', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+test('an administrator can assign an action and time scoped approver role in Livewire', function () {
+    $administrator = User::factory()->administrator()->create();
     $target = User::factory()->create();
 
     Livewire::actingAs($administrator)
@@ -36,7 +36,7 @@ test('an instance administrator can assign an action and time scoped approver ro
 });
 
 test('an administrator can delegate, expire, and revoke a role without rewriting events', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $target = User::factory()->create();
     $delegate = User::factory()->create();
 
@@ -82,14 +82,14 @@ test('non administrators cannot manage Ethiopia roles through Livewire', functio
         ->assertForbidden();
 });
 
-test('role, role assignment, and authorization and audit pages are reserved for instance administrators', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+test('role, role assignment, and authorization and audit pages are reserved for administrators', function () {
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get(route('administration.roles'))
         ->assertSuccessful()
         ->assertSee('Application roles')
-        ->assertSee('Instance Administrator');
+        ->assertSee('Administrator');
 
     $this->actingAs($administrator)
         ->get(route('administration.roles.assign'))
@@ -117,17 +117,18 @@ test('role, role assignment, and authorization and audit pages are reserved for 
 });
 
 test('access review starts without a user selected', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
-        ->assertSet('reviewUserId', $administrator->id)
-        ->assertSee('No role assignments');
+        ->assertSet('reviewUserId', null)
+        ->assertSee('Select a user to review their assignments and approval coverage.')
+        ->assertDontSee('No role assignments');
 });
 
 test('the approval gate grants scoped work and blocks self approval', function () {
     $approver = User::factory()->create();
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $subjectOwner = User::factory()->create();
 
     RoleAssignment::factory()->create([
@@ -174,7 +175,7 @@ test('local approval gates allow self approval when explicitly enabled', functio
     config(['health_financing.governance.allow_self_approval' => true]);
 
     $approver = User::factory()->create();
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     RoleAssignment::factory()->create([
         'user_id' => $approver->id,
         'assigned_by_user_id' => $administrator->id,
@@ -194,7 +195,7 @@ test('local approval gates allow self approval when explicitly enabled', functio
 });
 
 test('a custom role drives the approval gate and appears in the diagnostics', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $reviewer = User::factory()->create();
 
     app(RoleDefinitionService::class)->create([
@@ -228,17 +229,17 @@ test('a custom role drives the approval gate and appears in the diagnostics', fu
         ->assertSee('approve:package');
 });
 
-test('the assignment role select excludes the instance administrator role', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+test('the assignment role select excludes the administrator role', function () {
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.index')
         ->assertSee('Approver')
-        ->assertDontSee('Instance Administrator');
+        ->assertDontSee('Administrator');
 });
 
 test('approval workspaces require a current assignment for the matching action', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $packageApprover = User::factory()->create();
 
     RoleAssignment::factory()->create([

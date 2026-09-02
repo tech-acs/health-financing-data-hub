@@ -20,7 +20,7 @@ function clearanceAttributes(DerivedIndicator $indicator, string $audience = 'pr
 }
 
 test('a disclosure reviewer can clear a restricted derived output', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $indicator = restrictedIndicator();
     $service = app(DisclosureClearanceService::class);
     $clearance = $service->create($reviewer, clearanceAttributes($indicator));
@@ -32,7 +32,7 @@ test('a disclosure reviewer can clear a restricted derived output', function () 
 });
 
 test('source terms override risk and public clearance requires low risk', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $indicator = restrictedIndicator();
     $service = app(DisclosureClearanceService::class);
     $blocked = $service->create($reviewer, [...clearanceAttributes($indicator), 'source_terms' => ['publication_allowed' => false]]);
@@ -44,7 +44,7 @@ test('source terms override risk and public clearance requires low risk', functi
 });
 
 test('suppression and generalization require a transformation and limitation', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $indicator = restrictedIndicator();
     $service = app(DisclosureClearanceService::class);
     $clearance = $service->create($reviewer, clearanceAttributes($indicator));
@@ -56,7 +56,7 @@ test('suppression and generalization require a transformation and limitation', f
 });
 
 test('disclosure clearance workspace is Ethiopia scoped', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)->get('/workspace/governance/disclosure-clearances')
         ->assertSuccessful()
@@ -70,7 +70,7 @@ test('disclosure clearance workspace is Ethiopia scoped', function () {
 });
 
 test('disclosure assessment is scoped to the selected output', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     $indicator = restrictedIndicator();
     $assessment = array_fill_keys([
         're_identification', 'small_cell', 'geography', 'uniqueness', 'sensitive_group',
@@ -92,7 +92,7 @@ test('disclosure assessment is scoped to the selected output', function () {
 });
 
 test('disclosure clearance history filters and paginates through URL state', function () {
-    $reviewer = User::factory()->instanceAdministrator()->create();
+    $reviewer = User::factory()->administrator()->create();
     DisclosureClearance::factory()
         ->count(16)
         ->sequence(fn (Sequence $sequence): array => [

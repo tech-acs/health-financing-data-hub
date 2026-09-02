@@ -19,7 +19,7 @@ class StagedSource extends Model
     protected $fillable = [
         'staged_source_id', 'data_source_id', 'source_submission_id', 'source_authorization_grant_id', 'source_ingestion_pipeline_id', 'source_ingestion_pipeline_version', 'source_owner_id',
         'country_code', 'checksum', 'byte_size', 'storage_disk', 'file_path', 'original_filename',
-        'detected_mime', 'channel', 'schema_version', 'adapter_name', 'adapter_version', 'parser_version',
+        'detected_mime', 'schema_version', 'adapter_name', 'adapter_version', 'parser_version',
         'validation_version', 'code_list_version', 'cross_walk_version', 'transformation_version', 'staged_at', 'data_usage_terms',
         'retention_until', 'authorization_snapshot', 'payload_manifest', 'payload_content', 'correction_of_submission_id',
     ];

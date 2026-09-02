@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="460" viewBox="0 0 1280 460">
+  <rect width="1280" height="460" fill="#f7f8fa"/>
+  <text x="640" y="55" font-family="Arial" font-size="28" font-weight="700" text-anchor="middle" fill="#17202a">One governed view, many national systems</text>
+  <g font-family="Arial" font-size="18" text-anchor="middle">
+    <circle cx="640" cy="245" r="105" fill="#d1fae5" stroke="#18865b" stroke-width="3"/><text x="640" y="232" fill="#17202a" font-weight="700">Health Financing</text><text x="640" y="260" fill="#17202a">Data Hub</text><text x="640" y="287" fill="#52606d" font-size="15">standards · governance · analytics</text>
+    <rect x="70" y="115" width="220" height="85" rx="10" fill="#e8f0fe" stroke="#2878c8" stroke-width="2"/><text x="180" y="150" fill="#17202a">Finance &amp; Treasury</text><text x="180" y="178" fill="#52606d">IFMIS · budget · revenue</text>
+    <rect x="990" y="115" width="220" height="85" rx="10" fill="#e8f0fe" stroke="#2878c8" stroke-width="2"/><text x="1100" y="150" fill="#17202a">Health Systems</text><text x="1100" y="178" fill="#52606d">HMIS · services · claims</text>
+    <rect x="70" y="320" width="220" height="85" rx="10" fill="#fff6df" stroke="#bb8614" stroke-width="2"/><text x="180" y="355" fill="#17202a">Statistics &amp; Planning</text><text x="180" y="383" fill="#52606d">INSEED · surveys · GDP</text>
+    <rect x="990" y="320" width="220" height="85" rx="10" fill="#fff6df" stroke="#bb8614" stroke-width="2"/><text x="1100" y="355" fill="#17202a">Procurement &amp; Partners</text><text x="1100" y="383" fill="#52606d">purchasing · donors · supply</text>
+  </g>
+  <g stroke="#52606d" stroke-width="2" fill="none"><path d="M290 158L548 215"/><path d="M990 158L732 215"/><path d="M290 362L548 275"/><path d="M990 362L732 275"/></g>
+  <text x="640" y="440" font-family="Arial" font-size="16" text-anchor="middle" fill="#52606d">National systems remain the systems of origin.</text>
+</svg>

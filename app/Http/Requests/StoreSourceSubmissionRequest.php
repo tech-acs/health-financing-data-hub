@@ -25,10 +25,8 @@ class StoreSourceSubmissionRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'data_source_id' => ['required', 'integer'],
             'grant_id' => ['required', 'integer'],
-            'publisher' => ['required', 'string', 'max:255'],
-            'source_name' => ['required', 'string', 'max:255'],
-            'source_system' => ['required', 'string', 'max:255'],
             'concepts' => ['required', 'array', 'min:1'],
             'concepts.*' => ['required', 'string', 'max:255'],
             'period' => ['required', 'string', 'max:50'],
@@ -39,9 +37,8 @@ class StoreSourceSubmissionRequest extends FormRequest
             'currency_basis' => ['required', Rule::in(config('health_financing.source_submission.currency_bases'))],
             'vintage' => ['required', 'string', 'max:100'],
             'extracted_at' => ['required', 'date'],
-            'contact' => ['required', 'string', 'max:255'],
             'provenance_uri' => ['required', 'url', 'max:2048'],
-            'payload' => ['required', 'string', 'max:104857600'],
+            'payload' => ['nullable', 'string', 'max:104857600'],
             'corrects_submission_id' => ['nullable', 'integer'],
         ];
     }

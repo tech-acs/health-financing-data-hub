@@ -362,7 +362,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Analytics & Publication'], ['label' => 'Release packages']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Publication'], ['label' => $view === 'create' ? 'Create release package' : 'Release packages']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Statistical release packages" description="Assemble immutable country-period packages from approved accounts, derived indicators, quality findings, and release governance.">
         <x-slot name="actions"><x-ui.button href="{{ route('workspace.releases.create') }}"><x-ui.icon name="plus" size="4" /> Add package</x-ui.button></x-slot>
     </x-layout.page-header>
@@ -388,10 +388,10 @@ new class extends Component
                             @endif
                         </div>
                     </x-ui.panel>
-                    <x-ui.panel title="Derived indicators" description="Select the calculated indicators this package will publish.">
+                    <x-ui.panel title="Indicators" description="Select the calculated indicators this package will publish.">
                         <div class="space-y-3">
                             @if ($this->indicators->isEmpty())
-                                <x-ui.empty-state title="No derived indicators match this scope" description="Calculate derived indicators for this period and geography before including them in a package." icon="indicators" />
+                                <x-ui.empty-state title="No indicators match this scope" description="Calculate indicators for this period and geography before including them in a package." icon="indicators" />
                             @else
                                 @foreach ($this->indicators as $indicator)
                                     <div class="flex items-start gap-3 rounded-md border border-border bg-surface-muted p-3 text-sm"><x-ui.checkbox wire:model="selectedIndicators" value="{{ $indicator->id }}" /><span><span class="block font-medium text-foreground">{{ $indicator->code }}</span><span class="block text-xs text-muted">{{ $indicator->result_version }} / {{ $indicator->quality_status->value }} / {{ $indicator->data_type }}</span></span></div>

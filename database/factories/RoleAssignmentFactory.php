@@ -22,7 +22,7 @@ class RoleAssignmentFactory extends Factory
 
         return [
             'user_id' => $user,
-            'assigned_by_user_id' => User::factory()->instanceAdministrator(),
+            'assigned_by_user_id' => User::factory()->administrator(),
             'delegated_from_id' => null,
             'country_code' => config('health_financing.instance.country_code'),
             'role' => 'approver',

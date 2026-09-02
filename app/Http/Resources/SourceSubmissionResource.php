@@ -17,7 +17,6 @@ class SourceSubmissionResource extends JsonResource
         return [
             'submission_id' => $this->resource->submission_id,
             'country_code' => $this->resource->country_code,
-            'channel' => $this->resource->channel->value,
             'status' => $this->resource->status->value,
             'checksum' => $this->resource->checksum,
             'findings' => $this->resource->findings,

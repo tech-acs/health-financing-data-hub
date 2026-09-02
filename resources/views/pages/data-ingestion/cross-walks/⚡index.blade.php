@@ -539,6 +539,10 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
+    @php
+        $breadcrumbLabels = ['mapping-workspace' => 'Dataset mapping', 'rules' => 'Cross-walk rules', 'mapping-history' => 'Mapping history', 'create' => 'Dataset mapping'];
+    @endphp
+    <x-layout.breadcrumbs :items="[['label' => 'Health Accounts Engine'], ['label' => 'ICHA cross-walks'], ['label' => $breadcrumbLabels[$view] ?? 'Dataset mapping']]" />
     @if ($view === 'create')
         @php
             $snapshot = $this->accumulator;
@@ -700,7 +704,7 @@ new class extends Component
     @else
         @php
             $titles = [
-                'mapping-workspace' => ['Cross-walk workspace', 'Monitor cross-walk governance and choose a focused review workspace.'],
+                'mapping-workspace' => ['Dataset mapping', 'Monitor cross-walk governance and choose a focused review workspace.'],
                 'rules' => ['Cross-walk rules', 'Approve, retire, and time-bound source-to-ICHA mapping rules.'],
                 'mapping-history' => ['Mapping history', 'Trace canonical SHA cells and resolve source-data records that have not yet matched an approved cross-walk rule.'],
             ];

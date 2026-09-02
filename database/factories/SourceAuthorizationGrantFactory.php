@@ -62,7 +62,7 @@ class SourceAuthorizationGrantFactory extends Factory
             'superseded_by_id' => null,
             'revoked_by_user_id' => null,
             'revocation_reason' => null,
-            'created_by_user_id' => User::factory()->instanceAdministrator(),
+            'created_by_user_id' => User::factory()->administrator(),
             'reviewed_by_user_id' => null,
             'activated_by_user_id' => null,
         ];

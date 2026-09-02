@@ -15,6 +15,7 @@ it('the public landing page presents the Data Hub', function () {
         ->assertSee('Analytics &amp; Publication', false)
         ->assertSee('Simulator')
         ->assertSee('Sign in to the Data Hub')
+        ->assertDontSee('hover:bg-primary-soft hover:underline', false)
         ->assertDontSee('Register');
 });
 

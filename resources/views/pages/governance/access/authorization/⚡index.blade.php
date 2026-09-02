@@ -31,7 +31,7 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->reviewUserId = auth()->id();
+        $this->reviewUserId = null;
     }
 
     #[Computed]
@@ -178,7 +178,7 @@ new class extends Component
     {
         $user = auth()->user();
 
-        return $user?->hasRole('instance-administrator') === true
+        return $user?->hasRole('administrator') === true
             && $user->hasPermissionTo('manage roles');
     }
 };

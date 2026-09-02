@@ -4,8 +4,8 @@ use App\Models\ReportingPeriod;
 use App\Models\User;
 use Livewire\Livewire;
 
-test('instance administrators can manage the reporting period catalogue', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+test('administrators can manage the reporting period catalogue', function () {
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.reporting-periods.index')
@@ -37,7 +37,7 @@ test('instance administrators can manage the reporting period catalogue', functi
 });
 
 test('reporting period definitions are country scoped and immutable', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $period = ReportingPeriod::query()->firstOrFail();
 
     expect($period->country_code)->toBe('ETH')

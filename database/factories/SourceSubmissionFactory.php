@@ -2,7 +2,6 @@
 
 namespace Database\Factories;
 
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceOwner;
@@ -29,7 +28,6 @@ class SourceSubmissionFactory extends Factory
             'source_owner_id' => SourceOwner::factory(),
             'submitted_by_user_id' => User::factory(),
             'country_code' => config('health_financing.instance.country_code'),
-            'channel' => SourceSubmissionChannel::File,
             'status' => SourceSubmissionStatus::Staged,
             'publisher' => 'Ministry of Health',
             'source_name' => 'Ethiopia health financing source',
@@ -46,7 +44,6 @@ class SourceSubmissionFactory extends Factory
             'submitted_at' => now(),
             'contact' => 'health-financing@example.test',
             'provenance_uri' => 'https://example.test/source',
-            'external_reference' => null,
             'file_path' => 'source-submissions/example.csv',
             'original_filename' => 'example.csv',
             'checksum' => hash('sha256', 'example'),

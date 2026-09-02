@@ -69,7 +69,7 @@ class SourceDecisionPolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review source decisions'))
                 || $user->activeApprovalAssignmentFor('approve:source') !== null
             );
     }
@@ -78,7 +78,7 @@ class SourceDecisionPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && ($user->hasPermissionTo('view source decisions')
-                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review source decisions'))
                 || $user->activeApprovalAssignmentFor('approve:source') !== null);
     }
 }

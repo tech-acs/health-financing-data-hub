@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="390" viewBox="0 0 1280 390">
+  <rect width="1280" height="390" fill="#f7f8fa"/>
+  <text x="70" y="48" font-family="Arial" font-size="24" font-weight="700" fill="#17202a">Household out-of-pocket share of current health expenditure</text>
+  <text x="70" y="76" font-family="Arial" font-size="15" fill="#52606d">2021–2023 | illustrative GHED / World Bank values | percent</text>
+  <g font-family="Arial" font-size="15" fill="#52606d">
+    <text x="230" y="115" text-anchor="middle">2021</text><text x="480" y="115" text-anchor="middle">2022</text><text x="730" y="115" text-anchor="middle">2023</text>
+    <text x="105" y="165">Ethiopia</text><text x="105" y="225">Sierra Leone</text><text x="105" y="285">Botswana</text>
+  </g>
+  <g fill="#2878c8"><rect x="180" y="145" width="92" height="28" rx="4"/><rect x="430" y="145" width="111" height="28" rx="4"/><rect x="680" y="145" width="116" height="28" rx="4"/></g>
+  <g fill="#d26a3a"><rect x="180" y="205" width="128" height="28" rx="4"/><rect x="430" y="205" width="137" height="28" rx="4"/><rect x="680" y="205" width="136" height="28" rx="4"/></g>
+  <g fill="#2e7d55"><rect x="180" y="265" width="11" height="28" rx="4"/><rect x="430" y="265" width="11" height="28" rx="4"/><rect x="680" y="265" width="11" height="28" rx="4"/></g>
+  <g font-family="Arial" font-size="14" fill="#17202a"><text x="282" y="165">37.0%</text><text x="551" y="165">44.6%</text><text x="806" y="165">46.3%</text><text x="318" y="225">51.4%</text><text x="577" y="225">54.9%</text><text x="826" y="225">54.5%</text><text x="200" y="285">4.3%</text><text x="450" y="285">4.4%</text><text x="700" y="285">4.3%</text></g>
+  <line x1="180" y1="325" x2="925" y2="325" stroke="#9aa5b1" stroke-width="1"/><g font-family="Arial" font-size="13" fill="#52606d"><text x="180" y="348">0</text><text x="365" y="348">20</text><text x="555" y="348">40</text><text x="745" y="348">60</text><text x="915" y="348">%</text></g>
+</svg>

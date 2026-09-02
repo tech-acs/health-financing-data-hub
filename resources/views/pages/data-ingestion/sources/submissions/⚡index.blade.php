@@ -2,19 +2,20 @@
 
 declare(strict_types=1);
 
-use App\Enums\CurrencyBasis;
-use App\Enums\SourceFormat;
 use App\Enums\SourcePeriodType;
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
+use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceIngestionPipeline;
 use App\Models\SourceSubmission;
 use App\Models\StagedSource;
 use App\Services\CrossWalkService;
+use App\Services\SourceIngestionPipelineService;
 use App\Services\SourceSubmissionService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithFileUploads;
+use Illuminate\Validation\ValidationException;
 
 new class extends Component
 {
@@ -31,13 +32,13 @@ new class extends Component
     /** @var array<int, array{source_row_id: int, source_label: string, reason: string}> */
     public array $transformationErrors = [];
 
-    public string $channel = 'file';
-
     public $file = null;
 
     public string $payload = '';
 
     public ?int $grantId = null;
+
+    public ?int $dataSourceId = null;
 
     public string $publisher = '';
 
@@ -45,19 +46,14 @@ new class extends Component
 
     public string $sourceSystem = '';
 
-    public string $concepts = '';
+    /** @var array<int, string> */
+    public array $concepts = [];
 
-    public string $period = '';
+    /** @var array<int, string> */
+    public array $periods = [];
 
-    public string $periodType = 'calendar_year';
-
-    public string $geography = '';
-
-    public string $format = '';
-
-    public string $units = '';
-
-    public string $currencyBasis = '';
+    /** @var array<int, string> */
+    public array $geographies = [];
 
     public string $vintage = '';
 
@@ -66,8 +62,6 @@ new class extends Component
     public string $contact = '';
 
     public string $provenanceUri = '';
-
-    public string $externalReference = '';
 
     public ?int $correctsSubmissionId = null;
 
@@ -89,6 +83,18 @@ new class extends Component
         }
     }
 
+    public function updatedDataSourceId(): void
+    {
+        $this->grantId = null;
+        $this->publisher = '';
+        $this->sourceName = '';
+        $this->sourceSystem = '';
+        $this->concepts = [];
+        $this->periods = [];
+        $this->geographies = [];
+        $this->contact = '';
+    }
+
     public function create(): void
     {
         $this->authorize('create', SourceSubmission::class);
@@ -105,9 +111,9 @@ new class extends Component
         $this->sourceSystem = (string) ($grant?->dataSource?->code ?? '');
         $this->publisher = (string) ($grant?->sourceOwner?->name ?? '');
         $this->sourceName = (string) ($grant?->source_name ?? '');
-        $this->concepts = (string) (($grant?->concepts ?? [])[0] ?? '');
-        $this->period = (string) (($grant?->periods ?? [])[0] ?? '');
-        $this->geography = (string) (($grant?->geographies ?? [])[0] ?? '');
+        $this->concepts = [];
+        $this->periods = [];
+        $this->geographies = [];
         if ($this->contact === '') {
             $this->contact = (string) ($grant?->sourceOwner?->contact ?? '');
         }
@@ -136,24 +142,19 @@ new class extends Component
         $this->warningMessage = null;
         $this->successMessage = null;
         $this->correctsSubmissionId = $submission->id;
-        $this->channel = $metadata['channel'] ?? SourceSubmissionChannel::File->value;
+        $this->dataSourceId = isset($metadata['data_source_id']) ? (int) $metadata['data_source_id'] : null;
         $this->grantId = isset($metadata['grant_id']) ? (int) $metadata['grant_id'] : null;
         $this->publisher = (string) ($metadata['publisher'] ?? '');
         $this->sourceName = (string) ($metadata['source_name'] ?? '');
         $this->sourceSystem = (string) ($metadata['source_system'] ?? '');
         $concepts = $metadata['concepts'] ?? [];
         $this->concepts = is_array($concepts) ? implode(', ', array_map('strval', $concepts)) : (is_scalar($concepts) ? (string) $concepts : '');
-        $this->period = (string) ($metadata['period'] ?? '');
-        $this->periodType = (string) ($metadata['period_type'] ?? 'calendar_year');
-        $this->geography = (string) ($metadata['geography'] ?? '');
-        $this->format = (string) ($metadata['format'] ?? '');
-        $this->units = (string) ($metadata['units'] ?? '');
-        $this->currencyBasis = (string) ($metadata['currency_basis'] ?? '');
+        $this->periods = filled($metadata['period'] ?? null) ? [(string) $metadata['period']] : [];
+        $this->geographies = filled($metadata['geography'] ?? null) ? [(string) $metadata['geography']] : [];
         $this->vintage = (string) ($metadata['vintage'] ?? '');
         $this->extractedAt = (string) ($metadata['extracted_at'] ?? now()->format('Y-m-d\TH:i'));
         $this->contact = (string) ($metadata['contact'] ?? '');
         $this->provenanceUri = (string) ($metadata['provenance_uri'] ?? '');
-        $this->externalReference = (string) ($metadata['external_reference'] ?? '');
         $this->payload = (string) ($submission->payload_content ?? '');
         $this->file = null;
         $this->view = 'create';
@@ -174,31 +175,32 @@ new class extends Component
     {
         $this->authorize('create', SourceSubmission::class);
 
+        $this->validate([
+            'concepts' => ['required', 'array', 'min:1'],
+            'periods' => ['required', 'array', 'size:1'],
+            'geographies' => ['required', 'array', 'size:1'],
+        ]);
+
         $submission = $this->submissionService->create(auth()->user(), [
-            'channel' => $this->channel,
+            'data_source_id' => $this->dataSourceId,
             'country_code' => config('health_financing.instance.country_code'),
             'grant_id' => $this->grantId,
             'publisher' => $this->publisher,
             'source_name' => $this->sourceName,
             'source_system' => $this->sourceSystem,
-            'concepts' => $this->normalizeList($this->concepts),
-            'period' => $this->period,
-            'period_type' => $this->periodType,
-            'geography' => $this->geography,
-            'format' => $this->format,
-            'units' => $this->units,
-            'currency_basis' => $this->currencyBasis,
+            'concepts' => $this->concepts,
+            'period' => $this->periods[0],
+            'period_type' => SourcePeriodType::CalendarYear->value,
+            'geography' => $this->geographies[0],
             'vintage' => $this->vintage,
             'extracted_at' => $this->extractedAt,
             'contact' => $this->contact,
             'provenance_uri' => $this->provenanceUri,
-            'external_reference' => $this->externalReference ?: null,
             'payload' => $this->payload,
             'corrects_submission_id' => $this->correctsSubmissionId,
         ], $this->file);
 
-        $this->reset('file', 'payload', 'grantId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'period', 'geography', 'format', 'units', 'currencyBasis', 'vintage', 'contact', 'provenanceUri', 'externalReference', 'correctsSubmissionId');
-        $this->channel = SourceSubmissionChannel::File->value;
+        $this->resetForm();
         $this->successMessage = $submission->getRawOriginal('status') === SourceSubmissionStatus::Staged->value ? 'Source dataset submitted and staged successfully.' : null;
         $this->warningMessage = $submission->getRawOriginal('status') === SourceSubmissionStatus::Quarantined->value ? 'Data submission quarantined. Review the recorded findings before correcting it.' : null;
         $this->view = 'index';
@@ -212,6 +214,7 @@ new class extends Component
         return SourceAuthorizationGrant::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('status', 'ACTIVE')
+            ->when($this->dataSourceId !== null, fn ($query) => $query->where('data_source_id', $this->dataSourceId))
             ->whereHas('authorizedUsers', fn ($query) => $query->whereKey($user->id))
             ->with(['sourceOwner', 'dataSource.provider'])
             ->latest()
@@ -223,7 +226,7 @@ new class extends Component
     public function submissions()
     {
         $user = auth()->user();
-        $canViewAll = $user->hasRole('instance-administrator') && $user->hasPermissionTo('manage source grants');
+        $canViewAll = $user->hasRole('administrator') && $user->hasPermissionTo('manage source grants');
 
         return SourceSubmission::query()
             ->with(['sourceOwner', 'submitter', 'duplicateOf', 'correctedSubmission', 'stagedSource.ingestionPipeline'])
@@ -235,9 +238,67 @@ new class extends Component
     }
 
     #[Computed]
-    public function channels(): array
+    public function dataSources()
     {
-        return array_values(array_filter(SourceSubmissionChannel::cases(), fn (SourceSubmissionChannel $channel): bool => $channel !== SourceSubmissionChannel::Unknown && $channel !== SourceSubmissionChannel::Sftp));
+        return DataSource::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'ACTIVE')
+            ->with('provider')
+            ->orderBy('name')
+            ->get();
+    }
+
+    #[Computed]
+    public function activePipeline(): ?SourceIngestionPipeline
+    {
+        if ($this->dataSourceId === null) {
+            return null;
+        }
+
+        return SourceIngestionPipeline::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('data_source_id', $this->dataSourceId)
+            ->where('status', 'ACTIVE')
+            ->with('steps')
+            ->latest('id')
+            ->first();
+    }
+
+    public function runPipeline(SourceIngestionPipelineService $pipelineService): void
+    {
+        $this->authorize('create', SourceSubmission::class);
+        $this->validate([
+            'dataSourceId' => ['required', 'integer'],
+            'grantId' => ['required', 'integer'],
+            'concepts' => ['required', 'array', 'min:1'],
+            'periods' => ['required', 'array', 'size:1'],
+            'geographies' => ['required', 'array', 'size:1'],
+            'vintage' => ['required', 'string'],
+            'provenanceUri' => ['required', 'url'],
+        ]);
+
+        $pipeline = $this->activePipeline;
+        if ($pipeline === null) {
+            throw ValidationException::withMessages(['dataSourceId' => 'The selected data source has no active ingestion pipeline.']);
+        }
+
+        $firstAdapter = $pipeline->steps->first()?->adapter_key;
+        if (! in_array($firstAdapter, ['api_pull', 'sftp_pickup'], true)) {
+            throw ValidationException::withMessages(['pipeline' => 'The selected pipeline requires a source file upload.']);
+        }
+
+        $submission = $pipelineService->run(auth()->user(), $pipeline, [
+            'grant_id' => $this->grantId,
+            'concepts' => $this->concepts,
+            'period' => $this->periods[0],
+            'geography' => $this->geographies[0],
+            'vintage' => $this->vintage,
+            'provenance_uri' => $this->provenanceUri,
+        ]);
+
+        $this->resetForm();
+        $this->successMessage = 'Source dataset retrieved and staged successfully ('.$submission->submission_id.').';
+        $this->view = 'index';
     }
 
     #[Computed]
@@ -266,15 +327,14 @@ new class extends Component
 
     private function resetForm(): void
     {
-        $this->reset('file', 'payload', 'grantId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'period', 'geography', 'format', 'units', 'currencyBasis', 'vintage', 'contact', 'provenanceUri', 'externalReference', 'correctsSubmissionId');
-        $this->channel = SourceSubmissionChannel::File->value;
+        $this->reset('file', 'payload', 'grantId', 'dataSourceId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'periods', 'geographies', 'vintage', 'contact', 'provenanceUri', 'correctsSubmissionId');
         $this->extractedAt = now()->format('Y-m-d\TH:i');
     }
 };
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Overview', 'url' => route('dashboard')], ['label' => 'Sources']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Data Ingestion'], ['label' => 'Sources'], ['label' => $view === 'index' ? 'Source datasets' : 'Add source dataset']]" />
     @if ($view === 'index')
         <x-layout.page-header eyebrow="Data Ingestion" title="Source datasets" description="Submit governed source datasets and review their staged intake records.">
             <x-slot name="actions"><x-ui.button :href="route('workspace.sources.create')"><x-ui.icon name="plus" size="4" /> Add source dataset</x-ui.button></x-slot>
@@ -286,21 +346,34 @@ new class extends Component
             @if ($this->submissions->isEmpty())
                 <x-ui.empty-state title="No data submissions yet" description="Accepted data submissions will appear here with their status, identity, and checksum." icon="sources" />
             @else
-                <x-data.table><table class="min-w-full divide-y divide-border text-left"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Channel</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Lineage</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Actions</th></tr></thead><tbody class="divide-y divide-border">
+                <x-data.table><table class="min-w-full divide-y divide-border text-left"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Lineage</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Actions</th></tr></thead><tbody class="divide-y divide-border">
                     @foreach ($this->submissions as $submission)
-                        <tr wire:key="submission-{{ $submission->id }}"><td class="px-5 py-4"><p class="text-sm font-semibold text-foreground">{{ $submission->source_name ?? 'Incomplete source submission' }}</p><p class="mt-1 text-xs text-muted">{{ $submission->publisher ?? 'Publisher not recorded' }} · {{ $submission->period ?? 'Period not recorded' }}</p></td><td class="px-5 py-4 text-sm text-muted">{{ str($submission->channel->name)->headline() }}</td><td class="px-5 py-4"><x-ui.badge :variant="$submission->status->value === 'STAGED' ? 'success' : 'warning'">{{ $submission->status->value }}</x-ui.badge>@if ($submission->findings)<p class="mt-1 text-xs text-warning">{{ count($submission->findings) }} finding(s)</p>@endif</td><td class="px-5 py-4 text-xs text-muted">@if ($submission->stagedSource)<span class="block text-success">Submission {{ $submission->submission_id }}</span><span class="mt-1 block text-success">Staged {{ $submission->stagedSource->staged_source_id }}</span><span class="mt-1 block">{{ $submission->stagedSource->adapter_name }} {{ $submission->stagedSource->adapter_version }}</span>@else<span>{{ $submission->submission_id }}</span>@endif</td><td class="px-5 py-4 text-right">@if ($submission->stagedSource)<x-ui.button size="sm" type="button" wire:click="transform({{ $submission->stagedSource->id }})">Transform</x-ui.button>@elseif ($submission->status->value === 'QUARANTINED' && $submission->submitted_by_user_id === auth()->id())<x-ui.button size="sm" variant="secondary" type="button" wire:click="correct({{ $submission->id }})">Correct</x-ui.button>@else<span class="text-xs text-muted">No action</span>@endif</td></tr>
+                        <tr wire:key="submission-{{ $submission->id }}"><td class="px-5 py-4"><p class="text-sm font-semibold text-foreground">{{ $submission->source_name ?? 'Incomplete source submission' }}</p><p class="mt-1 text-xs text-muted">{{ $submission->publisher ?? 'Publisher not recorded' }} · {{ $submission->period ?? 'Period not recorded' }}</p></td><td class="px-5 py-4"><x-ui.badge :variant="$submission->status->value === 'STAGED' ? 'success' : 'warning'">{{ $submission->status->value }}</x-ui.badge>@if ($submission->findings)<p class="mt-1 text-xs text-warning">{{ count($submission->findings) }} finding(s)</p>@endif</td><td class="px-5 py-4 text-xs text-muted">@if ($submission->stagedSource)<span class="block text-success">Submission {{ $submission->submission_id }}</span><span class="mt-1 block text-success">Staged {{ $submission->stagedSource->staged_source_id }}</span><span class="mt-1 block">{{ $submission->stagedSource->adapter_name }} {{ $submission->stagedSource->adapter_version }}</span>@else<span>{{ $submission->submission_id }}</span>@endif</td><td class="px-5 py-4 text-right">@if ($submission->stagedSource)<x-ui.button size="sm" type="button" wire:click="transform({{ $submission->stagedSource->id }})">Transform</x-ui.button>@elseif ($submission->status->value === 'QUARANTINED' && $submission->submitted_by_user_id === auth()->id())<x-ui.button size="sm" variant="secondary" type="button" wire:click="correct({{ $submission->id }})">Correct</x-ui.button>@else<span class="text-xs text-muted">No action</span>@endif</td></tr>
                     @endforeach
                 </tbody></table></x-data.table>
             @endif
         </x-ui.panel>
     @else
         <x-layout.page-header eyebrow="Data Ingestion" title="Add source dataset" description="Submit a governed source dataset with its required metadata and provenance."><x-slot name="actions"><x-ui.button type="button" variant="secondary" wire:click="index"><x-ui.icon name="arrow-left" size="4" /> Back to source datasets</x-ui.button></x-slot></x-layout.page-header>
-        <x-ui.panel title="Data submission" description="Use the same metadata envelope for file, API-result, labelled external-reference, and controlled manual-fallback payloads.">
+        <x-ui.panel title="Data submission" description="Select the registered data source and authorization grant, then submit the payload required by its ingestion pipeline.">
             <form wire:submit="submit" class="space-y-6">
-                <div class="grid gap-4 md:grid-cols-2"><x-ui.select id="channel" label="Submission channel" wire:model.live="channel" required>@foreach ($this->channels as $submissionChannel)<option value="{{ $submissionChannel->value }}">{{ str($submissionChannel->name)->headline() }}</option>@endforeach</x-ui.select><x-ui.select id="grant-id" label="Active authorization grant" wire:model.live="grantId" required><option value="">Select an authorized source</option>@foreach ($this->grants as $grant)<option value="{{ $grant->id }}">{{ $grant->source_name }} · {{ $grant->dataSource?->code }} ({{ $grant->sourceOwner->name }})</option>@endforeach</x-ui.select></div>
-                <div class="grid gap-4 md:grid-cols-2"><x-ui.input id="source-name" label="Source or dataset identity" wire:model="sourceName" readonly required /><x-ui.input id="source-system" label="Source system or dataset" wire:model="sourceSystem" readonly required /><x-ui.select id="concepts" label="Concept coverage" wire:model="concepts" required><option value="">Select a concept</option>@foreach (($this->grants->firstWhere('id', $grantId)?->concepts ?? []) as $concept)<option value="{{ $concept }}">{{ $concept }}</option>@endforeach</x-ui.select><x-ui.select id="period" label="Reporting period" wire:model="period" required><option value="">Select a period</option>@foreach (($this->grants->firstWhere('id', $grantId)?->periods ?? []) as $period)<option value="{{ $period }}">{{ $period }}</option>@endforeach</x-ui.select><x-ui.select id="geography" label="Geography" wire:model="geography" required><option value="">Select a geography</option>@foreach (($this->grants->firstWhere('id', $grantId)?->geographies ?? []) as $geography)<option value="{{ $geography }}">{{ $geography }}</option>@endforeach</x-ui.select><x-ui.select id="period-type" label="Period type" wire:model="periodType" required>@foreach (SourcePeriodType::cases() as $periodTypeOption)<option value="{{ $periodTypeOption->value }}">{{ str($periodTypeOption->value)->headline() }}</option>@endforeach</x-ui.select><x-ui.select id="format" label="Format" wire:model="format" required>@foreach (SourceFormat::cases() as $formatOption)<option value="{{ $formatOption->value }}">{{ $formatOption->value }}</option>@endforeach</x-ui.select><x-ui.select id="units" label="Units" wire:model="units" required>@foreach (config('health_financing.source_submission.units') as $unit)<option value="{{ $unit }}">{{ $unit }}</option>@endforeach</x-ui.select><x-ui.select id="currency-basis" label="Currency basis" wire:model="currencyBasis" required>@foreach (CurrencyBasis::cases() as $basis)<option value="{{ $basis->value }}">{{ str($basis->value)->replace('_', ' ')->headline() }}</option>@endforeach</x-ui.select><x-ui.input id="vintage" label="Vintage" wire:model="vintage" required /><x-ui.input id="extracted-at" label="Extracted at" type="datetime-local" wire:model="extractedAt" required /><x-ui.input id="contact" label="Contact" type="email" wire:model="contact" required /><x-ui.input id="provenance-uri" label="Provenance URI" type="url" wire:model="provenanceUri" required /><x-ui.input id="external-reference" label="External reference" type="url" wire:model="externalReference" /></div>
-                <x-ui.input id="source-file" label="Source file" type="file" wire:model="file" accept=".csv,.json,.xlsx,.pdf" /><p wire:loading wire:target="file" class="text-xs text-muted">Uploading source payload...</p><x-ui.textarea id="source-payload" label="Payload" wire:model="payload" rows="8" hint="Use this for API, labelled reference, or controlled manual fallback submissions." />
-                <div class="flex justify-end"><x-ui.button type="submit">Submit source dataset</x-ui.button></div>
+                <div class="grid gap-4 md:grid-cols-2"><x-ui.select id="data-source-id" label="Data source" wire:model.live="dataSourceId" required><option value="">Select a data source</option>@foreach ($this->dataSources as $dataSource)<option value="{{ $dataSource->id }}">{{ $dataSource->name }} · {{ $dataSource->code }}</option>@endforeach</x-ui.select><x-ui.select id="grant-id" label="Active authorization grant" wire:model.live="grantId" required><option value="">Select an authorized grant</option>@foreach ($this->grants as $grant)<option value="{{ $grant->id }}">{{ $grant->name }} · {{ $grant->dataSource?->code }} ({{ $grant->sourceOwner->name }})</option>@endforeach</x-ui.select></div>
+                <div class="grid gap-4 md:grid-cols-3">
+                    <x-ui.tag-select id="submission-concepts" label="Concept coverage" property="concepts" :groups="['' => collect($this->grants->firstWhere('id', $grantId)?->concepts ?? [])->map(fn ($concept): array => ['value' => (string) $concept, 'label' => (string) $concept])->all()]" required />
+                    <x-ui.tag-select id="submission-periods" label="Reporting period" property="periods" :groups="['' => collect($this->grants->firstWhere('id', $grantId)?->periods ?? [])->map(fn ($period): array => ['value' => (string) $period, 'label' => (string) $period])->all()]" hint="Select exactly one period." required />
+                    <x-ui.tag-select id="submission-geographies" label="Geography" property="geographies" :groups="['' => collect($this->grants->firstWhere('id', $grantId)?->geographies ?? [])->map(fn ($geography): array => ['value' => (string) $geography, 'label' => (string) $geography])->all()]" hint="Select exactly one geography." required />
+                </div>
+                <div class="grid gap-4 md:grid-cols-2"><x-ui.input id="vintage" label="Vintage" wire:model="vintage" required /><x-ui.input id="provenance-uri" label="Provenance URI" type="url" wire:model="provenanceUri" required /></div>
+                @if ($this->activePipeline)
+                    <div class="rounded-md border border-border bg-surface-muted p-4"><p class="text-xs font-semibold uppercase tracking-wider text-muted">Active ingestion pipeline</p><p class="mt-1 font-medium text-foreground">{{ $this->activePipeline->name }} · {{ $this->activePipeline->version }}</p><p class="mt-1 text-xs text-muted">First adapter: {{ str($this->activePipeline->steps->first()?->adapter_key ?? 'unavailable')->replace('_', ' ')->headline() }}</p></div>
+                    @if (in_array($this->activePipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
+                        <div class="flex justify-end"><x-ui.button type="button" wire:click="runPipeline" wire:loading.attr="disabled" wire:target="runPipeline"><span wire:loading.remove wire:target="runPipeline">Run pipeline</span><span wire:loading wire:target="runPipeline">Running...</span></x-ui.button></div>
+                    @else
+                        <div class="grid gap-4 md:grid-cols-2"><div><x-ui.input id="source-file" label="Source file" type="file" wire:model="file" accept=".csv,.json,.xlsx" required /><p wire:loading wire:target="file" class="text-xs text-muted">Uploading source file...</p></div><x-ui.input id="extracted-at" label="Extracted at" type="datetime-local" wire:model="extractedAt" required /></div><div class="flex justify-end"><x-ui.button type="submit">Upload source dataset</x-ui.button></div>
+                    @endif
+                @else
+                    <x-ui.empty-state title="Select a data source with an active pipeline" description="The source dataset can be submitted once an active ingestion pipeline is available." icon="sources" />
+                @endif
             </form>
         </x-ui.panel>
     @endif

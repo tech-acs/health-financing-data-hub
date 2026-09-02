@@ -50,10 +50,10 @@ class UserFactory extends Factory
         ]);
     }
 
-    public function instanceAdministrator(): static
+    public function administrator(): static
     {
         return $this->afterCreating(function (User $user): void {
-            $user->assignRole('instance-administrator');
+            $user->assignRole('administrator');
         });
     }
 

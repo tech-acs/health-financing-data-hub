@@ -20,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 
 function crossWalkReviewer(): User
 {
-    return User::factory()->instanceAdministrator()->create();
+    return User::factory()->administrator()->create();
 }
 
 function approvedDecisionFor(StagedSource $source): SourceDecision
@@ -351,7 +351,7 @@ test('cross-walk review is scoped to authorized Ethiopia reviewers', function ()
     $this->actingAs($reviewer)
         ->get('/workspace/sources/cross-walks')
         ->assertSuccessful()
-        ->assertSee('Cross-walk workspace');
+        ->assertSee('Dataset mapping');
 
     $this->actingAs(User::factory()->create(['country_code' => 'UGA']))
         ->get('/workspace/sources/cross-walks')
@@ -437,7 +437,7 @@ test('the mapping accumulator saves partial allocations and rejects over-allocat
 test('cross-walk submenu views resolve to distinct workspace states', function () {
     $reviewer = crossWalkReviewer();
 
-    $this->actingAs($reviewer)->get('/workspace/sources/cross-walks/mapping-workspace')->assertSuccessful()->assertSee('Cross-walk workspace')->assertSee('Cross-walk summary')->assertDontSee('Unmatched row review queue')->assertDontSee('Canonical SHA cells');
+    $this->actingAs($reviewer)->get('/workspace/sources/cross-walks/mapping-workspace')->assertSuccessful()->assertSee('Health Accounts Engine')->assertSee('ICHA cross-walks')->assertSee('Dataset mapping')->assertSee('Cross-walk summary')->assertDontSee('Unmatched row review queue')->assertDontSee('Canonical SHA cells');
     $this->actingAs($reviewer)->get('/workspace/sources/cross-walks/rules')->assertSuccessful()->assertSee('Cross-walk rules')->assertSee('role="tablist"', false)->assertSee('Draft')->assertSee('Approved')->assertSee('Retired')->assertDontSee('Unmatched row review queue')->assertDontSee('Canonical SHA cells');
     $this->actingAs($reviewer)->get('/workspace/sources/cross-walks/mapping-history')->assertSuccessful()->assertSee('Mapping history')->assertSee('Mapped')->assertSee('Unmapped')->assertSee('Canonical SHA cells')->assertDontSee('Unmatched row review queue');
     $this->actingAs($reviewer)->get('/workspace/sources/cross-walks/mapping-history?tab=unmapped')->assertSuccessful()->assertSee('Mapping history')->assertSee('Mapped')->assertSee('Unmapped')->assertSee('Unmatched row review queue')->assertDontSee('Canonical SHA cells');

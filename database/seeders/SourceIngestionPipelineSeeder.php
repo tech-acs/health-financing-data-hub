@@ -18,11 +18,11 @@ class SourceIngestionPipelineSeeder extends Seeder
         }
 
         $administrator ??= User::query()
-            ->whereHas('roles', fn ($query) => $query->where('name', 'instance-administrator'))
+            ->whereHas('roles', fn ($query) => $query->where('name', 'administrator'))
             ->first();
 
         if ($administrator === null) {
-            throw ValidationException::withMessages(['pipeline' => 'An instance administrator is required before source pipelines can be seeded.']);
+            throw ValidationException::withMessages(['pipeline' => 'An administrator is required before source pipelines can be seeded.']);
         }
 
         foreach ($this->pipelineDefinitions() as $definition) {
@@ -41,7 +41,7 @@ class SourceIngestionPipelineSeeder extends Seeder
                 'country_code' => $dataSource->country_code,
                 'name' => $definition['name'],
                 'description' => $definition['description'],
-                'version' => '1.0.0',
+                'version' => 'v1',
                 'status' => SourceIngestionPipelineStatus::Active,
                 'created_by_user_id' => $administrator->id,
                 'activated_by_user_id' => $administrator->id,

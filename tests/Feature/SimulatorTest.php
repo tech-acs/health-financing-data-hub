@@ -187,7 +187,7 @@ test('users see only their own runs while administrators see all current-country
     $user = simulatorUser();
     $otherUser = simulatorUser();
     $admin = User::factory()->create();
-    $admin->assignRole('instance-administrator');
+    $admin->assignRole('administrator');
 
     $package = currentSimulatorBaseline();
     $ownRun = SimulatorRun::factory()->create([
@@ -212,7 +212,7 @@ test('administrators can cancel another users queued run', function () {
 
     $owner = simulatorUser();
     $admin = User::factory()->create();
-    $admin->assignRole('instance-administrator');
+    $admin->assignRole('administrator');
     $package = currentSimulatorBaseline();
     $run = SimulatorRun::factory()->create([
         'submitted_by_user_id' => $owner->id,

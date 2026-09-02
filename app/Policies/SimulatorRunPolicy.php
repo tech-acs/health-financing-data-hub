@@ -61,6 +61,6 @@ class SimulatorRunPolicy
 
     private function isAdministrator(User $user): bool
     {
-        return $user->hasRole('instance-administrator');
+        return $user->hasRole('administrator');
     }
 }

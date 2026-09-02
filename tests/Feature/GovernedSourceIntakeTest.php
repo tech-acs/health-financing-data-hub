@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\CanonicalShaFact;
 use App\Models\SourceAuthorizationGrant;
@@ -31,10 +30,10 @@ function governedIntakeGrant(User $submitter, User $analyst): SourceAuthorizatio
     return $grant;
 }
 
-function governedIntakeAttributes(SourceAuthorizationGrant $grant, SourceSubmissionChannel $channel, string $payload): array
+function governedIntakeAttributes(SourceAuthorizationGrant $grant, string $format, string $payload): array
 {
     return [
-        'channel' => $channel->value,
+        'data_source_id' => $grant->data_source_id,
         'grant_id' => $grant->id,
         'publisher' => 'Ministry of Finance',
         'source_name' => 'Ethiopia IFMIS health expenditure export',
@@ -43,7 +42,7 @@ function governedIntakeAttributes(SourceAuthorizationGrant $grant, SourceSubmiss
         'period' => '2024',
         'period_type' => 'calendar_year',
         'geography' => 'national',
-        'format' => $channel === SourceSubmissionChannel::File ? 'CSV' : 'JSON',
+        'format' => $format,
         'units' => 'ETB',
         'currency_basis' => 'current_local_currency',
         'vintage' => '2024 release',
@@ -56,7 +55,7 @@ function governedIntakeAttributes(SourceAuthorizationGrant $grant, SourceSubmiss
 
 test('an API result preserves exact bytes and emits traceable source rows', function () {
     $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
     $payload = json_encode(['records' => [[
         'concept' => 'total_health_expenditure',
@@ -67,7 +66,7 @@ test('an API result preserves exact bytes and emits traceable source rows', func
 
     $submission = app(SourceSubmissionService::class)->create(
         $submitter,
-        governedIntakeAttributes($grant, SourceSubmissionChannel::Api, $payload),
+        governedIntakeAttributes($grant, 'JSON', $payload),
     );
     $row = SourceRow::query()->sole();
 
@@ -84,7 +83,7 @@ test('an API result preserves exact bytes and emits traceable source rows', func
 
 test('the authenticated API intake boundary returns governed submission identity', function () {
     $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
     $payload = json_encode(['records' => [[
         'concept' => 'total_health_expenditure',
@@ -92,14 +91,12 @@ test('the authenticated API intake boundary returns governed submission identity
         'source_label' => 'Hospital medicines',
         'value' => 10000000,
     ]]], JSON_THROW_ON_ERROR);
-    $attributes = governedIntakeAttributes($grant, SourceSubmissionChannel::Api, $payload);
-    unset($attributes['channel']);
+    $attributes = governedIntakeAttributes($grant, 'JSON', $payload);
 
     $this->actingAs($submitter)
         ->postJson('/api/v1/source-submissions', $attributes)
         ->assertCreated()
         ->assertJsonPath('data.country_code', 'ETH')
-        ->assertJsonPath('data.channel', 'api')
         ->assertJsonPath('data.status', 'STAGED')
         ->assertJsonPath('data.checksum', hash('sha256', $payload));
 
@@ -109,14 +106,14 @@ test('the authenticated API intake boundary returns governed submission identity
 test('a preserved CSV payload emits source rows without manual value entry', function () {
     Storage::fake(config('filesystems.default'));
     $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
     $payload = "concept,source_code,source_label,value\ntotal_health_expenditure,MEDICINES,Hospital medicines,10000000\n";
     $file = UploadedFile::fake()->createWithContent('ifmis.csv', $payload);
 
     $submission = app(SourceSubmissionService::class)->create(
         $submitter,
-        governedIntakeAttributes($grant, SourceSubmissionChannel::File, ''),
+        governedIntakeAttributes($grant, 'CSV', ''),
         $file,
     );
 
@@ -127,9 +124,9 @@ test('a preserved CSV payload emits source rows without manual value entry', fun
 
 test('missing payload is quarantined with actionable findings', function () {
     $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
-    $attributes = governedIntakeAttributes($grant, SourceSubmissionChannel::ManualFallback, '');
+    $attributes = governedIntakeAttributes($grant, 'JSON', '');
 
     $submission = app(SourceSubmissionService::class)->create($submitter, $attributes);
     $findingCodes = collect($submission->findings)->pluck('code')->all();
@@ -141,7 +138,7 @@ test('missing payload is quarantined with actionable findings', function () {
 
 test('revoked transformation authorization blocks canonical facts while preserving staged rows', function () {
     $submitter = User::factory()->create();
-    $analyst = User::factory()->instanceAdministrator()->create();
+    $analyst = User::factory()->administrator()->create();
     $grant = governedIntakeGrant($submitter, $analyst);
     $payload = json_encode(['records' => [[
         'concept' => 'total_health_expenditure',
@@ -151,7 +148,7 @@ test('revoked transformation authorization blocks canonical facts while preservi
     ]]], JSON_THROW_ON_ERROR);
     $submission = app(SourceSubmissionService::class)->create(
         $submitter,
-        governedIntakeAttributes($grant, SourceSubmissionChannel::Api, $payload),
+        governedIntakeAttributes($grant, 'JSON', $payload),
     );
     SourceDecision::factory()->create([
         'status' => 'APPROVED',

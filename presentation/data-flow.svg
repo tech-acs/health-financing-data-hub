@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300">
+  <rect width="1280" height="300" fill="#f7f8fa"/>
+  <g font-family="Arial" font-size="17" text-anchor="middle">
+    <g><rect x="35" y="85" width="180" height="105" rx="8" fill="#e8f0fe" stroke="#2878c8" stroke-width="2"/><text x="125" y="125" fill="#17202a" font-weight="700">1. Sources</text><text x="125" y="153" fill="#52606d">files · APIs</text></g>
+    <g><rect x="265" y="85" width="180" height="105" rx="8" fill="#f2eafa" stroke="#7546a8" stroke-width="2"/><text x="355" y="125" fill="#17202a" font-weight="700">2. Stage</text><text x="355" y="153" fill="#52606d">preserve · validate</text></g>
+    <g><rect x="495" y="85" width="180" height="105" rx="8" fill="#fff6df" stroke="#bb8614" stroke-width="2"/><text x="585" y="125" fill="#17202a" font-weight="700">3. Align</text><text x="585" y="153" fill="#52606d">codes · geography</text></g>
+    <g><rect x="725" y="85" width="180" height="105" rx="8" fill="#fff6df" stroke="#bb8614" stroke-width="2"/><text x="815" y="125" fill="#17202a" font-weight="700">4. Review</text><text x="815" y="153" fill="#52606d">mapping · quality</text></g>
+    <g><rect x="955" y="85" width="180" height="105" rx="8" fill="#d1fae5" stroke="#18865b" stroke-width="2"/><text x="1045" y="125" fill="#17202a" font-weight="700">5. Account</text><text x="1045" y="153" fill="#52606d">reconcile · balance</text></g>
+    <g><rect x="1180" y="85" width="65" height="105" rx="8" fill="#e8f0fe" stroke="#2878c8" stroke-width="2"/><text x="1212" y="125" fill="#17202a" font-weight="700">6.</text><text x="1212" y="153" fill="#52606d">use</text></g>
+  </g>
+  <g stroke="#52606d" stroke-width="3" fill="none"><path d="M215 138h45M445 138h45M675 138h45M905 138h45M1135 138h45"/></g>
+  <g fill="#52606d"><path d="M260 138l-10-7v14z"/><path d="M490 138l-10-7v14z"/><path d="M720 138l-10-7v14z"/><path d="M950 138l-10-7v14z"/><path d="M1180 138l-10-7v14z"/></g>
+  <text x="640" y="245" font-family="Arial" font-size="17" text-anchor="middle" fill="#52606d">Nothing is transformed in place; every decision leaves a trace.</text>
+</svg>

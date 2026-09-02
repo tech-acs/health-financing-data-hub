@@ -34,7 +34,7 @@ class SourceMappingRuleFactory extends Factory
             'split_basis' => null,
             'status' => SourceMappingRuleStatus::Approved,
             'version' => 'cross-walk-v1',
-            'created_by_user_id' => User::factory()->instanceAdministrator(),
+            'created_by_user_id' => User::factory()->administrator(),
             'approved_by_user_id' => null,
             'effective_from' => '2024-01-01',
             'effective_until' => '2026-12-31',

@@ -1,7 +1,6 @@
 <?php
 
 use App\Enums\SourceIngestionPipelineStatus;
-use App\Enums\SourceSubmissionChannel;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\Geography;
 use App\Models\SourceAuthorizationGrant;
@@ -29,14 +28,14 @@ function pipelineGrant(User $administrator, string $status = 'ACTIVE'): SourceAu
 }
 
 test('an administrator can create a draft file pipeline for a source system', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator, 'DRAFT');
 
     $pipeline = app(SourceIngestionPipelineService::class)->create($administrator, [
         'data_source_id' => $grant->data_source_id,
         'name' => 'IFMIS file pipeline',
         'description' => 'Parse the governed IFMIS export.',
-        'version' => '1.0.0',
+        'version' => 'v1',
         'steps' => [[
             'adapter_key' => 'file_parser',
             'adapter_version' => '1.0.0',
@@ -51,7 +50,7 @@ test('an administrator can create a draft file pipeline for a source system', fu
 });
 
 test('an active pipeline can parse a CSV through Laravel Pipeline', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $pipeline = $grant->dataSource->ingestionPipelines()->with('steps')->where('status', 'ACTIVE')->firstOrFail();
 
@@ -73,8 +72,8 @@ test('an active pipeline can parse a CSV through Laravel Pipeline', function () 
 });
 
 test('a pipeline can be activated independently of authorization grants', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
-    $pipeline = SourceIngestionPipeline::factory()->create(['version' => '2.0.0']);
+    $administrator = User::factory()->administrator()->create();
+    $pipeline = SourceIngestionPipeline::factory()->create(['version' => 'v2']);
     SourceIngestionPipelineStep::create([
         'source_ingestion_pipeline_id' => $pipeline->id,
         'position' => 1,
@@ -88,7 +87,7 @@ test('a pipeline can be activated independently of authorization grants', functi
 });
 
 test('API pull acquires a payload before file parser decoding', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
     Http::preventStrayRequests();
@@ -107,7 +106,7 @@ test('API pull acquires a payload before file parser decoding', function () {
         'data_source_id' => $grant->data_source_id,
         'name' => 'API ingestion pipeline',
         'description' => 'Pull and parse source data.',
-        'version' => '2.0.0',
+        'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON']],
             ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
@@ -126,8 +125,25 @@ test('API pull acquires a payload before file parser decoding', function () {
         ->and($context->manifest['acquisition']['payload_checksum'])->toBe(hash('sha256', $context->payload));
 });
 
+test('pipeline validation explains that acquired payloads need a file parser', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = pipelineGrant($administrator);
+
+    expect(fn () => app(SourceIngestionPipelineService::class)->create($administrator, [
+        'data_source_id' => $grant->data_source_id,
+        'name' => 'Incomplete API pipeline',
+        'description' => 'Acquire a payload without decoding it.',
+        'version' => 'v1',
+        'steps' => [[
+            'adapter_key' => 'api_pull',
+            'adapter_version' => '1.0.0',
+            'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON'],
+        ]],
+    ]))->toThrow(ValidationException::class, 'This pipeline ends with a data-acquisition step');
+});
+
 test('API pull supports Basic authentication and deployment-managed headers', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     Http::preventStrayRequests();
     Http::fake([
         'source.example.test/api/data' => Http::response(['records' => []], 200, ['Content-Type' => 'application/json; charset=utf-8']),
@@ -154,7 +170,7 @@ test('API pull supports Basic authentication and deployment-managed headers', fu
 });
 
 test('API pull supports custom authentication headers', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     Http::preventStrayRequests();
     Http::fake(['source.example.test/api/data' => Http::response(['records' => []])]);
     config(['services.ingestion_api_connections.test' => [
@@ -171,7 +187,7 @@ test('API pull supports custom authentication headers', function () {
 });
 
 test('API pull rejects invalid authentication and response content type configuration', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     Http::preventStrayRequests();
     Http::fake(['source.example.test/api/data' => Http::response('{"records":[]}', 200, ['Content-Type' => 'text/csv'])]);
 
@@ -200,7 +216,7 @@ test('API pull rejects invalid authentication and response content type configur
 });
 
 test('SFTP pickup acquires a file before file parser decoding', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     Storage::fake('source-pickup');
     Storage::disk('source-pickup')->put('exports/health.csv', "concept,source_label,value,unit,period,geography\ntotal_health_expenditure,SFTP source,125,ETB,2024,national");
@@ -209,7 +225,7 @@ test('SFTP pickup acquires a file before file parser decoding', function () {
         'data_source_id' => $grant->data_source_id,
         'name' => 'SFTP ingestion pipeline',
         'description' => 'Pick up and parse source files.',
-        'version' => '2.0.0',
+        'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'sftp_pickup', 'adapter_version' => '1.0.0', 'configuration' => ['disk' => 'source-pickup', 'remote_path' => 'exports/health.csv', 'format' => 'CSV']],
             ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
@@ -224,7 +240,7 @@ test('SFTP pickup acquires a file before file parser decoding', function () {
 });
 
 test('an authorized operator can run an active acquisition pipeline now', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $grant->authorizedUsers()->attach($administrator->id);
     config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
@@ -237,7 +253,7 @@ test('an authorized operator can run an active acquisition pipeline now', functi
 
     $pipeline = SourceIngestionPipeline::factory()->create([
         'data_source_id' => $grant->data_source_id,
-        'version' => '2.0.0',
+        'version' => 'v2',
         'status' => 'ACTIVE',
     ]);
     $pipeline->steps()->createMany([
@@ -245,7 +261,11 @@ test('an authorized operator can run an active acquisition pipeline now', functi
         ['position' => 2, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
     ]);
 
-    $submission = app(SourceIngestionPipelineService::class)->runNow($administrator, $pipeline);
+    $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+        'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
+        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'provenance_uri' => 'https://source.example.test/api/data',
+    ]);
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($submission->payload_content)->toContain('API source')
@@ -254,7 +274,7 @@ test('an authorized operator can run an active acquisition pipeline now', functi
 });
 
 test('Run now preserves and stages an SFTP pickup as an SFTP submission', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $grant->authorizedUsers()->attach($administrator->id);
     Storage::fake('source-pickup');
@@ -262,7 +282,7 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
 
     $pipeline = SourceIngestionPipeline::factory()->create([
         'data_source_id' => $grant->data_source_id,
-        'version' => '2.0.0',
+        'version' => 'v2',
         'status' => 'ACTIVE',
     ]);
     $pipeline->steps()->createMany([
@@ -270,24 +290,27 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
         ['position' => 2, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
     ]);
 
-    $submission = app(SourceIngestionPipelineService::class)->runNow($administrator, $pipeline);
+    $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+        'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
+        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
+    ]);
 
-    expect($submission->channel)->toBe(SourceSubmissionChannel::Sftp)
-        ->and($submission->status)->toBe(SourceSubmissionStatus::Staged)
+    expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content))
         ->and($submission->stagedSource->rows)->toHaveCount(1);
 });
 
 test('Run now rejects an operator who is not authorized by the active grant', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
-    $operator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
+    $operator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
     Http::fake(['source.example.test/api/data' => Http::response(['records' => []])]);
 
     $pipeline = SourceIngestionPipeline::factory()->create([
         'data_source_id' => $grant->data_source_id,
-        'version' => '2.0.0',
+        'version' => 'v2',
         'status' => 'ACTIVE',
     ]);
     $pipeline->steps()->create([
@@ -297,12 +320,16 @@ test('Run now rejects an operator who is not authorized by the active grant', fu
         'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON'],
     ]);
 
-    expect(fn () => app(SourceIngestionPipelineService::class)->runNow($operator, $pipeline))
+    expect(fn () => app(SourceIngestionPipelineService::class)->run($operator, $pipeline, [
+        'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
+        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'provenance_uri' => 'https://source.example.test/api/data',
+    ]))
         ->toThrow(AuthorizationException::class);
 });
 
 test('file parser reads XLSX with declarative field mapping', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $path = tempnam(sys_get_temp_dir(), 'source-test-').'.xlsx';
 
@@ -310,7 +337,7 @@ test('file parser reads XLSX with declarative field mapping', function () {
     $writer->addRow(['indicator_code' => 'total_health_expenditure', 'label' => 'IFMIS', 'amount' => 125, 'unit_code' => 'ETB', 'period_code' => '2024', 'geo_code' => 'national']);
     $writer->close();
 
-    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => '2.0.0']);
+    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => 'v2']);
     $pipeline->steps()->create([
         'position' => 1,
         'adapter_key' => 'file_parser',
@@ -342,9 +369,9 @@ test('file parser reads XLSX with declarative field mapping', function () {
 });
 
 test('a pipeline cannot place a decoder after a transformation', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
-    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => '2.0.0']);
+    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => 'v2']);
     $pipeline->steps()->createMany([
         ['position' => 1, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'national']],
         ['position' => 2, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
@@ -355,9 +382,9 @@ test('a pipeline cannot place a decoder after a transformation', function () {
 });
 
 test('reserved adapters cannot be activated in this release', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
-    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => '2.0.0']);
+    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => 'v2']);
     $pipeline->steps()->create([
         'position' => 1,
         'adapter_key' => 'openhim_gateway',
@@ -370,13 +397,13 @@ test('reserved adapters cannot be activated in this release', function () {
 });
 
 test('an aggregation step rolls descendant records up with lineage', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $national = Geography::query()->where('code', 'national')->firstOrFail();
     $region = Geography::factory()->create(['code' => 'region-one', 'level' => 'region', 'parent_id' => $national->id]);
     $woredaOne = Geography::factory()->create(['code' => 'woreda-one', 'level' => 'woreda', 'parent_id' => $region->id]);
     $woredaTwo = Geography::factory()->create(['code' => 'woreda-two', 'level' => 'woreda', 'parent_id' => $region->id]);
-    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => '2.0.0']);
+    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => 'v2']);
     $pipeline->steps()->createMany([
         ['position' => 1, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ['position' => 2, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'region']],
@@ -396,9 +423,9 @@ test('an aggregation step rolls descendant records up with lineage', function ()
 });
 
 test('aggregation configuration must declare a valid target level', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
-    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => '2.0.0']);
+    $pipeline = SourceIngestionPipeline::factory()->create(['data_source_id' => $grant->data_source_id, 'version' => 'v2']);
     $pipeline->steps()->create(['position' => 1, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => []]);
 
     expect(fn () => app(SourceIngestionPipelineService::class)->activate($administrator, $pipeline))
@@ -406,7 +433,7 @@ test('aggregation configuration must declare a valid target level', function () 
 });
 
 test('pipeline administration is available in the system area', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get(route('administration.ingestion-pipelines'))
@@ -430,11 +457,62 @@ test('pipeline administration is available in the system area', function () {
         ->assertSee('bg-primary-soft text-primary-strong')
         ->assertSee('bg-amber-50 text-warning')
         ->assertSee('deployment-managed HTTP connection')
-        ->assertSee('transformation lineage');
+        ->assertSee('transformation lineage')
+        ->assertSee('readonly')
+        ->assertSee('Generated automatically per source system')
+        ->assertSee('wire:model.change.live="dataSourceId"', false);
+});
+
+test('an administrator can inspect every pipeline adapter configuration and retire an active version', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = pipelineGrant($administrator);
+    $pipeline = SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id,
+        'version' => 'v2',
+        'status' => 'ACTIVE',
+    ]);
+    $pipeline->steps()->createMany([
+        [
+            'position' => 1,
+            'adapter_key' => 'api_pull',
+            'adapter_version' => '1.0.0',
+            'configuration' => ['connection' => 'dhis2', 'path' => '/api/data', 'format' => 'JSON', 'query' => ['country' => 'ET']],
+        ],
+        [
+            'position' => 2,
+            'adapter_key' => 'file_parser',
+            'adapter_version' => '1.0.0',
+            'configuration' => ['allowed_formats' => ['CSV'], 'field_mapping' => ['concept' => 'indicator_code']],
+        ],
+    ]);
+
+    $this->actingAs($administrator)
+        ->get(route('administration.ingestion-pipelines.show', $pipeline))
+        ->assertSuccessful()
+        ->assertSee('Pipeline definition')
+        ->assertSee('API connection')
+        ->assertSee('dhis2')
+        ->assertSee('/api/data')
+        ->assertSee('Query parameters')
+        ->assertSee('country')
+        ->assertSee('Field mapping')
+        ->assertSee('indicator_code')
+        ->assertSee('Retire pipeline');
+
+    Livewire::actingAs($administrator)
+        ->test('pages::administration.ingestion-pipelines.index')
+        ->call('openRetireModal', $pipeline->id)
+        ->set('retirementReason', 'Replaced by the 3.0.0 source contract.')
+        ->call('retirePipeline')
+        ->assertHasNoErrors()
+        ->assertSee('Pipeline retired');
+
+    expect($pipeline->refresh()->status)->toBe(SourceIngestionPipelineStatus::Retired)
+        ->and($pipeline->retirement_reason)->toBe('Replaced by the 3.0.0 source contract.');
 });
 
 test('the pipeline builder creates a draft from Livewire', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => 'DRAFT',
@@ -449,19 +527,44 @@ test('the pipeline builder creates a draft from Livewire', function () {
         ->call('configureStep', 1)
         ->assertSee('Target geography level')
         ->set('dataSourceId', $grant->data_source_id)
+        ->assertSet('version', 'v1')
         ->set('name', 'IFMIS file pipeline')
         ->set('description', 'Initial file parser pipeline.')
-        ->set('version', '1.0.0')
+        ->set('version', 'v999')
         ->call('createPipeline')
         ->assertHasNoErrors()
         ->assertRedirect(route('administration.ingestion-pipelines', ['created' => '1']));
 
-    expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->exists())->toBeTrue();
+    expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->firstOrFail()->version)->toBe('v1');
     expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->firstOrFail()->steps()->where('adapter_key', 'aggregation')->firstOrFail()->configuration)->toMatchArray(['target_level' => 'national']);
 });
 
+test('pipeline version generation increments independently for each source system', function () {
+    $administrator = User::factory()->administrator()->create();
+    $firstGrant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id, 'status' => 'DRAFT']);
+    $secondGrant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id, 'status' => 'DRAFT']);
+
+    SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $firstGrant->data_source_id,
+        'version' => 'v1',
+    ]);
+    SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $firstGrant->data_source_id,
+        'version' => 'v3',
+    ]);
+
+    $component = Livewire::actingAs($administrator)
+        ->test('pages::administration.ingestion-pipelines.index')
+        ->set('view', 'create')
+        ->set('dataSourceId', $firstGrant->data_source_id)
+        ->assertSet('version', 'v4');
+
+    $component->set('dataSourceId', $secondGrant->data_source_id)
+        ->assertSet('version', 'v1');
+});
+
 test('the pipeline builder edits adapter configuration in a modal draft', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $component = Livewire::actingAs($administrator)
         ->test('pages::administration.ingestion-pipelines.index')
@@ -481,7 +584,7 @@ test('the pipeline builder edits adapter configuration in a modal draft', functi
 });
 
 test('the pipeline builder preserves the configured key for JSON adapter fields', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $component = Livewire::actingAs($administrator)
         ->test('pages::administration.ingestion-pipelines.index')

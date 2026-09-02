@@ -6,7 +6,7 @@ use App\Models\User;
 use Livewire\Livewire;
 
 test('provider type management lists seeded types', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/data-provider-types')
@@ -18,7 +18,7 @@ test('provider type management lists seeded types', function () {
 });
 
 test('an administrator can create and archive a provider type', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.data-provider-types.index')

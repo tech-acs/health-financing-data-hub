@@ -8,7 +8,7 @@ use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 test('published release outputs read only the explicit current approved package', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
     $current = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => false, 'version' => 'release-v2']);
 
@@ -19,7 +19,7 @@ test('published release outputs read only the explicit current approved package'
 });
 
 test('release output views and exports are Ethiopia scoped', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)->get('/workspace/release-outputs/published')
         ->assertSuccessful()
@@ -37,13 +37,13 @@ test('release output views and exports are Ethiopia scoped', function () {
 });
 
 test('release output export requires an explicit current approved package', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     expect(fn () => app(ReleaseOutputService::class)->export($user))->toThrow(HttpException::class);
 });
 
 test('release outputs consolidate package states behind one filter', function () {
-    $user = User::factory()->instanceAdministrator()->create();
+    $user = User::factory()->administrator()->create();
 
     Livewire::actingAs($user)
         ->test('pages::analytics.releases.outputs.index')

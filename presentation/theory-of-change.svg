@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420">
+  <rect width="1280" height="420" fill="#f7f8fa"/>
+  <text x="60" y="65" font-family="Arial" font-size="28" font-weight="700" fill="#17202a">From fragmented data to sovereign health investment</text>
+  <g font-family="Arial" font-size="19" text-anchor="middle">
+    <rect x="60" y="145" width="210" height="125" rx="10" fill="#e8f0fe" stroke="#2878c8" stroke-width="2"/><text x="165" y="190" fill="#17202a">Integrated</text><text x="165" y="218" fill="#17202a">health + budget</text><text x="165" y="246" fill="#17202a">data</text>
+    <rect x="355" y="145" width="210" height="125" rx="10" fill="#e8f5e9" stroke="#2e7d55" stroke-width="2"/><text x="460" y="190" fill="#17202a">Health</text><text x="460" y="218" fill="#17202a">Satellite</text><text x="460" y="246" fill="#17202a">Accounts</text>
+    <rect x="650" y="145" width="210" height="125" rx="10" fill="#fff6df" stroke="#bb8614" stroke-width="2"/><text x="755" y="190" fill="#17202a">Policy-relevant</text><text x="755" y="218" fill="#17202a">evidence</text><text x="755" y="246" fill="#17202a">and trade-offs</text>
+    <rect x="945" y="145" width="275" height="125" rx="10" fill="#f2eafa" stroke="#7546a8" stroke-width="2"/><text x="1082" y="190" fill="#17202a">Equitable, resilient</text><text x="1082" y="218" fill="#17202a">health investment</text><text x="1082" y="246" fill="#17202a">and accountability</text>
+  </g>
+  <g stroke="#52606d" stroke-width="3" fill="none"><path d="M275 207h70"/><path d="M565 207h70"/><path d="M860 207h70"/></g>
+  <g fill="#52606d"><path d="M345 207l-12-8v16z"/><path d="M635 207l-12-8v16z"/><path d="M930 207l-12-8v16z"/></g>
+  <text x="640" y="350" font-family="Arial" font-size="18" text-anchor="middle" fill="#52606d">The Hub is the intelligence layer connecting the steps.</text>
+</svg>

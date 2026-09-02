@@ -14,8 +14,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
-test('an instance administrator can create a draft source authorization grant in Livewire', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+test('an administrator can create a draft source authorization grant in Livewire', function () {
+    $administrator = User::factory()->administrator()->create();
     $owner = SourceOwner::factory()->create();
     $dataSource = DataSource::factory()->create(['source_owner_id' => $owner->id]);
     $submitter = User::factory()->create();
@@ -49,7 +49,7 @@ test('an instance administrator can create a draft source authorization grant in
 });
 
 test('a draft grant can be created before its source system has an active pipeline', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $dataSource = DataSource::factory()->create();
 
     $grant = app(SourceAuthorizationGrantService::class)->create($administrator, [
@@ -71,8 +71,8 @@ test('a draft grant can be created before its source system has an active pipeli
 });
 
 test('a source authorization grant follows the governed lifecycle', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
-    $approver = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
+    $approver = User::factory()->administrator()->create();
     RoleAssignment::factory()->create([
         'user_id' => $approver->id,
         'actions' => ['approve:grant'],
@@ -103,7 +103,7 @@ test('a source authorization grant follows the governed lifecycle', function () 
 });
 
 test('a valid grant authorizes the requested operation and revoked grants do not', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $submitter = User::factory()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
@@ -145,7 +145,7 @@ test('a valid grant authorizes the requested operation and revoked grants do not
 });
 
 test('the source authorization workspace is limited to its permission', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants')
@@ -163,7 +163,7 @@ test('the source authorization workspace is limited to its permission', function
 });
 
 test('authorization creation and provider management have separate route-backed workflows', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants')
@@ -190,7 +190,7 @@ test('authorization creation and provider management have separate route-backed 
 });
 
 test('grant creation presents provider as a readonly field', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants/create')
@@ -205,7 +205,7 @@ test('grant creation presents provider as a readonly field', function () {
 });
 
 test('source data and system submenus follow the ingestion lifecycle', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants')
@@ -235,7 +235,7 @@ test('source data and system submenus follow the ingestion lifecycle', function 
 });
 
 test('the system submenus auto-expand for the active section', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/ingestion-pipelines')
@@ -251,7 +251,7 @@ test('the system submenus auto-expand for the active section', function () {
 });
 
 test('parent product menus stay expanded on nested create routes', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/workspace/statistical-accounts/create')
@@ -276,7 +276,7 @@ test('parent product menus stay expanded on nested create routes', function () {
 });
 
 test('data provider management is limited to its permission', function () {
-    $this->actingAs(User::factory()->instanceAdministrator()->create())
+    $this->actingAs(User::factory()->administrator()->create())
         ->get('/administration/data-providers')
         ->assertSuccessful()
         ->assertSee('Add provider');
@@ -287,7 +287,7 @@ test('data provider management is limited to its permission', function () {
 });
 
 test('the grant register filters and paginates results through Livewire URL state', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     SourceAuthorizationGrant::factory()->count(15)->create([
         'status' => SourceAuthorizationGrantStatus::Active,
         'name' => 'Target source supporting entry',
@@ -307,7 +307,7 @@ test('the grant register filters and paginates results through Livewire URL stat
 });
 
 test('status tabs render human-readable labels and counts', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::administration.authorization-grants.index')
@@ -317,7 +317,7 @@ test('status tabs render human-readable labels and counts', function () {
 });
 
 test('grant action links are not double-encoded', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => SourceAuthorizationGrantStatus::Active,
@@ -332,7 +332,7 @@ test('grant action links are not double-encoded', function () {
 });
 
 test('the supersede action renders the supersession modal', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => SourceAuthorizationGrantStatus::Active,
@@ -346,7 +346,7 @@ test('the supersede action renders the supersession modal', function () {
 });
 
 test('supersede executes through the modal form', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
         'status' => SourceAuthorizationGrantStatus::Active,
@@ -368,7 +368,7 @@ test('supersede executes through the modal form', function () {
 });
 
 test('source authorization grant events are immutable', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
     $event = SourceAuthorizationGrantEvent::create([
         'source_authorization_grant_id' => $grant->id,
@@ -385,7 +385,7 @@ test('source authorization grant events are immutable', function () {
 });
 
 test('the grant form uses controlled selections for scope fields', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/administration/authorization-grants/create')
@@ -422,7 +422,7 @@ test('the grant service rejects unauthorized administrators and out of scope gra
         'effective_until' => '2026-12-31',
     ]))->toThrow(AuthorizationException::class);
 
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $outOfScopeOwner = SourceOwner::factory()->create(['country_code' => 'UGA']);
     $outOfScopeGrant = SourceAuthorizationGrant::factory()->create([
         'created_by_user_id' => $administrator->id,
@@ -436,7 +436,7 @@ test('the grant service rejects unauthorized administrators and out of scope gra
 });
 
 test('invalid grant lifecycle transitions throw a domain exception', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
 
     expect(fn () => app(SourceAuthorizationGrantService::class)->activate($grant, $administrator))

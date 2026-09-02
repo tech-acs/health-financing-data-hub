@@ -26,7 +26,7 @@ class ShaAccountPolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review source decisions'))
                 || $user->activeApprovalAssignmentFor('approve:review') !== null
             );
     }
@@ -35,7 +35,7 @@ class ShaAccountPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && ($user->hasPermissionTo('view SHA accounts')
-                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review source decisions'))
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review source decisions'))
                 || $user->activeApprovalAssignmentFor('approve:review') !== null);
     }
 }

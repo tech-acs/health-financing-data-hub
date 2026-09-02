@@ -17,7 +17,7 @@ use Livewire\Livewire;
 
 function shaAnalyst(): User
 {
-    return User::factory()->instanceAdministrator()->create();
+    return User::factory()->administrator()->create();
 }
 
 function shaFactsForAccount(): void

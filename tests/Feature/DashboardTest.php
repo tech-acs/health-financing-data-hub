@@ -95,7 +95,7 @@ test('sidebar explains when no published release exists', function () {
 });
 
 test('sidebar approval inbox remains permission controlled without a badge', function () {
-    $administrator = User::factory()->instanceAdministrator()->create();
+    $administrator = User::factory()->administrator()->create();
     $owner = User::factory()->create();
 
     RoleAssignment::factory()->create([

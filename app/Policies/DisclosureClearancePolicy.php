@@ -67,7 +67,7 @@ class DisclosureClearancePolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review disclosure clearances'))
                 || $user->activeApprovalAssignmentFor('approve:disclosure') !== null
             );
     }
@@ -76,7 +76,7 @@ class DisclosureClearancePolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && ($user->hasPermissionTo('view disclosure clearances')
-                || ($user->hasRole('instance-administrator') && $user->hasPermissionTo('review disclosure clearances'))
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review disclosure clearances'))
                 || $user->activeApprovalAssignmentFor('approve:disclosure') !== null);
     }
 }

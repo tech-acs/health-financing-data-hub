@@ -31,8 +31,8 @@ class RoleDefinitionService
         $currentName = $role->name;
 
         throw_if(
-            $currentName === 'instance-administrator',
-            ValidationException::withMessages(['role' => 'The instance-administrator role cannot be renamed.'])
+            $currentName === 'administrator',
+            ValidationException::withMessages(['role' => 'The administrator role cannot be renamed.'])
         );
 
         $role->update([
@@ -53,7 +53,7 @@ class RoleDefinitionService
     public function delete(Role $role): void
     {
         $blocked = match (true) {
-            in_array($role->name, ['instance-administrator', 'approver'], true) => 'System roles cannot be deleted.',
+            in_array($role->name, ['administrator', 'approver'], true) => 'System roles cannot be deleted.',
             RoleAssignment::query()->where('role', $role->name)->exists() => 'The role has role assignments and cannot be deleted.',
             $role->users()->exists() => 'The role is assigned to a user and cannot be deleted.',
             default => null,

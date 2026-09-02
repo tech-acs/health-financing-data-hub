@@ -5,7 +5,18 @@
         <p class="mt-5 max-w-2xl text-lg leading-8 text-muted">{{ $module['description'] }}</p>
         <div class="mt-10 max-w-2xl rounded-panel border border-border bg-surface p-6">
             <x-ui.badge variant="info">Governed presentation surface</x-ui.badge>
-            <p class="mt-4 text-sm leading-6 text-muted">This module is enabled and ready for its analytical tracer bullet. Published pages will use approved release evidence and preserve the context needed to interpret every result.</p>
+            @if ($evidence->available)
+                <p class="mt-4 text-sm leading-6 text-muted">Featured package(s): <span class="font-semibold text-foreground">{{ collect($evidence->packages)->pluck('version')->join(', ') }}</span>. {{ count($evidence->items) }} eligible output(s) are available for this audience.</p>
+            @else
+                <p class="mt-4 text-sm leading-6 text-muted">{{ $evidence->reason }}</p>
+            @endif
+            @if ($evidence->unavailableReasons !== [])
+                <ul class="mt-4 list-disc space-y-2 pl-5 text-sm text-muted">
+                    @foreach ($evidence->unavailableReasons as $reason)
+                        <li>{{ $reason }}</li>
+                    @endforeach
+                </ul>
+            @endif
         </div>
     </section>
 </x-public-layout>

@@ -35,6 +35,7 @@ class ReleasePackageItem extends Model
         return $this->belongsTo(ShaAccount::class);
     }
 
+    /** @return BelongsTo<DerivedIndicator, $this> */
     public function derivedIndicator(): BelongsTo
     {
         return $this->belongsTo(DerivedIndicator::class);

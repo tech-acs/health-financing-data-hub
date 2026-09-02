@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Enums\PresentationAccessLevel;
+use App\Enums\PresentationModule;
+use App\Models\PresentationModuleFeature;
+use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
@@ -13,13 +16,18 @@ new class extends Component
 
     public array $enabled = [];
 
+    public array $selectedPackageIds = [];
+
     public ?string $message = null;
 
     private PresentationModuleService $moduleService;
 
-    public function boot(PresentationModuleService $moduleService): void
+    private PresentationEvidenceService $evidenceService;
+
+    public function boot(PresentationModuleService $moduleService, PresentationEvidenceService $evidenceService): void
     {
         $this->moduleService = $moduleService;
+        $this->evidenceService = $evidenceService;
     }
 
     public function mount(): void
@@ -32,6 +40,12 @@ new class extends Component
             $setting = $this->moduleService->setting($module);
             $this->accessLevels[$module] = $setting->getRawOriginal('access_level');
             $this->enabled[$module] = $setting->enabled;
+            $this->selectedPackageIds[$module] = PresentationModuleFeature::query()
+                ->where('module', $module)
+                ->orderBy('position')
+                ->pluck('statistical_release_package_id')
+                ->map(fn (int $id): string => (string) $id)
+                ->all();
         }
     }
 
@@ -43,13 +57,17 @@ new class extends Component
             'accessLevels.*' => ['required', 'string', 'in:public,authenticated'],
             'enabled' => ['array'],
             'enabled.*' => ['boolean'],
+            'selectedPackageIds' => ['array'],
+            'selectedPackageIds.*' => ['array'],
+            'selectedPackageIds.*.*' => ['integer'],
         ]);
 
         $changes = [];
         foreach ($this->moduleService->definitions() as $module => $definition) {
             $changes[$module] = ['enabled' => (bool) ($this->enabled[$module] ?? false), 'access_level' => $this->accessLevels[$module] ?? PresentationAccessLevel::Public->value];
         }
-        $this->moduleService->update(auth()->user(), $changes);
+        $selections = collect($this->selectedPackageIds)->map(fn (array $packageIds): array => array_map('intval', $packageIds))->all();
+        $this->evidenceService->save(auth()->user(), $changes, $selections);
         $this->message = 'Presentation module access saved.';
     }
 
@@ -57,6 +75,12 @@ new class extends Component
     public function definitions(): array
     {
         return $this->moduleService->definitions();
+    }
+
+    #[Computed]
+    public function eligiblePackages(): array
+    {
+        return $this->evidenceService->eligiblePackages()->all();
     }
 
     public function render(): mixed
@@ -88,6 +112,25 @@ new class extends Component
                 </fieldset>
             @endforeach
         </form>
+    </x-ui.panel>
+    <x-ui.panel title="Featured release packages" description="Only approved, current packages from the configured country are available. A package can be featured in more than one module.">
+        <div class="space-y-6">
+            @forelse ($this->eligiblePackages as $package)
+                <div class="rounded-md border border-border p-4">
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                        <h2 class="text-sm font-semibold text-foreground">{{ $package->version }}</h2>
+                        <span class="text-xs text-muted">{{ $package->reference_period }} · {{ $package->scope['geography'] ?? 'national' }}</span>
+                    </div>
+                    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                        @foreach ($this->definitions as $module => $definition)
+                            <x-ui.checkbox label="{{ $definition['label'] }}" value="{{ $package->id }}" wire:model="selectedPackageIds.{{ $module }}" />
+                        @endforeach
+                    </div>
+                </div>
+            @empty
+                <x-ui.empty-state title="No eligible release packages" description="Approve and mark a statistical release package current before featuring it." icon="releases" />
+            @endforelse
+        </div>
     </x-ui.panel>
     <x-ui.alert variant="info" title="Governance boundary">Changing access does not alter approved health financing evidence. Every presentation route and download applies the same access decision, country scope, release eligibility, and disclosure rules.</x-ui.alert>
 </div>

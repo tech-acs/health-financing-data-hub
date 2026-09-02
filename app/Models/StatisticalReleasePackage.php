@@ -49,6 +49,11 @@ class StatisticalReleasePackage extends Model
         return $this->hasMany(ReleasePackageItem::class);
     }
 
+    public function features(): HasMany
+    {
+        return $this->hasMany(PresentationModuleFeature::class);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_user_id');

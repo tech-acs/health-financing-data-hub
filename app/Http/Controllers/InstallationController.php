@@ -7,12 +7,14 @@ use App\Models\ApplicationInstance;
 use App\Models\User;
 use App\Services\CountryCatalog;
 use App\Services\InstanceContext;
+use App\Services\PresentationModuleService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Database\Seeders\DataSourceSeeder;
 use Database\Seeders\DomainConceptSeeder;
 use Database\Seeders\GeographySeeder;
 use Database\Seeders\IchaCodeListSeeder;
 use Database\Seeders\IndicatorContractPresetSeeder;
+use Database\Seeders\PresentationModuleSeeder;
 use Database\Seeders\ReportingPeriodSeeder;
 use Database\Seeders\SourceIngestionPipelineSeeder;
 use Database\Seeders\SourceOwnerTypeSeeder;
@@ -34,6 +36,8 @@ class InstallationController extends Controller
         private readonly ReportingPeriodSeeder $reportingPeriodSeeder,
         private readonly IndicatorContractPresetSeeder $indicatorPresetSeeder,
         private readonly SourceIngestionPipelineSeeder $pipelineSeeder,
+        private readonly PresentationModuleSeeder $presentationModuleSeeder,
+        private readonly PresentationModuleService $presentationModuleService,
     ) {}
 
     public function create(): View|RedirectResponse
@@ -78,7 +82,7 @@ class InstallationController extends Controller
                 'country_code' => $countryCode,
                 'email_verified_at' => now(),
             ]);
-            $administrator->assignRole('instance-administrator');
+            $administrator->assignRole('administrator');
             $this->pipelineSeeder->run($administrator);
 
             return $instance;
@@ -100,5 +104,6 @@ class InstallationController extends Controller
         $this->reportingPeriodSeeder->run();
         $this->geographySeeder->run();
         $this->indicatorPresetSeeder->run();
+        $this->presentationModuleSeeder->run($this->presentationModuleService);
     }
 }

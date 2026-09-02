@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PresentationModule;
 use App\Http\Controllers\InstallationController;
 use App\Http\Middleware\EnsureCountryScope;
 use App\Http\Middleware\EnsureInstanceConfigured;
@@ -20,11 +21,28 @@ use App\Models\SourceOwner;
 use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
+use App\Services\PresentationModuleService;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/setup', [InstallationController::class, 'create'])->name('installation.create');
 Route::post('/setup', [InstallationController::class, 'store'])->name('installation.store');
 Route::view('/', 'welcome')->middleware(EnsureInstanceConfigured::class);
+
+Route::get('/policy-dashboard', function (PresentationModuleService $service) {
+    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::ExecutivePolicyDashboard->value]]);
+})->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.dashboard');
+
+Route::get('/matrices', function (PresentationModuleService $service) {
+    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::MatrixTables->value]]);
+})->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
+
+Route::get('/data-explorer', function (PresentationModuleService $service) {
+    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::IndicatorExplorer->value]]);
+})->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer');
+
+Route::get('/reports', function (PresentationModuleService $service) {
+    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::NationalReports->value]]);
+})->middleware([EnsureInstanceConfigured::class, 'presentation.module:national-reports'])->name('presentation.reports');
 
 Route::middleware([
     EnsureInstanceConfigured::class,
@@ -157,6 +175,10 @@ Route::middleware([
         ->can('manage roles')
         ->name('administration.roles');
 
+    Route::livewire('/administration/presentation-modules', 'pages::administration.presentation-modules.index')
+        ->can('manage presentation modules')
+        ->name('administration.presentation-modules');
+
     Route::livewire('/administration/roles/assign', 'pages::governance.access.roles.index')
         ->can('manage roles')
         ->name('administration.roles.assign');
@@ -204,5 +226,9 @@ Route::middleware([
     Route::livewire('/administration/ingestion-pipelines/create', 'pages::administration.ingestion-pipelines.index')
         ->can('create', SourceIngestionPipeline::class)
         ->name('administration.ingestion-pipelines.create');
+
+    Route::livewire('/administration/ingestion-pipelines/{pipeline}', 'pages::administration.ingestion-pipelines.index')
+        ->can('view', 'pipeline')
+        ->name('administration.ingestion-pipelines.show');
 
 });

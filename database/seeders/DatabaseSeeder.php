@@ -32,13 +32,18 @@ class DatabaseSeeder extends Seeder
 
         $this->call([
             ApplicationRolesAndPermissionsSeeder::class,
+            PresentationModuleSeeder::class,
             SourceOwnerTypeSeeder::class,
             DataSourceSeeder::class,
             ReportingPeriodSeeder::class,
             DomainConceptSeeder::class,
             GeographySeeder::class,
             IchaCodeListSeeder::class,
+            ReferenceInputSeeder::class,
             IndicatorContractPresetSeeder::class,
+
+            DataSourceSeeder::class,
+            ReferenceInputSeeder::class,
         ]);
     }
 }

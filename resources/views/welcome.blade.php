@@ -16,19 +16,24 @@
                     <a href="{{ url('/') }}" class="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Health Financing Data Hub home">
                         <x-application-logo />
                     </a>
-                    <nav class="hidden items-center gap-7 text-sm text-muted lg:flex" aria-label="Landing page navigation">
-                        <a href="#capabilities" class="rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Capabilities</a>
-                        <a href="#workflow" class="rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Workflow</a>
-                        <a href="#governance" class="rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Governance</a>
-                    </nav>
+                    <div class="hidden items-center gap-5 lg:flex">
+                        <a href="#capabilities" class="rounded-md text-sm text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Capabilities</a>
+                        <x-layout.public-navigation />
+                    </div>
                     <div class="flex items-center gap-3">
                         @auth
                             <x-ui.button href="{{ route('dashboard') }}" size="sm">Open workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>
                         @else
-                            <a href="{{ route('login') }}" class="inline-flex min-h-10 items-center justify-center rounded-md px-3 text-sm font-semibold text-primary-strong underline-offset-4 hover:bg-primary-soft hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Sign in</a>
+                            <a href="{{ route('login') }}" class="inline-flex min-h-10 items-center justify-center rounded-md px-3 text-sm font-semibold text-primary-strong underline-offset-4 hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Sign in</a>
                         @endauth
                     </div>
                 </div>
+                @php($publicModules = app(\App\Services\PresentationModuleService::class)->navigation(auth()->user()))
+                <nav class="flex gap-2 overflow-x-auto border-t border-border px-5 py-3 text-sm text-muted lg:hidden" aria-label="Landing page module navigation">
+                    @foreach ($publicModules as $module)
+                        <a href="{{ route($module['route']) }}" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ $module['label'] }}</a>
+                    @endforeach
+                </nav>
             </header>
 
             <main>

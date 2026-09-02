@@ -14,7 +14,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
      */
     public function run(): void
     {
-        $instanceAdministratorPermissions = [
+        $administratorPermissions = [
             'manage roles',
             'view approval inbox',
             'view governance audit',
@@ -52,6 +52,11 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'create simulator runs',
             'cancel simulator runs',
             'view modeled results',
+            'view executive policy dashboard',
+            'view matrix tables',
+            'view indicator explorer',
+            'view national reports',
+            'manage presentation modules',
         ];
 
         $approverPermissions = [
@@ -78,15 +83,19 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'review disclosure clearances',
             'view release outputs',
             'export release outputs',
+            'view executive policy dashboard',
+            'view matrix tables',
+            'view indicator explorer',
+            'view national reports',
         ];
 
-        foreach (array_unique([...$instanceAdministratorPermissions, ...$approverPermissions]) as $permission) {
+        foreach (array_unique([...$administratorPermissions, ...$approverPermissions]) as $permission) {
             Permission::findOrCreate($permission, 'web');
         }
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        Role::findOrCreate('instance-administrator', 'web')->syncPermissions($instanceAdministratorPermissions);
+        Role::findOrCreate('administrator', 'web')->syncPermissions($administratorPermissions);
         Role::findOrCreate('approver', 'web')->syncPermissions($approverPermissions);
     }
 }

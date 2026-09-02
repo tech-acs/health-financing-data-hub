@@ -21,6 +21,7 @@ use App\Models\SourceOwner;
 use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
+use App\Services\MatrixTableService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use Illuminate\Support\Facades\Route;
@@ -33,9 +34,8 @@ Route::get('/policy-dashboard', function (PresentationModuleService $service, Pr
     return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::ExecutivePolicyDashboard->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::ExecutivePolicyDashboard)]);
 })->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.dashboard');
 
-Route::get('/matrices', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
-    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::MatrixTables->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::MatrixTables)]);
-})->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
+Route::livewire('/matrices', 'pages::presentation.matrices.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
+Route::get('/matrices/export', fn (MatrixTableService $service) => $service->export(request()->user()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices.export');
 
 Route::get('/data-explorer', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
     return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::IndicatorExplorer->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::IndicatorExplorer)]);

@@ -1,0 +1,88 @@
+<?php
+
+use App\Services\MatrixTableService;
+use Livewire\Attributes\Computed;
+use Livewire\Component;
+
+new class extends Component
+{
+    public ?string $selectedHc = null;
+    public ?string $selectedHp = null;
+    public ?array $audit = null;
+    private MatrixTableService $matrixService;
+
+    public function boot(MatrixTableService $matrixService): void
+    {
+        $this->matrixService = $matrixService;
+    }
+
+    public function selectCell(string $hc, string $hp): void
+    {
+        $this->selectedHc = $hc;
+        $this->selectedHp = $hp;
+        $this->audit = auth()->user()?->can('view matrix audit lineage')
+            ? $this->matrixService->audit(auth()->user(), $hc, $hp)
+            : null;
+    }
+
+    public function closeCell(): void
+    {
+        $this->selectedHc = null;
+        $this->selectedHp = null;
+        $this->audit = null;
+    }
+
+    #[Computed]
+    public function grid(): \App\Services\MatrixGridResult
+    {
+        return $this->matrixService->grid(auth()->user());
+    }
+};
+?>
+
+<x-public-layout>
+    <section class="mx-auto max-w-7xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
+        <div>
+            <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Last Mile / Analytics &amp; Publication</p>
+            <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                    <h1 class="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">Interactive Matrix Tables</h1>
+                    <p class="mt-4 max-w-2xl text-lg leading-8 text-muted">HC by HP expenditure in local currency from the selected governed release package.</p>
+                </div>
+                <x-ui.button :href="route('presentation.matrices.export')" variant="secondary"><x-ui.icon name="download" size="4" /> Export CSV</x-ui.button>
+            </div>
+        </div>
+        @php($matrixReason = $this->grid->reason ?? 'No eligible evidence is available.')
+        @if (! $this->grid->available)
+            <x-ui.empty-state title="Matrix evidence is unavailable" :description="$matrixReason" icon="releases" />
+        @else
+            <x-ui.panel title="HC by HP" :description="'Release '.$this->grid->package?->version.' · Values are shown in local currency.'">
+                <div class="overflow-x-auto rounded-md border border-border" tabindex="0" aria-label="HC by HP matrix table. Use the buttons to inspect a cell.">
+                    <table class="min-w-[42rem] divide-y divide-border text-left">
+                        <thead class="bg-surface-muted"><tr><th scope="col" class="sticky left-0 z-10 min-w-48 border-r border-border bg-surface-muted px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Health care function</th>@foreach ($this->grid->columns as $hp)<th scope="col" class="min-w-36 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">{{ $hp }}</th>@endforeach</tr></thead>
+                        <tbody class="divide-y divide-border">
+                            @foreach ($this->grid->rows as $row)
+                                <tr><th scope="row" class="sticky left-0 z-[1] border-r border-border bg-surface px-4 py-3 text-sm font-medium text-foreground" style="padding-left: {{ 1 + (($row['level'] ?? 1) - 1) * 0.75 }}rem">{{ $row['label'] }}</th>
+                                    @foreach ($this->grid->columns as $hp)
+                                        @php($cell = $this->grid->cells[$row['code']][$hp] ?? null)
+                                        <td class="px-4 py-3 text-sm">@if ($cell)<button type="button" wire:click="selectCell('{{ $row['code'] }}', '{{ $hp }}')" class="w-full rounded-md px-2 py-1 text-left text-foreground underline-offset-4 hover:bg-primary-soft hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Inspect {{ $row['code'] }} by {{ $hp }} value"><span class="font-medium">{{ number_format($cell['value'], 2) }}</span><span class="mt-1 block text-xs text-muted">{{ $cell['value_type'] }} · {{ $cell['coverage'] }}</span></button>@else<span class="text-xs text-muted">Unavailable</span>@endif</td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </x-ui.panel>
+        @endif
+    </section>
+    @if ($selectedHc !== null && $selectedHp !== null)
+        <div class="fixed inset-0 z-50 flex items-end justify-center bg-foreground/30 p-0 sm:items-center sm:p-6" role="presentation">
+            <section class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-panel border border-border bg-surface p-6 shadow-panel sm:rounded-panel" role="dialog" aria-modal="true" aria-labelledby="matrix-cell-title" tabindex="-1" wire:keydown.escape="closeCell">
+                <div class="flex items-start justify-between gap-4"><div><p class="text-xs font-bold uppercase tracking-wider text-primary">Cell audit</p><h2 id="matrix-cell-title" class="mt-2 text-xl font-semibold text-foreground">{{ $selectedHc }} by {{ $selectedHp }}</h2></div><x-ui.icon-button icon="x" label="Close cell audit" wire:click="closeCell" /></div>
+                @php($selectedCell = $this->grid->cells[$selectedHc][$selectedHp] ?? null)
+                @if ($selectedCell)<dl class="mt-6 grid gap-4 text-sm sm:grid-cols-2"><div><dt class="text-muted">Value</dt><dd class="mt-1 font-semibold text-foreground">{{ number_format($selectedCell['value'], 2) }} {{ $selectedCell['unit'] }}</dd></div><div><dt class="text-muted">Value type</dt><dd class="mt-1 font-semibold text-foreground">{{ $selectedCell['value_type'] }}</dd></div><div><dt class="text-muted">Coverage</dt><dd class="mt-1 font-semibold text-foreground">{{ $selectedCell['coverage'] }}</dd></div><div><dt class="text-muted">Release</dt><dd class="mt-1 font-semibold text-foreground">{{ $this->grid->package?->version }}</dd></div></dl>@endif
+                @if ($audit)<div class="mt-6 space-y-4 border-t border-border pt-5 text-sm"><h3 class="font-semibold text-foreground">Authenticated lineage</h3><p class="text-muted">{{ count($audit['canonical_facts']) }} canonical fact(s), {{ count($audit['source_decisions']) }} source decision(s), and {{ count($audit['balancing_adjustments']) }} approved balancing adjustment(s).</p><dl class="space-y-3"><div><dt class="font-medium text-foreground">Limitations</dt><dd class="mt-1 whitespace-pre-wrap text-muted">{{ json_encode($audit['limitations'], JSON_PRETTY_PRINT) }}</dd></div><div><dt class="font-medium text-foreground">Canonical facts</dt><dd class="mt-1 whitespace-pre-wrap text-muted">{{ json_encode($audit['canonical_facts'], JSON_PRETTY_PRINT) }}</dd></div><div><dt class="font-medium text-foreground">Source decisions</dt><dd class="mt-1 whitespace-pre-wrap text-muted">{{ json_encode($audit['source_decisions'], JSON_PRETTY_PRINT) }}</dd></div><div><dt class="font-medium text-foreground">Balancing adjustments</dt><dd class="mt-1 whitespace-pre-wrap text-muted">{{ json_encode($audit['balancing_adjustments'], JSON_PRETTY_PRINT) }}</dd></div></dl></div>@else<p class="mt-6 border-t border-border pt-5 text-sm text-muted">This aggregate includes cleared release provenance. Source-level lineage is restricted to authorized authenticated auditors.</p>@endif
+            </section>
+        </div>
+    @endif
+</x-public-layout>

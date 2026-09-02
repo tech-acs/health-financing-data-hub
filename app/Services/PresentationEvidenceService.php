@@ -127,9 +127,12 @@ class PresentationEvidenceService
                     continue;
                 }
                 if ($audience === 'public' && $item->output_type === 'sha_account') {
-                    $reasons[] = 'Source-level evidence is not available through public presentation modules.';
+                    $clearance = DisclosureClearance::query()->where('statistical_release_package_id', $package->id)->where('output_type', 'sha_account')->where('output_id', $item->sha_account_id)->where('audience', 'public')->latest('reviewed_at')->first();
+                    if ($moduleValue !== PresentationModule::MatrixTables->value || $clearance === null || $clearance->getRawOriginal('decision') !== DisclosureClearanceDecision::Cleared->value || ($clearance->getRawOriginal('re_review_at') !== null && Carbon::parse((string) $clearance->getRawOriginal('re_review_at'))->isPast())) {
+                        $reasons[] = 'Source-level evidence is not available through public presentation modules.';
 
-                    continue;
+                        continue;
+                    }
                 }
                 if ($item->output_type === 'derived_indicator' && $item->derivedIndicator?->is_restricted) {
                     $clearance = DisclosureClearance::query()->where('statistical_release_package_id', $package->id)->where('output_type', 'derived_indicator')->where('output_id', $item->derived_indicator_id)->where('audience', $audience)->latest('reviewed_at')->first();

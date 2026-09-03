@@ -16,6 +16,7 @@ use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\PolicyComparisonService;
 use App\Services\PolicyDashboardService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -56,6 +57,13 @@ test('the policy dashboard does not imply zero when governed evidence is missing
     expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeFalse();
 });
 
+test('the policy dashboard falls back to a release reference period', function () {
+    [$administrator, $package] = policyDashboardFixture();
+    DB::table('statistical_release_packages')->where('id', $package->id)->update(['reference_periods' => json_encode([]), 'reference_period' => '2024']);
+
+    expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeTrue();
+});
+
 test('the policy flow exposes exact paths, shares, release identity, and incomplete rows', function () {
     [$administrator, $package] = policyDashboardFixture();
     ShaAccountRow::factory()->create(['sha_account_id' => ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id'), 'fs' => null, 'hf' => 'HF.2', 'hp' => 'HP.2', 'hc' => 'HC.2', 'expenditure_type' => 'CURRENT', 'value' => 40]);
@@ -69,6 +77,26 @@ test('the policy flow exposes exact paths, shares, release identity, and incompl
         ->and($result->rows[0]['share'])->toBe('100.00')
         ->and($result->incompleteFlows)->toBe(1)
         ->and($result->incompleteFlowDetails[0]['fs'])->toBeNull();
+});
+
+test('focused policy flow shares use the focused denominator', function () {
+    [$administrator] = policyDashboardFixture();
+    $accountId = ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id');
+    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'fs' => 'FS.2', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+
+    $result = app(PolicyDashboardService::class)->flow($administrator, 'FS.1');
+
+    expect($result->rows[0]['share'])->toBe('100.00');
+});
+
+test('policy flow rounds fractional shares instead of failing', function () {
+    [$administrator] = policyDashboardFixture();
+    $accountId = ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id');
+    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'fs' => 'FS.2', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+
+    $result = app(PolicyDashboardService::class)->flow($administrator);
+
+    expect($result->rows[0]['share'])->toBe('71.43');
 });
 
 test('the policy flow page provides an equivalent accessible table', function () {

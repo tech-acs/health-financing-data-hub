@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ShaAccountStatus;
 use App\Enums\ShaReconciliationStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\GhedExportProfile;
@@ -83,7 +84,7 @@ class GhedSubmissionPackageService
         }
         $releaseItem = ReleasePackageItem::query()->where('statistical_release_package_id', $release->id)->where('output_type', 'sha_account')->where('sha_account_id', $profile->sha_account_id)->first();
         $account = ShaAccount::query()->find($profile->sha_account_id);
-        if ($releaseItem === null || $account === null || $releaseItem->output_version !== $account->version) {
+        if ($releaseItem === null || $account === null || $account->country_code !== config('health_financing.instance.country_code') || $account->getRawOriginal('status') !== ShaAccountStatus::Approved->value || $releaseItem->output_version !== $account->version) {
             $errors[] = 'The selected SHA account is not pinned to the selected release version.';
         }
         foreach ($release->reference_periods ?: [$release->reference_period] as $period) {
@@ -160,7 +161,7 @@ class GhedSubmissionPackageService
     private function activeProfile(?int $profileId): GhedExportProfile
     {
         $query = GhedExportProfile::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE');
-        $profile = $profileId === null ? $query->latest('activated_at')->first() : $query->find($profileId);
+        $profile = $profileId === null ? $query->latest('activated_at')->first() : $query->whereKey($profileId)->first();
         abort_unless($profile !== null, 404, 'No active GHED export profile is available.');
 
         return $profile;
@@ -223,6 +224,7 @@ class GhedSubmissionPackageService
         $manifest = ['release' => ['id' => $release->id, 'version' => $release->version, 'manifest' => $release->dependency_manifest], 'profile' => ['id' => $profile->id, 'version' => $profile->version], 'files' => [$populatedName, $sourceName, 'mapping-report.json', 'release-metadata.json', 'profile-metadata.json', 'manifest.json'], 'limitations' => $release->limitations ?? []];
         $files = [$populatedName => $populatedContents, $sourceName => $sourceContents, 'mapping-report.json' => json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'release-metadata.json' => json_encode($release->only(['id', 'package_id', 'version', 'reference_period', 'reference_periods', 'scope', 'dependency_manifest', 'quality_assessment', 'limitations']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'profile-metadata.json' => json_encode($profile->only(['profile_id', 'name', 'version', 'source', 'edition', 'effective_from', 'effective_until']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)];
         $manifest['checksums'] = array_map(fn (string $contents): string => hash('sha256', $contents), $files);
+        $manifest['manifest_checksum'] = hash('sha256', json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
         $files['manifest.json'] = json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
 
         return $files;

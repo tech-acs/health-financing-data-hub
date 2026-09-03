@@ -226,6 +226,7 @@ class SourceAuthorizationGrantService
                 $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
             })
             ->with('sourceOwner')
+            ->lockForUpdate()
             ->first();
 
         $concepts = $grant?->getAttribute('concepts');

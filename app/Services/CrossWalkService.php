@@ -333,9 +333,19 @@ class CrossWalkService
 
         $splitRatio = (float) $rule->split_ratio;
 
-        return DB::transaction(function () use ($row, $rule, $source, $decision, $splitRatio): CanonicalShaFact {
+        return DB::transaction(function () use ($row, $rule, $source, $decision, $splitRatio, $reviewer): CanonicalShaFact {
             $lockedRow = SourceRow::query()->lockForUpdate()->findOrFail($row->id);
-            if (CanonicalShaFact::query()->where('source_row_id', $lockedRow->id)->where('mapping_rule_id', $rule->id)->exists()) {
+            $lockedRule = SourceMappingRule::query()->lockForUpdate()->findOrFail($rule->id);
+            if ($lockedRule->getRawOriginal('status') !== SourceMappingRuleStatus::Approved->value) {
+                throw ValidationException::withMessages(['mapping' => 'The mapping rule is no longer approved.']);
+            }
+            $this->grantService->authorizeForTransformation($reviewer, [
+                'grant_id' => $source->source_authorization_grant_id,
+                'concept' => $lockedRow->concept,
+                'period' => $lockedRow->period,
+                'geography' => $lockedRow->geography,
+            ]);
+            if (CanonicalShaFact::query()->where('source_row_id', $lockedRow->id)->where('mapping_rule_id', $lockedRule->id)->exists()) {
                 throw ValidationException::withMessages(['mapping' => 'This mapping rule has already been applied to the source row.']);
             }
             $existingRatio = (float) CanonicalShaFact::query()->where('source_row_id', $lockedRow->id)->sum('split_ratio');
@@ -347,23 +357,23 @@ class CrossWalkService
                 'fact_id' => (string) Str::uuid(),
                 'source_row_id' => $lockedRow->id,
                 'staged_source_id' => $source->id,
-                'mapping_rule_id' => $rule->id,
+                'mapping_rule_id' => $lockedRule->id,
                 'country_code' => $lockedRow->country_code,
                 'period' => $lockedRow->period,
                 'geography' => $lockedRow->geography,
                 'fact_type' => $splitRatio < 1 ? CanonicalShaFactType::Apportioned : CanonicalShaFactType::Observed,
                 'value' => (float) $lockedRow->value * $splitRatio,
                 'unit' => $lockedRow->unit,
-                'icha_dimensions' => $rule->icha_dimensions,
-                'expenditure_type' => $rule->expenditure_type,
+                'icha_dimensions' => $lockedRule->icha_dimensions,
+                'expenditure_type' => $lockedRule->expenditure_type,
                 'split_ratio' => $splitRatio,
-                'split_basis' => $rule->split_basis,
+                'split_basis' => $lockedRule->split_basis,
                 'lineage' => [
                     'source_row_id' => $lockedRow->source_row_id,
                     'staged_source_id' => $source->staged_source_id,
                     'source_checksum' => $source->checksum,
-                    'mapping_rule_id' => $rule->rule_id,
-                    'mapping_rule_version' => $rule->version,
+                    'mapping_rule_id' => $lockedRule->rule_id,
+                    'mapping_rule_version' => $lockedRule->version,
                     'source_decision_id' => $decision->decision_id,
                     'split_ratio' => $splitRatio,
                 ],

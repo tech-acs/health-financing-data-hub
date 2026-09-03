@@ -11,6 +11,7 @@ use App\Models\ReleasePackageItem;
 use App\Models\ShaAccountRow;
 use App\Models\User;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -49,10 +50,11 @@ class PolicyDashboardService
             }
         }
         $accountIds = $items->filter(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
-        $rows = ShaAccountRow::query()->with('account')->whereIn('sha_account_id', $accountIds)->whereHas('account', function ($query) use ($package): void {
+        $referencePeriods = $package->reference_periods ?: [$package->reference_period];
+        $rows = ShaAccountRow::query()->with('account')->whereIn('sha_account_id', $accountIds)->whereHas('account', function ($query) use ($referencePeriods): void {
             $query->where('country_code', config('health_financing.instance.country_code'))
                 ->where('status', ShaAccountStatus::Approved)
-                ->whereIn('period', $package->reference_periods ?? []);
+                ->whereIn('period', $referencePeriods);
         })->get();
         if (! $indicator instanceof DerivedIndicator || $rows->isEmpty()) {
             return new PolicyDashboardResult(false, 'The release does not contain the outputs required for the policy dashboard.', $package, [], [], [], [], [], ['The OOP/CHE indicator and SHA flow outputs are not both available.']);
@@ -151,7 +153,6 @@ class PolicyDashboardService
         if (! $dashboard->available) {
             return new PolicyFlowResult(false, $dashboard->reason, $dashboard->release, [], $dashboard->incompleteFlows, $dashboard->incompleteFlowDetails);
         }
-        $total = BigDecimal::zero();
         $rows = [];
         foreach ($dashboard->fundFlow as $fs => $hfs) {
             foreach ($hfs as $hf => $hps) {
@@ -159,14 +160,14 @@ class PolicyDashboardService
                     foreach ($hcs as $hc => $value) {
                         $path = implode(' > ', [$fs, $hf, $hp, $hc]);
                         $rows[] = ['path' => $path, 'fs' => $fs, 'hf' => $hf, 'hp' => $hp, 'hc' => $hc, 'value' => $value];
-                        $total = $total->plus(BigDecimal::of((string) $value));
                     }
                 }
             }
         }
         $rows = array_values(array_filter($rows, fn (array $row): bool => $focus === null || $focus === '' || str_contains($row['path'], $focus)));
+        $total = collect($rows)->reduce(fn (BigDecimal $total, array $row): BigDecimal => $total->plus(BigDecimal::of((string) $row['value'])), BigDecimal::zero());
         foreach ($rows as &$row) {
-            $row['share'] = $total->isZero() ? '0.00' : BigDecimal::of((string) $row['value'])->dividedBy($total, 8)->multipliedBy('100')->toScale(2)->__toString();
+            $row['share'] = $total->isZero() ? '0.00' : BigDecimal::of((string) $row['value'])->dividedBy($total, 8, RoundingMode::HalfUp)->multipliedBy('100')->toScale(2, RoundingMode::HalfUp)->__toString();
         }
 
         return new PolicyFlowResult(true, null, $dashboard->release, $rows, $dashboard->incompleteFlows, $dashboard->incompleteFlowDetails);

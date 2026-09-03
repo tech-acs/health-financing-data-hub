@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\GhedExportProfileService;
 use App\Services\GhedSubmissionPackageService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -41,8 +42,31 @@ test('generation creates a reproducible ZIP with metadata, mapping report, and c
     expect($zip->getFromName('ghed-questionnaire.csv'))->toContain('A1,125')
         ->and($zip->getFromName('source-questionnaire.csv'))->toContain('A1')
         ->and($zip->getFromName('mapping-report.json'))->toContain('released_sha_value')
-        ->and($zip->getFromName('manifest.json'))->toContain('release-ghed-v1');
+        ->and($zip->getFromName('manifest.json'))->toContain('release-ghed-v1')
+        ->and($zip->getFromName('manifest.json'))->toContain('manifest_checksum');
+    $manifest = json_decode($zip->getFromName('manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+    $manifestChecksum = $manifest['manifest_checksum'];
+    unset($manifest['manifest_checksum']);
+    expect($manifestChecksum)->toBe(hash('sha256', json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)));
     $zip->close();
+});
+
+test('generation rejects an explicitly selected inactive profile', function () {
+    Storage::fake('local');
+    [$administrator, $package, $profile] = ghedSubmissionFixture();
+    DB::table('ghed_export_profiles')->where('id', $profile->id)->update(['status' => 'RETIRED']);
+
+    expect(fn () => app(GhedSubmissionPackageService::class)->generate($administrator, $profile->id, $package->id))
+        ->toThrow(HttpException::class);
+});
+
+test('generation rejects a SHA account that is no longer approved', function () {
+    Storage::fake('local');
+    [$administrator, $package, $profile] = ghedSubmissionFixture();
+    DB::table('sha_accounts')->where('id', $profile->sha_account_id)->update(['status' => 'DRAFT']);
+
+    expect(fn () => app(GhedSubmissionPackageService::class)->generate($administrator, $profile->id, $package->id))
+        ->toThrow(ValidationException::class);
 });
 
 test('repeated generation from the same release and profile is reproducible', function () {

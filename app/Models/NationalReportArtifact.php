@@ -15,7 +15,7 @@ class NationalReportArtifact extends Model
 
     use HasInstanceScope;
 
-    protected $fillable = ['report_id', 'country_code', 'statistical_release_package_id', 'release_manifest', 'template_version', 'checksum', 'created_by_user_id', 'status', 'storage_identity', 'failure_reason', 'generated_at'];
+    protected $fillable = ['report_id', 'country_code', 'statistical_release_package_id', 'national_report_template_id', 'release_manifest', 'template_version', 'template_snapshot', 'checksum', 'created_by_user_id', 'status', 'storage_identity', 'failure_reason', 'generated_at'];
 
     protected static function booted(): void
     {
@@ -25,12 +25,17 @@ class NationalReportArtifact extends Model
 
     protected function casts(): array
     {
-        return ['release_manifest' => 'array', 'generated_at' => 'datetime'];
+        return ['release_manifest' => 'array', 'template_snapshot' => 'array', 'generated_at' => 'datetime'];
     }
 
     public function package(): BelongsTo
     {
         return $this->belongsTo(StatisticalReleasePackage::class, 'statistical_release_package_id');
+    }
+
+    public function template(): BelongsTo
+    {
+        return $this->belongsTo(NationalReportTemplate::class, 'national_report_template_id');
     }
 
     public function creator(): BelongsTo

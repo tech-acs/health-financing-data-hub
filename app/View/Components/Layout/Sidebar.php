@@ -134,6 +134,7 @@ class Sidebar extends Component
             ]),
             $this->group('Presentation & dissemination', 'system-presentation', 'releases', [
                 $this->child('Module access', 'administration.presentation-modules', visible: $this->canManagePresentationModules),
+                $this->child('Report templates', 'administration.report-templates', visible: Gate::allows('manage national report templates')),
             ]),
         ], fn (array $group): bool => $group['children'] !== []));
     }

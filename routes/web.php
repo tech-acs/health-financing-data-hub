@@ -11,6 +11,7 @@ use App\Models\DomainConcept;
 use App\Models\Geography;
 use App\Models\IndicatorContract;
 use App\Models\NationalReportArtifact;
+use App\Models\NationalReportTemplate;
 use App\Models\ReportingPeriod;
 use App\Models\ShaAccount;
 use App\Models\SimulatorRun;
@@ -187,6 +188,17 @@ Route::middleware([
     Route::livewire('/administration/presentation-modules', 'pages::administration.presentation-modules.index')
         ->can('manage presentation modules')
         ->name('administration.presentation-modules');
+
+    Route::livewire('/administration/report-templates', 'pages::administration.report-templates.index')
+        ->can('manage national report templates')
+        ->name('administration.report-templates');
+    Route::get('/administration/report-templates/{template}/preview', fn (NationalReportService $service, NationalReportTemplate $template) => $service->preview(request()->user(), $template))
+        ->can('manage national report templates')
+        ->name('administration.report-templates.preview');
+
+    Route::livewire('/administration/sdmx-mapping-profiles', 'pages::administration.sdmx-mapping-profiles.index')
+        ->can('manage sdmx mapping profiles')
+        ->name('administration.sdmx-mapping-profiles');
 
     Route::livewire('/administration/roles/assign', 'pages::governance.access.roles.index')
         ->can('manage roles')

@@ -58,8 +58,10 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'save indicator explorer queries',
             'view national reports',
             'manage presentation modules',
+            'manage sdmx mapping profiles',
             'view matrix audit lineage',
             'generate national reports',
+            'manage national report templates',
         ];
 
         $approverPermissions = [

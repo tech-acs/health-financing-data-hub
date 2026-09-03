@@ -14,6 +14,7 @@ use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\NationalReportService;
+use App\Services\NationalReportTemplateService;
 use Illuminate\Support\Facades\Storage;
 
 function nationalReportFixture(): array
@@ -54,4 +55,31 @@ test('a failed report generation records a safe failure artifact', function () {
 
     expect($artifact->status)->toBe('FAILED')
         ->and($artifact->failure_reason)->toBe('Report generation failed safely.');
+});
+
+test('generated artifacts retain the exact template snapshot used at generation', function () {
+    [$administrator, $package] = nationalReportFixture();
+    PresentationModuleFeature::factory()->create(['module' => PresentationModule::MatrixTables, 'statistical_release_package_id' => $package->id]);
+    PresentationModuleFeature::factory()->create(['module' => PresentationModule::NationalReports, 'statistical_release_package_id' => $package->id]);
+    Storage::fake('local');
+    $template = app(NationalReportTemplateService::class)->create($administrator, ['name' => 'National report', 'version' => 'v7', 'chapters' => [
+        ['type' => 'executive-summary', 'title' => 'Executive summary', 'blocks' => [['type' => 'narrative', 'content' => 'Original editorial text.'], ['type' => 'data', 'query' => 'dashboard.kpi']]],
+        ['type' => 'methodology', 'title' => 'Methodology', 'blocks' => [['type' => 'narrative', 'content' => 'Methods.']]],
+        ['type' => 'policy-analysis', 'title' => 'Policy analysis', 'blocks' => [['type' => 'narrative', 'content' => 'Analysis.']]],
+        ['type' => 'approved-data', 'title' => 'Approved data', 'blocks' => [['type' => 'data', 'query' => 'matrix.hc_hp']]],
+    ]]);
+    app(NationalReportTemplateService::class)->activate($administrator, $template);
+
+    $artifact = app(NationalReportService::class)->generate($administrator, $template->id);
+    app(NationalReportTemplateService::class)->activate($administrator, app(NationalReportTemplateService::class)->createVersion($administrator, $template, 'v8', [
+        ['type' => 'executive-summary', 'title' => 'Executive summary', 'blocks' => [['type' => 'narrative', 'content' => 'Replacement text.'], ['type' => 'data', 'query' => 'dashboard.kpi']]],
+        ['type' => 'methodology', 'title' => 'Methodology', 'blocks' => [['type' => 'narrative', 'content' => 'Methods.']]],
+        ['type' => 'policy-analysis', 'title' => 'Policy analysis', 'blocks' => [['type' => 'narrative', 'content' => 'Analysis.']]],
+        ['type' => 'approved-data', 'title' => 'Approved data', 'blocks' => [['type' => 'data', 'query' => 'matrix.hc_hp']]],
+    ]));
+    $artifact->refresh();
+
+    expect($artifact->template_version)->toBe('v7')
+        ->and($artifact->template_snapshot[0]['blocks'][0]['content'])->toBe('Original editorial text.')
+        ->and($artifact->national_report_template_id)->toBe($template->id);
 });

@@ -14,5 +14,8 @@ final readonly class MatrixGridResult
         public array $rows,
         public array $columns,
         public array $cells,
+        public string $matrix = 'hc_hp',
+        public string $rowLabel = 'Health care function',
+        public string $columnLabel = 'Health care provider',
     ) {}
 }

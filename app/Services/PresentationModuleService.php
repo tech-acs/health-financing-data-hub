@@ -13,6 +13,12 @@ use Illuminate\Support\Facades\Gate;
 
 class PresentationModuleService
 {
+    /** @return array<string, bool> */
+    public function matrixViews(): array
+    {
+        return array_replace(['hc_hp' => true, 'hp_hf' => true, 'hc_hf' => true, 'fs_hf' => true], $this->setting(PresentationModule::MatrixTables)->matrix_views ?? []);
+    }
+
     /** @return array<string, array{label: string, description: string, route: string, permission: string}> */
     public function definitions(): array
     {
@@ -66,7 +72,7 @@ class PresentationModuleService
         return Gate::forUser($user)->allows($setting->view_permission);
     }
 
-    /** @param array<string, array{enabled: bool, access_level: string}> $changes */
+    /** @param array<string, array{enabled: bool, access_level: string, matrix_views?: array<string, mixed>}> $changes */
     public function update(User $administrator, array $changes): void
     {
         Gate::forUser($administrator)->authorize('manage presentation modules');
@@ -80,12 +86,19 @@ class PresentationModuleService
                 if ($accessLevel === null) {
                     throw new \InvalidArgumentException('The presentation access level is invalid.');
                 }
+                $matrixViews = $module === PresentationModule::MatrixTables->value && isset($changes[$module]['matrix_views']) ? $this->normalizeMatrixViews($changes[$module]['matrix_views']) : null;
                 $before = ['enabled' => $setting->enabled, 'access_level' => $this->accessLevelValue($setting)];
+                if ($matrixViews !== null) {
+                    $before['matrix_views'] = $this->matrixViews();
+                }
                 $after = ['enabled' => $enabled, 'access_level' => $accessLevel->value];
+                if ($matrixViews !== null) {
+                    $after['matrix_views'] = $matrixViews;
+                }
                 if ($before === $after) {
                     continue;
                 }
-                $setting->update(['enabled' => $enabled, 'access_level' => $accessLevel, 'updated_by_user_id' => $administrator->id]);
+                $setting->update(['enabled' => $enabled, 'access_level' => $accessLevel, 'matrix_views' => $matrixViews ?? $setting->matrix_views, 'updated_by_user_id' => $administrator->id]);
                 AuthorizationEvent::create([
                     'event_type' => 'presentation_module_updated',
                     'actor_user_id' => $administrator->id,
@@ -126,5 +139,11 @@ class PresentationModuleService
     private function accessLevelValue(PresentationModuleSetting $setting): string
     {
         return (string) $setting->getRawOriginal('access_level');
+    }
+
+    /** @param array<string, mixed> $views @return array<string, bool> */
+    private function normalizeMatrixViews(array $views): array
+    {
+        return collect(['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf'])->mapWithKeys(fn (string $view): array => [$view => (bool) ($views[$view] ?? false)])->all();
     }
 }

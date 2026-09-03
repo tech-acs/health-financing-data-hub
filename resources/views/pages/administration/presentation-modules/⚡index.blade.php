@@ -21,6 +21,8 @@ new class extends Component
 
     public array $enabled = [];
 
+    public array $matrixViews = [];
+
     public array $selectedPackageIds = [];
 
     public array $selectedIndicatorIds = [];
@@ -56,6 +58,9 @@ new class extends Component
             $setting = $this->moduleService->setting($module);
             $this->accessLevels[$module] = $setting->getRawOriginal('access_level');
             $this->enabled[$module] = $setting->enabled;
+            if ($module === PresentationModule::MatrixTables->value) {
+                $this->matrixViews = $this->moduleService->matrixViews();
+            }
             $this->selectedPackageIds[$module] = PresentationModuleFeature::query()
                 ->where('module', $module)
                 ->orderBy('position')
@@ -88,6 +93,8 @@ new class extends Component
             'accessLevels.*' => ['required', 'string', 'in:public,authenticated'],
             'enabled' => ['array'],
             'enabled.*' => ['boolean'],
+            'matrixViews' => ['array'],
+            'matrixViews.*' => ['boolean'],
             'selectedPackageIds' => ['array'],
             'selectedPackageIds.*' => ['array'],
             'selectedPackageIds.*.*' => ['integer'],
@@ -103,6 +110,9 @@ new class extends Component
         $changes = [];
         foreach ($this->moduleService->definitions() as $module => $definition) {
             $changes[$module] = ['enabled' => (bool) ($this->enabled[$module] ?? false), 'access_level' => $this->accessLevels[$module] ?? PresentationAccessLevel::Public->value];
+            if ($module === PresentationModule::MatrixTables->value) {
+                $changes[$module]['matrix_views'] = $this->matrixViews;
+            }
         }
         $selections = collect($this->selectedPackageIds)->map(fn (array $packageIds): array => array_map('intval', $packageIds))->all();
         $indicatorSelections = collect($this->selectedIndicatorIds)->map(fn (array $indicatorIds): array => array_map('intval', $indicatorIds))->all();
@@ -161,6 +171,9 @@ new class extends Component
                         <option value="public">Guest / public</option>
                         <option value="authenticated">Authenticated users</option>
                     </x-ui.select>
+                    @if ($module === PresentationModule::MatrixTables->value)
+                        <div class="lg:col-span-3"><p class="text-sm font-medium text-foreground">Available matrix views</p><p class="mt-1 text-xs text-muted">Choose which standard SHA cross-tabulations users can open.</p><div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><x-ui.checkbox label="HC by HP" wire:model="matrixViews.hc_hp" /><x-ui.checkbox label="HP by HF" wire:model="matrixViews.hp_hf" /><x-ui.checkbox label="HC by HF" wire:model="matrixViews.hc_hf" /><x-ui.checkbox label="FS by HF (scheme revenue)" wire:model="matrixViews.fs_hf" /></div></div>
+                    @endif
                 </fieldset>
             @endforeach
         </form>

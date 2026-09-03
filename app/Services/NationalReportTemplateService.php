@@ -10,9 +10,15 @@ use Illuminate\Validation\ValidationException;
 
 class NationalReportTemplateService
 {
+    public function __construct(private readonly PresentationModuleService $modules) {}
+
     private const REQUIRED_CHAPTERS = ['executive-summary', 'methodology', 'policy-analysis', 'approved-data'];
 
     private const ALLOWED_QUERIES = ['dashboard.kpi', 'matrix.hc_hp'];
+
+    private const ALLOWED_ANNEX_MATRICES = ['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf'];
+
+    private const ALLOWED_ANNEX_VALUATIONS = ['local', 'usd', 'che_percent', 'gdp_percent'];
 
     /** @param array<string, mixed> $attributes */
     public function create(User $manager, array $attributes): NationalReportTemplate
@@ -20,24 +26,26 @@ class NationalReportTemplateService
         Gate::forUser($manager)->authorize('manage national report templates');
         $chapters = $attributes['chapters'] ?? [];
         $this->validateChapters($chapters);
+        $this->validateAnnexConfiguration($attributes['annex_configuration'] ?? null);
 
         return NationalReportTemplate::create([...$attributes, 'template_id' => (string) str()->uuid(), 'country_code' => config('health_financing.instance.country_code'), 'status' => 'DRAFT', 'created_by_user_id' => $manager->id]);
     }
 
-    /** @param list<array<string, mixed>> $chapters */
-    public function createVersion(User $manager, NationalReportTemplate $template, string $version, array $chapters): NationalReportTemplate
+    /** @param list<array<string, mixed>> $chapters @param list<array<string, mixed>>|null $annexConfiguration */
+    public function createVersion(User $manager, NationalReportTemplate $template, string $version, array $chapters, ?array $annexConfiguration = null): NationalReportTemplate
     {
         Gate::forUser($manager)->authorize('manage national report templates');
         abort_unless($template->country_code === config('health_financing.instance.country_code'), 404);
         $this->validateChapters($chapters);
 
-        return $this->create($manager, ['name' => $template->name, 'version' => $version, 'chapters' => $chapters, 'supersedes_id' => $template->id]);
+        return $this->create($manager, ['name' => $template->name, 'version' => $version, 'chapters' => $chapters, 'annex_configuration' => $annexConfiguration ?? $template->annexConfiguration(), 'supersedes_id' => $template->id]);
     }
 
     public function activate(User $manager, NationalReportTemplate $template): void
     {
         Gate::forUser($manager)->authorize('manage national report templates');
         $this->validateChapters($template->chapters);
+        $this->validateAnnexConfiguration($template->annex_configuration);
 
         DB::transaction(function () use ($template): void {
             NationalReportTemplate::query()->where('country_code', $template->country_code)->where('name', $template->name)->where('id', '<>', $template->id)->where('status', 'ACTIVE')->update(['status' => 'RETIRED']);
@@ -84,6 +92,29 @@ class NationalReportTemplateService
                     throw ValidationException::withMessages(['chapters' => 'Data blocks must reference an approved publication query.']);
                 }
             }
+        }
+    }
+
+    public function validateAnnexConfiguration(mixed $configuration): void
+    {
+        if ($configuration === null) {
+            return;
+        }
+        if (! is_array($configuration) || $configuration === []) {
+            throw ValidationException::withMessages(['annex_configuration' => 'Annex configuration must contain at least one matrix.']);
+        }
+        $orders = [];
+        foreach ($configuration as $annex) {
+            if (! is_array($annex) || ! in_array($annex['matrix'] ?? null, self::ALLOWED_ANNEX_MATRICES, true) || ! in_array($annex['valuation'] ?? null, self::ALLOWED_ANNEX_VALUATIONS, true) || ! is_int($annex['order'] ?? null) || ! is_int($annex['hierarchy_depth'] ?? null) || $annex['hierarchy_depth'] < 1 || str_contains((string) ($annex['notes'] ?? ''), '<')) {
+                throw ValidationException::withMessages(['annex_configuration' => 'Annexes require a supported matrix, valuation, positive hierarchy depth, order, and safe notes.']);
+            }
+            if (! ($this->modules->matrixViews()[$annex['matrix']] ?? false)) {
+                throw ValidationException::withMessages(['annex_configuration' => "The {$annex['matrix']} matrix is not enabled for publication."]);
+            }
+            if (in_array($annex['order'], $orders, true)) {
+                throw ValidationException::withMessages(['annex_configuration' => 'Annex order positions must be unique.']);
+            }
+            $orders[] = $annex['order'];
         }
     }
 }

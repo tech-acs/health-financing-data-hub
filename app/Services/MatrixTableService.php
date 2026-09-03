@@ -50,9 +50,14 @@ class MatrixTableService
         if (! $release->available) {
             return new MatrixGridResult(false, $release->reason, $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }
-        abort_unless($this->modules->matrixViews()[$matrix] ?? false, 404, 'This matrix is not available.');
+        if (! ($this->modules->matrixViews()[$matrix] ?? false)) {
+            return new MatrixGridResult(false, 'This matrix is not available for publication.', $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
+        }
 
         $accountIds = collect($release->package?->items)->filter(fn (mixed $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id')->unique()->values();
+        if ($accountIds->isEmpty()) {
+            return new MatrixGridResult(false, 'The selected release contains no released SHA accounts for this matrix.', $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
+        }
         $rows = ShaAccountRow::query()->with('account.accountingRound')->whereIn('sha_account_id', $accountIds)->when($diseaseCode === null, fn ($query) => $query->whereNull('disease_code'), fn ($query) => $query->where('disease_code', $diseaseCode))->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))->get();
         $preparedRows = $rows->map(fn (ShaAccountRow $row): array => ['row' => $row, ...$this->valueFor($row, $valuation, $release->package, $rows)]);
         $dependencies = $preparedRows->pluck('dependency')->filter()->unique(fn (array $dependency): string => ($dependency['id'] ?? '').':'.($dependency['version'] ?? ''))->values()->all();
@@ -104,7 +109,7 @@ class MatrixTableService
         $labels = $this->labels(array_keys($cells), $definition['row']);
         $hierarchy = collect(array_keys($cells))->sort()->map(fn (string $code): array => ['code' => $code, 'label' => $labels[$code] ?? ($code === 'UNAVAILABLE' ? 'Unavailable' : $code), 'parent' => $this->parentCode($code), 'level' => $code === 'UNAVAILABLE' ? 1 : substr_count($code, '.') + 1])->all();
 
-        return new MatrixGridResult(true, null, $release->package, $hierarchy, $columns, $cells, $matrix, $definition['row_label'], $definition['column_label'], $valuation, $dependencies, $unavailableReasons, $displayPrecision);
+        return new MatrixGridResult(true, null, $release->package, $hierarchy, $columns, $cells, $matrix, $definition['row_label'], $definition['column_label'], $valuation, $dependencies, $unavailableReasons, $displayPrecision, $this->labels($columns, $definition['column']));
     }
 
     /** @return array<string, mixed> */

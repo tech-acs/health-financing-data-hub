@@ -18,6 +18,7 @@ return new class extends Migration
             $table->string('name');
             $table->string('version', 50);
             $table->json('chapters');
+            $table->json('annex_configuration')->nullable();
             $table->string('status', 20)->index();
             $table->foreignId('created_by_user_id')->constrained('users')->restrictOnDelete();
             $table->foreignId('supersedes_id')->nullable()->constrained('national_report_templates')->nullOnDelete();

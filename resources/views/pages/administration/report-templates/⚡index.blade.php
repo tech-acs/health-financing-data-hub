@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Services\NationalReportTemplateService;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
+use JsonException;
 
 new class extends Component
 {
@@ -15,6 +16,7 @@ new class extends Component
     public string $methodology = '';
     public string $policyAnalysis = '';
     public string $approvedData = '';
+    public string $annexConfiguration = '[{"matrix":"hc_hp","order":1,"hierarchy_depth":99,"valuation":"local","notes":"Core matrix."}]';
 
     public function mount(): void
     {
@@ -39,8 +41,15 @@ new class extends Component
         $chapters = array_map(fn (string $type): array => ['type' => $type, ...$chaptersByType[$type]], $order);
         $administrator = User::query()->findOrFail((int) Auth::id());
         $service = app(NationalReportTemplateService::class);
+        try {
+            $annexConfiguration = json_decode($this->annexConfiguration, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            $this->addError('annexConfiguration', 'Annex configuration must be valid JSON.');
+
+            return;
+        }
         $active = NationalReportTemplate::query()->where('name', $this->name)->where('status', 'ACTIVE')->latest('activated_at')->first();
-        $template = $active === null ? $service->create($administrator, ['name' => $this->name, 'version' => $this->version, 'chapters' => $chapters]) : $service->createVersion($administrator, $active, $this->version, $chapters);
+        $template = $active === null ? $service->create($administrator, ['name' => $this->name, 'version' => $this->version, 'chapters' => $chapters, 'annex_configuration' => $annexConfiguration]) : $service->createVersion($administrator, $active, $this->version, $chapters, $annexConfiguration);
         $this->reset(['version', 'executiveSummary', 'methodology', 'policyAnalysis', 'approvedData']);
     }
 
@@ -67,6 +76,7 @@ new class extends Component
                 <x-ui.textarea wire:model="methodology" label="Methodology" />
                 <x-ui.textarea wire:model="policyAnalysis" label="Policy analysis" />
                 <x-ui.textarea wire:model="approvedData" label="Approved data notes" />
+                <x-ui.textarea wire:model="annexConfiguration" label="Matrix annexes JSON" hint="Use matrix hc_hp, hp_hf, hc_hf, or fs_hf with order, hierarchy_depth, valuation, and notes." />
                 <div><x-ui.button type="submit">Publish version</x-ui.button></div>
             </form>
         </x-ui.panel>

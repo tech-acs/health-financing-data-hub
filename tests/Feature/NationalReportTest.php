@@ -80,6 +80,7 @@ test('generated artifacts retain the exact template snapshot used at generation'
     $artifact->refresh();
 
     expect($artifact->template_version)->toBe('v7')
-        ->and($artifact->template_snapshot[0]['blocks'][0]['content'])->toBe('Original editorial text.')
+        ->and($artifact->template_snapshot['chapters'][0]['blocks'][0]['content'])->toBe('Original editorial text.')
+        ->and($artifact->template_snapshot['annex_configuration'][0]['matrix'])->toBe('hc_hp')
         ->and($artifact->national_report_template_id)->toBe($template->id);
 });

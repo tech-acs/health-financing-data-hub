@@ -29,6 +29,7 @@ class NationalReportTemplateFactory extends Factory
                 ['type' => 'policy-analysis', 'title' => 'Policy analysis', 'blocks' => [['type' => 'narrative', 'content' => 'Analysis.']]],
                 ['type' => 'approved-data', 'title' => 'Approved data', 'blocks' => [['type' => 'data', 'query' => 'matrix.hc_hp']]],
             ],
+            'annex_configuration' => [['matrix' => 'hc_hp', 'order' => 1, 'hierarchy_depth' => 99, 'valuation' => 'local', 'notes' => '']],
             'status' => 'DRAFT',
             'created_by_user_id' => User::factory(),
             'supersedes_id' => null,

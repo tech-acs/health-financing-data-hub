@@ -23,5 +23,7 @@ final readonly class MatrixGridResult
         /** @var list<string> */
         public array $unavailableReasons = [],
         public int $displayPrecision = 2,
+        /** @var array<string, string> */
+        public array $columnLabels = [],
     ) {}
 }

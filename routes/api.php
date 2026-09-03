@@ -23,6 +23,9 @@ Route::get('/v1/indicators', IndicatorController::class)
 Route::get('/v1/indicators.csv', IndicatorController::class)
     ->middleware([EnsureInstanceConfigured::class, 'throttle:indicator-api'])
     ->name('api.v1.indicators.csv');
+Route::get('/v1/indicators.sdmx-csv', [IndicatorController::class, 'sdmx'])
+    ->middleware([EnsureInstanceConfigured::class, 'throttle:indicator-api'])
+    ->name('api.v1.indicators.sdmx');
 
 Route::get('/user', function (Request $request) {
     return $request->user();

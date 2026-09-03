@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\IndicatorResource;
+use App\Models\SdmxMappingProfile;
 use App\Services\IndicatorExplorerResult;
 use App\Services\IndicatorExplorerService;
+use App\Services\SdmxMappingProfileService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -14,7 +16,47 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class IndicatorController extends Controller
 {
-    public function __construct(private readonly IndicatorExplorerService $explorer) {}
+    public function __construct(private readonly IndicatorExplorerService $explorer, private readonly SdmxMappingProfileService $profiles) {}
+
+    public function sdmx(Request $request): StreamedResponse|JsonResponse
+    {
+        $filters = $request->validate(['period' => ['sometimes', 'string', 'max:100'], 'geography' => ['sometimes', 'string', 'max:100'], 'indicators' => ['sometimes', 'array'], 'indicators.*' => ['string', 'max:100'], 'profile' => ['sometimes', 'string', 'max:100']]);
+        $profile = SdmxMappingProfile::query()->where('status', 'ACTIVE')->when(isset($filters['profile']), fn ($query) => $query->where('version', $filters['profile']))->latest('activated_at')->first();
+        abort_unless($profile !== null, 404, 'No active SDMX mapping profile is available.');
+        $result = $this->explorer->query($request->user(), $filters);
+        if (! $result->available) {
+            return response()->json(['message' => $result->reason], 404);
+        }
+        $mapping = $profile->mappingDefinition();
+        $codelists = $profile->codelistDefinitions();
+        $this->profiles->validateMapping($mapping, $codelists);
+        $rows = $result->rows;
+        foreach ($rows as $row) {
+            foreach ($codelists as $column => $values) {
+                $field = $mapping['attributes'][$column] ?? $mapping['dimensions'][$column] ?? null;
+                $value = $field === 'value' ? $row['value'] : ($field === null ? null : ($row[$field] ?? null));
+                if ($value !== null && ! in_array((string) $value, $values, true)) {
+                    return response()->json(['message' => 'The indicator result contains a value outside the configured codelist.'], 422);
+                }
+            }
+        }
+
+        return response()->streamDownload(function () use ($profile, $result, $rows, $mapping): void {
+            $handle = fopen('php://output', 'w');
+            $columns = ['REF_AREA', 'INDICATOR', 'TIME_PERIOD', 'OBS_VALUE', ...array_keys($mapping['attributes'] ?? []), 'RELEASE_VERSION', 'MAPPING_PROFILE_VERSION'];
+            fputcsv($handle, array_values(array_unique($columns)));
+            foreach ($rows as $row) {
+                $values = ['REF_AREA' => $row['geography'], 'INDICATOR' => $row['code'], 'TIME_PERIOD' => $row['period'], 'OBS_VALUE' => $row['value']];
+                foreach ($mapping['attributes'] ?? [] as $column => $field) {
+                    $values[$column] = $field === 'value' ? $row['value'] : ($row[$field] ?? null);
+                }
+                $values['RELEASE_VERSION'] = $result->package?->version;
+                $values['MAPPING_PROFILE_VERSION'] = $profile->version;
+                fputcsv($handle, array_map(fn (string $column): mixed => $values[$column] ?? null, array_values(array_unique($columns))));
+            }
+            fclose($handle);
+        }, 'indicators.sdmx.csv', ['Content-Type' => 'text/csv']);
+    }
 
     public function __invoke(Request $request): JsonResponse|StreamedResponse|AnonymousResourceCollection
     {

@@ -44,7 +44,7 @@ class PolicyDashboardService
                 ->where('status', ShaAccountStatus::Approved)
                 ->whereIn('period', $package->reference_periods ?? []);
         })->get();
-        if (! $indicator instanceof DerivedIndicator || $indicator->code !== 'OOP_CHE' || $rows->isEmpty()) {
+        if (! $indicator instanceof DerivedIndicator || $rows->isEmpty()) {
             return new PolicyDashboardResult(false, 'The release does not contain the outputs required for the policy dashboard.', $package, [], [], [], [], [], ['The OOP/CHE indicator and SHA flow outputs are not both available.']);
         }
 

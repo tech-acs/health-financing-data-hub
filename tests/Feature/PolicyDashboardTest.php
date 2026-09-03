@@ -131,3 +131,12 @@ test('dashboard target comparisons explain incompatible target scope', function 
 
     expect(app(PolicyDashboardService::class)->dashboard($administrator)->kpis[0]['status'])->toBe('Unavailable: Target scope does not match indicator geography.');
 });
+
+test('dashboard can render a curated KPI without requiring the legacy OOP code', function () {
+    [$administrator, $package] = policyDashboardFixture();
+    $indicator = DerivedIndicator::factory()->create(['indicator_contract_id' => DerivedIndicator::query()->where('code', 'OOP_CHE')->value('indicator_contract_id'), 'code' => 'CHE_TOTAL', 'result_version' => 'derived-v2', 'period' => '2024', 'geography' => 'national']);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'derived_indicator', 'derived_indicator_id' => $indicator->id, 'output_code' => 'CHE_TOTAL', 'output_version' => 'derived-v2', 'sha_account_id' => null]);
+    PresentationModuleSetting::query()->where('module', PresentationModule::ExecutivePolicyDashboard)->update(['featured_indicator_id' => $indicator->id]);
+
+    expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeTrue();
+});

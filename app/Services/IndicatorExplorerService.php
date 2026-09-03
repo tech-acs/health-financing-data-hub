@@ -2,12 +2,14 @@
 
 namespace App\Services;
 
+use App\Enums\DerivedIndicatorQualityStatus;
 use App\Enums\PresentationModule;
 use App\Models\DerivedIndicator;
 use App\Models\PresentationIndicatorFeature;
 use App\Models\ReleasePackageItem;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use Spatie\SimpleExcel\SimpleExcelWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class IndicatorExplorerService
@@ -55,14 +57,20 @@ class IndicatorExplorerService
             }
             $rows[] = [
                 'code' => $indicator->code,
+                'derived_indicator_id' => $indicator->derived_indicator_id,
+                'result_version' => $indicator->result_version,
+                'contract_version' => $indicator->contract_version,
                 'title' => $indicator->contract?->getAttribute('title') ?? $indicator->code,
                 'domain' => $indicator->contract?->getAttribute('domain'),
                 'period' => $indicator->period,
                 'geography' => $indicator->geography,
                 'value' => $indicator->display_value ?? $indicator->value,
+                'underlying_value' => $indicator->unrounded_value,
+                'display_precision' => $indicator->display_precision,
                 'unit' => $indicator->unit,
                 'data_type' => $indicator->data_type,
                 'quality' => $indicator->getRawOriginal('quality_status'),
+                'availability' => $indicator->is_restricted ? 'restricted' : ($indicator->getRawOriginal('quality_status') === DerivedIndicatorQualityStatus::Partial->value ? 'partial' : ($indicator->getRawOriginal('value') === null ? 'missing' : 'available')),
                 'lineage' => $indicator->lineage ?? [],
                 'limitations' => $indicator->limitations ?? [],
                 'release' => $entry['package']->version,
@@ -85,6 +93,41 @@ class IndicatorExplorerService
             return response()->streamDownload(function () use ($result): void {
                 echo json_encode(['release' => $result->package?->version, 'rows' => $result->rows], JSON_THROW_ON_ERROR);
             }, 'indicator-explorer.json', ['Content-Type' => 'application/json']);
+        }
+
+        if ($format === 'xlsx') {
+            $rows = collect($result->rows)->sortBy([
+                ['code', 'asc'],
+                ['period', 'asc'],
+                ['geography', 'asc'],
+                ['release_id', 'asc'],
+            ])->values();
+            $filters = array_filter($filters, fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []);
+            unset($filters['format']);
+            $sorting = 'code, period, geography, release_id ascending';
+            $releases = $rows->map(fn (array $row): array => ['id' => $row['release_id'], 'version' => $row['release'], 'reference_period' => $row['release_reference_period']])->unique('id')->values()->all();
+
+            return response()->streamDownload(function () use ($result, $rows, $filters, $sorting, $releases): void {
+                $temporaryPath = tempnam(sys_get_temp_dir(), 'indicator-explorer-');
+                $path = $temporaryPath.'.xlsx';
+                try {
+                    $writer = SimpleExcelWriter::create($path);
+                    $writer->addHeader(['row_type', 'derived_indicator_id', 'result_version', 'contract_version', 'code', 'title', 'domain', 'period', 'geography', 'value', 'underlying_value', 'display_precision', 'unit', 'data_type', 'quality', 'availability', 'release', 'release_id', 'release_reference_period', 'lineage', 'limitations', 'filters', 'sorting', 'available_periods', 'available_geographies', 'available_domains', 'unavailable_reasons', 'releases']);
+                    $writer->addRow(['row_type' => 'metadata', 'derived_indicator_id' => null, 'result_version' => null, 'contract_version' => null, 'code' => null, 'title' => null, 'domain' => null, 'period' => null, 'geography' => null, 'value' => null, 'underlying_value' => null, 'display_precision' => null, 'unit' => null, 'data_type' => null, 'quality' => null, 'availability' => null, 'release' => implode(', ', array_column($releases, 'version')), 'release_id' => implode(', ', array_column($releases, 'id')), 'release_reference_period' => implode(', ', array_column($releases, 'reference_period')), 'lineage' => null, 'limitations' => null, 'filters' => json_encode($filters, JSON_THROW_ON_ERROR), 'sorting' => $sorting, 'available_periods' => json_encode($result->periods, JSON_THROW_ON_ERROR), 'available_geographies' => json_encode($result->geographies, JSON_THROW_ON_ERROR), 'available_domains' => json_encode($result->domains, JSON_THROW_ON_ERROR), 'unavailable_reasons' => implode(' ', $result->unavailableReasons), 'releases' => json_encode($releases, JSON_THROW_ON_ERROR)]);
+                    foreach ($rows as $row) {
+                        $writer->addRow(['row_type' => 'data', 'derived_indicator_id' => $row['derived_indicator_id'], 'result_version' => $row['result_version'], 'contract_version' => $row['contract_version'], 'code' => $row['code'], 'title' => $row['title'], 'domain' => $row['domain'], 'period' => $row['period'], 'geography' => $row['geography'], 'value' => $row['value'], 'underlying_value' => $row['underlying_value'], 'display_precision' => $row['display_precision'], 'unit' => $row['unit'], 'data_type' => $row['data_type'], 'quality' => $row['quality'], 'availability' => $row['availability'], 'release' => $row['release'], 'release_id' => $row['release_id'], 'release_reference_period' => $row['release_reference_period'], 'lineage' => json_encode($row['lineage'], JSON_THROW_ON_ERROR), 'limitations' => json_encode($row['limitations'], JSON_THROW_ON_ERROR), 'filters' => null, 'sorting' => null, 'available_periods' => null, 'available_geographies' => null, 'available_domains' => null, 'unavailable_reasons' => null, 'releases' => null]);
+                    }
+                    $writer->close();
+                    readfile($path);
+                } finally {
+                    if (is_file($path)) {
+                        unlink($path);
+                    }
+                    if (is_file($temporaryPath)) {
+                        unlink($temporaryPath);
+                    }
+                }
+            }, 'indicator-explorer.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
         }
 
         return response()->streamDownload(function () use ($result): void {

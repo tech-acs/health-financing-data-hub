@@ -6,7 +6,10 @@ use App\Contracts\SimulatorRunner;
 use App\Models\User;
 use App\Services\UnavailableSimulatorRunner;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -24,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('indicator-api', fn (Request $request): Limit => Limit::perMinute(60)->by($request->user()?->getAuthIdentifier() ?? $request->ip()));
+
         Event::listen(Login::class, function (Login $event): void {
             if (! request()->hasSession() || ! $event->user instanceof User) {
                 return;

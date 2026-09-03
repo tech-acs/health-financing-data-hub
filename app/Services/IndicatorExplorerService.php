@@ -61,11 +61,13 @@ class IndicatorExplorerService
                 'geography' => $indicator->geography,
                 'value' => $indicator->display_value ?? $indicator->value,
                 'unit' => $indicator->unit,
+                'data_type' => $indicator->data_type,
                 'quality' => $indicator->getRawOriginal('quality_status'),
                 'lineage' => $indicator->lineage ?? [],
                 'limitations' => $indicator->limitations ?? [],
                 'release' => $entry['package']->version,
                 'release_id' => $entry['package']->id,
+                'release_reference_period' => $entry['package']->reference_period,
             ];
         }
 

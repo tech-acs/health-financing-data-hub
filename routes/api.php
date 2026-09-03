@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\IndicatorController;
 use App\Http\Controllers\Api\V1\SourceSubmissionController;
 use App\Http\Controllers\ProductContractController;
 use App\Http\Middleware\EnsureCountryScope;
@@ -14,6 +15,14 @@ Route::get('/v1/product-contract', ProductContractController::class)
 Route::post('/v1/source-submissions', SourceSubmissionController::class)
     ->middleware(['auth:sanctum', EnsureInstanceConfigured::class, EnsureCountryScope::class, 'throttle:60,1'])
     ->name('source-submissions.store');
+
+Route::get('/v1/indicators', IndicatorController::class)
+    ->middleware([EnsureInstanceConfigured::class, 'throttle:indicator-api'])
+    ->name('api.v1.indicators');
+
+Route::get('/v1/indicators.csv', IndicatorController::class)
+    ->middleware([EnsureInstanceConfigured::class, 'throttle:indicator-api'])
+    ->name('api.v1.indicators.csv');
 
 Route::get('/user', function (Request $request) {
     return $request->user();

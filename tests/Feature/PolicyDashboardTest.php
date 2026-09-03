@@ -14,6 +14,7 @@ use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use App\Services\PolicyComparisonService;
 use App\Services\PolicyDashboardService;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -81,6 +82,52 @@ test('the policy flow page provides an equivalent accessible table', function ()
         ->assertSee('FS.1')
         ->assertSee('100.00%')
         ->assertSee('Exact released values');
+});
+
+test('policy comparison returns release-stamped observations and applies URL filters', function () {
+    [$administrator, $package, $indicator] = policyDashboardFixture();
+    $secondIndicator = DerivedIndicator::factory()->create([
+        'indicator_contract_id' => $indicator->indicator_contract_id,
+        'code' => 'OOP_CHE_REGION',
+        'period' => '2023',
+        'geography' => 'international',
+        'display_value' => 18.5,
+    ]);
+    ReleasePackageItem::factory()->create([
+        'statistical_release_package_id' => $package->id,
+        'output_type' => 'derived_indicator',
+        'derived_indicator_id' => $secondIndicator->id,
+        'output_code' => $secondIndicator->code,
+        'output_version' => 'derived-v2',
+        'sha_account_id' => null,
+    ]);
+
+    $service = app(PolicyComparisonService::class);
+    $all = $service->compare($administrator);
+    $filtered = $service->compare($administrator, ['periods' => ['2023'], 'geographies' => ['international']]);
+
+    expect($all->available)->toBeTrue()
+        ->and($all->rows)->toHaveCount(2)
+        ->and($all->rows[0]['release'])->toBe($package->version)
+        ->and($filtered->rows)->toHaveCount(1)
+        ->and($filtered->rows[0]['code'])->toBe($secondIndicator->code);
+});
+
+test('policy comparison page preserves selected context in its briefing link', function () {
+    [$administrator] = policyDashboardFixture();
+
+    $this->actingAs($administrator)
+        ->get(route('presentation.policy-comparison', ['periods' => ['2024'], 'geographies' => ['national']]))
+        ->assertOk()
+        ->assertSee('periods%5B0%5D=2024', false)
+        ->assertSee('geographies%5B0%5D=national', false)
+        ->assertSee('Comparable evidence');
+});
+
+test('policy comparison does not expose evidence when the dashboard has no featured package', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    expect(app(PolicyComparisonService::class)->compare($administrator)->available)->toBeFalse();
 });
 
 test('the policy dashboard excludes non-approved or out-of-period SHA accounts', function () {

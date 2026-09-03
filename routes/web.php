@@ -25,6 +25,8 @@ use App\Models\StatisticalReleasePackage;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
 use App\Services\NationalReportService;
+use App\Services\PolicyBriefingService;
+use App\Services\PolicyComparisonService;
 use App\Services\PolicyDashboardService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
@@ -36,6 +38,8 @@ Route::view('/', 'welcome')->middleware(EnsureInstanceConfigured::class);
 
 Route::get('/policy-dashboard', fn (PolicyDashboardService $service) => view('pages.presentation.policy-dashboard', ['dashboard' => $service->dashboard(request()->user())]))->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.dashboard');
 Route::get('/policy-dashboard/flow', fn (PolicyDashboardService $service) => view('pages.presentation.policy-flow', ['flow' => $service->flow(request()->user(), request()->string('focus')->toString() ?: null)]))->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.policy-flow');
+Route::get('/policy-dashboard/compare', fn (PolicyComparisonService $service) => view('pages.presentation.policy-comparison', ['comparison' => $service->compare(request()->user(), request()->query())]))->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.policy-comparison');
+Route::get('/policy-dashboard/briefing', fn (PolicyBriefingService $service) => $service->download(request()->user(), request()->query()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.policy-briefing');
 
 Route::livewire('/matrices', 'pages::presentation.matrices.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
 Route::get('/matrices/export', fn (MatrixTableService $service) => $service->export(request()->user()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices.export');

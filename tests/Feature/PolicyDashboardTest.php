@@ -4,8 +4,8 @@ use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
-use App\Models\DerivedIndicator;
 use App\Models\AuthorizationEvent;
+use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
 use App\Models\PresentationModuleFeature;
 use App\Models\PresentationModuleSetting;
@@ -100,7 +100,7 @@ test('administrators can curate ordered dashboard KPIs with editorial target con
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'derived_indicator', 'derived_indicator_id' => $secondIndicator->id, 'output_code' => 'CHE_TOTAL', 'output_version' => 'derived-v2', 'sha_account_id' => null]);
 
     app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [
-        ['package_id' => $package->id, 'indicator_id' => $secondIndicator->id, 'position' => 0, 'editorial_label' => 'Total CHE', 'editorial_explanation' => 'Total current health expenditure.', 'target' => 120, 'warning_threshold' => 110],
+        ['package_id' => $package->id, 'indicator_id' => $secondIndicator->id, 'position' => 0, 'editorial_label' => 'Total CHE', 'editorial_explanation' => 'Total current health expenditure.', 'target' => 120, 'warning_threshold' => 110, 'target_scope' => 'national'],
         ['package_id' => $package->id, 'indicator_id' => $firstIndicator->id, 'position' => 1, 'editorial_label' => 'Household burden', 'editorial_explanation' => 'Out-of-pocket burden.', 'target' => 15, 'warning_threshold' => 14],
     ]);
 
@@ -110,6 +110,7 @@ test('administrators can curate ordered dashboard KPIs with editorial target con
         ->and($result->kpis[0]['code'])->toBe('CHE_TOTAL')
         ->and($result->kpis[0]['editorial_label'])->toBe('Total CHE')
         ->and($result->kpis[0]['target'])->toBe('120.00')
+        ->and($result->kpis[0]['target_scope'])->toBe('national')
         ->and($result->kpis[0]['status'])->toBe('Within target')
         ->and($result->kpis[1]['code'])->toBe('OOP_CHE')
         ->and(AuthorizationEvent::query()->where('event_type', 'dashboard_kpis_updated')->where('actor_user_id', $administrator->id)->exists())->toBeTrue();

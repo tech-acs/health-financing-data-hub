@@ -79,10 +79,11 @@ class PolicyDashboardService
 
         $displayValue = $indicator->getAttribute('display_value');
 
-        $curated = PresentationDashboardKpi::query()->with('indicator.contract')->where('statistical_release_package_id', $package->id)->orderBy('position')->get();
-        $kpis = $curated->map(fn (PresentationDashboardKpi $feature): array => $this->formatKpi($feature->indicator, $feature->editorial_label, $feature->editorial_explanation, $feature->target, $feature->warning_threshold))->all();
+        $allowedIndicatorIds = collect($evidence->items)->filter(fn (ReleasePackageItem $item): bool => $item->output_type === 'derived_indicator')->pluck('derived_indicator_id');
+        $curated = PresentationDashboardKpi::query()->with('indicator.contract')->where('statistical_release_package_id', $package->id)->whereIn('derived_indicator_id', $allowedIndicatorIds)->orderBy('position')->get();
+        $kpis = $curated->map(fn (PresentationDashboardKpi $kpi): array => $this->formatKpi($kpi->indicator, $kpi->editorial_label, $kpi->editorial_explanation, $kpi->target, $kpi->warning_threshold, $kpi->target_scope))->all();
         if ($kpis === []) {
-            $kpis = [$this->formatKpi($indicator, null, null, $target, null)];
+            $kpis = [$this->formatKpi($indicator, null, null, $target, null, null)];
         }
 
         return new PolicyDashboardResult(true, null, $package, $kpis[0], $kpis, $this->formatTree($fundFlow), $this->formatTree($heatmap), $this->formatTree($trend), is_array($package->getAttribute('limitations')) ? array_values($package->getAttribute('limitations')) : [], $incompleteFlows, $incompleteFlowDetails);
@@ -102,18 +103,19 @@ class PolicyDashboardService
             'configurations.*.editorial_explanation' => ['nullable', 'string', 'max:2000'],
             'configurations.*.target' => ['nullable', 'numeric'],
             'configurations.*.warning_threshold' => ['nullable', 'numeric'],
+            'configurations.*.target_scope' => ['nullable', 'string', 'in:national,international'],
         ])->validate()['configurations'];
         foreach ($validated as $configuration) {
             $package = $eligiblePackages->get($configuration['package_id']);
-            if ($package === null || ! $package->items->contains(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'derived_indicator' && $item->derived_indicator_id === $configuration['indicator_id'])) {
+            if ($package === null || ! $package->items->contains(fn ($item): bool => $item->getAttribute('output_type') === 'derived_indicator' && $item->getAttribute('derived_indicator_id') === $configuration['indicator_id'])) {
                 throw ValidationException::withMessages(['configurations' => 'Every dashboard KPI must belong to an eligible release package.']);
             }
         }
-        $before = PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->orderBy('position')->get()->map(fn (PresentationDashboardKpi $kpi): array => $kpi->only(['statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold']))->all();
+        $before = PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->orderBy('position')->get()->map(fn (PresentationDashboardKpi $kpi): array => $kpi->only(['statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold', 'target_scope']))->all();
         DB::transaction(function () use ($administrator, $validated, $eligiblePackages, $before): void {
             PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->delete();
             foreach ($validated as $configuration) {
-                PresentationDashboardKpi::create(['country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $configuration['package_id'], 'derived_indicator_id' => $configuration['indicator_id'], 'position' => $configuration['position'], 'editorial_label' => $configuration['editorial_label'] ?? null, 'editorial_explanation' => $configuration['editorial_explanation'] ?? null, 'target' => $configuration['target'] ?? null, 'warning_threshold' => $configuration['warning_threshold'] ?? null, 'selected_by_user_id' => $administrator->id]);
+                PresentationDashboardKpi::create(['country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $configuration['package_id'], 'derived_indicator_id' => $configuration['indicator_id'], 'position' => $configuration['position'], 'editorial_label' => $configuration['editorial_label'] ?? null, 'editorial_explanation' => $configuration['editorial_explanation'] ?? null, 'target' => $configuration['target'] ?? null, 'warning_threshold' => $configuration['warning_threshold'] ?? null, 'target_scope' => $configuration['target_scope'] ?? null, 'selected_by_user_id' => $administrator->id]);
             }
             AuthorizationEvent::create(['event_type' => 'dashboard_kpis_updated', 'actor_user_id' => $administrator->id, 'country_code' => config('health_financing.instance.country_code'), 'role' => 'presentation-module', 'actions' => ['before' => $before, 'after' => $validated], 'reason' => 'Executive dashboard KPI curation changed.']);
         });
@@ -151,18 +153,18 @@ class PolicyDashboardService
         return ($current ?? BigDecimal::zero())->plus($value);
     }
 
-    private function formatKpi(?DerivedIndicator $indicator, ?string $editorialLabel, ?string $editorialExplanation, mixed $target, mixed $warningThreshold): array
+    private function formatKpi(?DerivedIndicator $indicator, ?string $editorialLabel, ?string $editorialExplanation, mixed $target, mixed $warningThreshold, ?string $targetScope): array
     {
         $value = $indicator?->getAttribute('display_value') ?? $indicator?->value;
         $status = 'Unavailable';
-        if ($indicator !== null && is_numeric($value) && is_numeric($target)) {
+        if ($indicator !== null && is_numeric($value) && is_numeric($target) && ($targetScope === null || in_array($targetScope, ['national', 'international'], true))) {
             $status = (float) $value > (float) $target ? 'Above target' : 'Within target';
             if (is_numeric($warningThreshold) && (float) $value > (float) $warningThreshold && (float) $value <= (float) $target) {
                 $status = 'Warning';
             }
         }
 
-        return ['code' => $indicator?->code, 'title' => $editorialLabel ?? $indicator?->contract?->getAttribute('title') ?? $indicator?->code, 'editorial_label' => $editorialLabel, 'editorial_explanation' => $editorialExplanation, 'value' => $value, 'unit' => $indicator?->unit, 'quality' => $indicator?->getRawOriginal('quality_status'), 'period' => $indicator?->period, 'target' => is_numeric($target) ? number_format((float) $target, 2, '.', '') : null, 'warning_threshold' => is_numeric($warningThreshold) ? number_format((float) $warningThreshold, 2, '.', '') : null, 'status' => $status, 'lineage' => $indicator === null ? [] : ($indicator->lineage ?? []), 'limitations' => $indicator === null ? [] : ($indicator->limitations ?? [])];
+        return ['code' => $indicator?->code, 'title' => $editorialLabel ?? $indicator?->contract?->getAttribute('title') ?? $indicator?->code, 'editorial_label' => $editorialLabel, 'editorial_explanation' => $editorialExplanation, 'value' => $value, 'unit' => $indicator?->unit, 'quality' => $indicator?->getRawOriginal('quality_status'), 'period' => $indicator?->period, 'target' => is_numeric($target) ? number_format((float) $target, 2, '.', '') : null, 'warning_threshold' => is_numeric($warningThreshold) ? number_format((float) $warningThreshold, 2, '.', '') : null, 'target_scope' => $targetScope, 'status' => $status, 'lineage' => $indicator === null ? [] : ($indicator->lineage ?? []), 'limitations' => $indicator === null ? [] : ($indicator->limitations ?? [])];
     }
 
     /** @param array<string, mixed> $values @return array<string, mixed> */

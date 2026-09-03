@@ -21,6 +21,7 @@ return new class extends Migration
             $table->text('editorial_explanation')->nullable();
             $table->decimal('target', 20, 8)->nullable();
             $table->decimal('warning_threshold', 20, 8)->nullable();
+            $table->string('target_scope', 30)->nullable();
             $table->foreignId('selected_by_user_id')->constrained('users')->restrictOnDelete();
             $table->timestamps();
             $table->unique(['statistical_release_package_id', 'derived_indicator_id']);

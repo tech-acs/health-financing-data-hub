@@ -10,7 +10,7 @@ class PresentationDashboardKpi extends Model
 {
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold', 'selected_by_user_id'];
+    protected $fillable = ['country_code', 'statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold', 'target_scope', 'selected_by_user_id'];
 
     protected function casts(): array
     {

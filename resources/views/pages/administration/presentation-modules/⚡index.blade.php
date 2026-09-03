@@ -6,10 +6,12 @@ use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Models\PresentationModuleFeature;
 use App\Models\PresentationIndicatorFeature;
+use App\Models\PresentationDashboardKpi;
 use App\Models\DerivedIndicator;
 use App\Models\ReleasePackageItem;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
+use App\Services\PolicyDashboardService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -25,16 +27,23 @@ new class extends Component
 
     public ?int $featuredIndicatorId = null;
 
+    public array $selectedDashboardKpiIds = [];
+
+    public array $dashboardKpiConfigurations = [];
+
     public ?string $message = null;
 
     private PresentationModuleService $moduleService;
 
     private PresentationEvidenceService $evidenceService;
 
-    public function boot(PresentationModuleService $moduleService, PresentationEvidenceService $evidenceService): void
+    private PolicyDashboardService $dashboardService;
+
+    public function boot(PresentationModuleService $moduleService, PresentationEvidenceService $evidenceService, PolicyDashboardService $dashboardService): void
     {
         $this->moduleService = $moduleService;
         $this->evidenceService = $evidenceService;
+        $this->dashboardService = $dashboardService;
     }
 
     public function mount(): void
@@ -60,6 +69,10 @@ new class extends Component
         foreach ($this->eligiblePackages as $package) {
             $this->selectedIndicatorIds[$package->id] = PresentationIndicatorFeature::query()->where('statistical_release_package_id', $package->id)->pluck('derived_indicator_id')->map(fn (int $id): string => (string) $id)->all();
         }
+        foreach (PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->orderBy('position')->get() as $kpi) {
+            $this->selectedDashboardKpiIds[] = (string) $kpi->derived_indicator_id;
+            $this->dashboardKpiConfigurations[$kpi->derived_indicator_id] = ['package_id' => $kpi->statistical_release_package_id, 'position' => $kpi->position, 'editorial_label' => $kpi->editorial_label, 'editorial_explanation' => $kpi->editorial_explanation, 'target' => $kpi->target, 'warning_threshold' => $kpi->warning_threshold];
+        }
     }
 
     public function save(): void
@@ -77,6 +90,9 @@ new class extends Component
             'selectedIndicatorIds.*' => ['array'],
             'selectedIndicatorIds.*.*' => ['integer'],
             'featuredIndicatorId' => ['nullable', 'integer'],
+            'selectedDashboardKpiIds' => ['array'],
+            'selectedDashboardKpiIds.*' => ['integer'],
+            'dashboardKpiConfigurations' => ['array'],
         ]);
 
         $changes = [];
@@ -87,6 +103,11 @@ new class extends Component
         $indicatorSelections = collect($this->selectedIndicatorIds)->map(fn (array $indicatorIds): array => array_map('intval', $indicatorIds))->all();
         $this->evidenceService->save(auth()->user(), $changes, $selections, $indicatorSelections);
         $this->evidenceService->setFeaturedIndicator(auth()->user(), $this->featuredIndicatorId);
+        $configurations = collect($this->selectedDashboardKpiIds)->values()->map(function (int|string $indicatorId, int $position): array {
+            $configuration = $this->dashboardKpiConfigurations[(int) $indicatorId] ?? $this->dashboardKpiConfigurations[(string) $indicatorId] ?? [];
+            return [...$configuration, 'indicator_id' => (int) $indicatorId, 'position' => (int) ($configuration['position'] ?? $position)];
+        })->all();
+        $this->dashboardService->saveDashboardKpis(auth()->user(), $configurations);
         $this->message = 'Presentation module access saved.';
     }
 
@@ -105,7 +126,7 @@ new class extends Component
     #[Computed]
     public function dashboardIndicators(): array
     {
-        return ReleasePackageItem::query()->with('derivedIndicator.contract')->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->where('output_type', 'derived_indicator')->get()->pluck('derivedIndicator')->filter()->unique('id')->values()->all();
+        return ReleasePackageItem::query()->with('derivedIndicator.contract')->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->where('output_type', 'derived_indicator')->get()->filter(fn (ReleasePackageItem $item): bool => $item->derivedIndicator !== null)->unique('derived_indicator_id')->map(fn (ReleasePackageItem $item): array => ['indicator' => $item->derivedIndicator, 'package_id' => $item->statistical_release_package_id])->values()->all();
     }
 
     public function render(): mixed
@@ -161,8 +182,14 @@ new class extends Component
             @endforelse
         </div>
     </x-ui.panel>
-    <x-ui.panel title="Executive dashboard KPI" description="Choose the released indicator shown as the initial OOP/CHE policy KPI.">
-        <x-ui.select label="Initial KPI" wire:model="featuredIndicatorId"><option value="">Use the first eligible indicator</option>@foreach ($this->dashboardIndicators as $indicator)<option value="{{ $indicator->id }}">{{ $indicator->contract?->title ?? $indicator->code }}</option>@endforeach</x-ui.select>
+    <x-ui.panel title="Executive dashboard KPIs" description="Select and order released indicators, then add editorial context and target thresholds without changing approved values.">
+        <div class="space-y-5">
+            <x-ui.select label="Initial KPI fallback" wire:model="featuredIndicatorId"><option value="">Use the first curated KPI</option>@foreach ($this->dashboardIndicators as $entry)<option value="{{ $entry['indicator']->id }}">{{ $entry['indicator']->contract?->title ?? $entry['indicator']->code }}</option>@endforeach</x-ui.select>
+            @foreach ($this->dashboardIndicators as $entry)
+                @php($indicator = $entry['indicator'])
+                <fieldset class="rounded-md border border-border p-4"><legend class="sr-only">{{ $indicator->code }} dashboard KPI</legend><x-ui.checkbox label="{{ $indicator->contract?->title ?? $indicator->code }} ({{ $indicator->period }})" value="{{ $indicator->id }}" wire:model="selectedDashboardKpiIds" /><div class="mt-4 grid gap-4 sm:grid-cols-2"><x-ui.input label="Editorial label" wire:model="dashboardKpiConfigurations.{{ $indicator->id }}.editorial_label" /><x-ui.input label="Position" type="number" min="0" wire:model="dashboardKpiConfigurations.{{ $indicator->id }}.position" /><x-ui.input label="Target" type="number" step="any" wire:model="dashboardKpiConfigurations.{{ $indicator->id }}.target" /><x-ui.input label="Warning threshold" type="number" step="any" wire:model="dashboardKpiConfigurations.{{ $indicator->id }}.warning_threshold" /></div><x-ui.textarea class="mt-4" label="Editorial explanation" wire:model="dashboardKpiConfigurations.{{ $indicator->id }}.editorial_explanation" /></fieldset>
+            @endforeach
+        </div>
     </x-ui.panel>
     <x-ui.alert variant="info" title="Governance boundary">Changing access does not alter approved health financing evidence. Every presentation route and download applies the same access decision, country scope, release eligibility, and disclosure rules.</x-ui.alert>
 </div>

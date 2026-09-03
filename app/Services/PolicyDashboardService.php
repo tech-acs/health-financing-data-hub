@@ -4,11 +4,16 @@ namespace App\Services;
 
 use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
+use App\Models\AuthorizationEvent;
 use App\Models\DerivedIndicator;
+use App\Models\PresentationDashboardKpi;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccountRow;
 use App\Models\User;
 use Brick\Math\BigDecimal;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class PolicyDashboardService
 {
@@ -18,7 +23,7 @@ class PolicyDashboardService
     {
         $evidence = $this->evidence->resolve($user, PresentationModule::ExecutivePolicyDashboard);
         if (! $evidence->available || $evidence->package === null) {
-            return new PolicyDashboardResult(false, $evidence->reason ?? 'Policy dashboard evidence is unavailable.', null, [], [], [], [], $evidence->unavailableReasons);
+            return new PolicyDashboardResult(false, $evidence->reason ?? 'Policy dashboard evidence is unavailable.', null, [], [], [], [], [], $evidence->unavailableReasons);
         }
 
         $package = $evidence->package;
@@ -40,7 +45,7 @@ class PolicyDashboardService
                 ->whereIn('period', $package->reference_periods ?? []);
         })->get();
         if (! $indicator instanceof DerivedIndicator || $indicator->code !== 'OOP_CHE' || $rows->isEmpty()) {
-            return new PolicyDashboardResult(false, 'The release does not contain the outputs required for the policy dashboard.', $package, [], [], [], [], ['The OOP/CHE indicator and SHA flow outputs are not both available.']);
+            return new PolicyDashboardResult(false, 'The release does not contain the outputs required for the policy dashboard.', $package, [], [], [], [], [], ['The OOP/CHE indicator and SHA flow outputs are not both available.']);
         }
 
         $fundFlow = [];
@@ -74,7 +79,44 @@ class PolicyDashboardService
 
         $displayValue = $indicator->getAttribute('display_value');
 
-        return new PolicyDashboardResult(true, null, $package, ['code' => $indicator->code, 'title' => $indicator->contract?->getAttribute('title') ?? $indicator->code, 'value' => $displayValue ?? $indicator->value, 'unit' => $indicator->unit, 'quality' => $indicator->getRawOriginal('quality_status'), 'target' => $target, 'status' => is_numeric($target) && is_numeric($displayValue) ? ((float) $displayValue <= (float) $target ? 'Within target' : 'Above target') : 'Not configured', 'lineage' => $indicator->lineage ?? [], 'limitations' => $indicator->limitations ?? []], $this->formatTree($fundFlow), $this->formatTree($heatmap), $this->formatTree($trend), is_array($package->getAttribute('limitations')) ? array_values($package->getAttribute('limitations')) : [], $incompleteFlows, $incompleteFlowDetails);
+        $curated = PresentationDashboardKpi::query()->with('indicator.contract')->where('statistical_release_package_id', $package->id)->orderBy('position')->get();
+        $kpis = $curated->map(fn (PresentationDashboardKpi $feature): array => $this->formatKpi($feature->indicator, $feature->editorial_label, $feature->editorial_explanation, $feature->target, $feature->warning_threshold))->all();
+        if ($kpis === []) {
+            $kpis = [$this->formatKpi($indicator, null, null, $target, null)];
+        }
+
+        return new PolicyDashboardResult(true, null, $package, $kpis[0], $kpis, $this->formatTree($fundFlow), $this->formatTree($heatmap), $this->formatTree($trend), is_array($package->getAttribute('limitations')) ? array_values($package->getAttribute('limitations')) : [], $incompleteFlows, $incompleteFlowDetails);
+    }
+
+    /** @param list<array<string, mixed>> $configurations */
+    public function saveDashboardKpis(User $administrator, array $configurations): void
+    {
+        Gate::forUser($administrator)->authorize('manage presentation modules');
+        $eligiblePackages = $this->evidence->eligiblePackages()->keyBy('id');
+        $validated = validator(['configurations' => $configurations], [
+            'configurations' => ['array'],
+            'configurations.*.package_id' => ['required', 'integer'],
+            'configurations.*.indicator_id' => ['required', 'integer'],
+            'configurations.*.position' => ['required', 'integer', 'min:0'],
+            'configurations.*.editorial_label' => ['nullable', 'string', 'max:255'],
+            'configurations.*.editorial_explanation' => ['nullable', 'string', 'max:2000'],
+            'configurations.*.target' => ['nullable', 'numeric'],
+            'configurations.*.warning_threshold' => ['nullable', 'numeric'],
+        ])->validate()['configurations'];
+        foreach ($validated as $configuration) {
+            $package = $eligiblePackages->get($configuration['package_id']);
+            if ($package === null || ! $package->items->contains(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'derived_indicator' && $item->derived_indicator_id === $configuration['indicator_id'])) {
+                throw ValidationException::withMessages(['configurations' => 'Every dashboard KPI must belong to an eligible release package.']);
+            }
+        }
+        $before = PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->orderBy('position')->get()->map(fn (PresentationDashboardKpi $kpi): array => $kpi->only(['statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold']))->all();
+        DB::transaction(function () use ($administrator, $validated, $eligiblePackages, $before): void {
+            PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->delete();
+            foreach ($validated as $configuration) {
+                PresentationDashboardKpi::create(['country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $configuration['package_id'], 'derived_indicator_id' => $configuration['indicator_id'], 'position' => $configuration['position'], 'editorial_label' => $configuration['editorial_label'] ?? null, 'editorial_explanation' => $configuration['editorial_explanation'] ?? null, 'target' => $configuration['target'] ?? null, 'warning_threshold' => $configuration['warning_threshold'] ?? null, 'selected_by_user_id' => $administrator->id]);
+            }
+            AuthorizationEvent::create(['event_type' => 'dashboard_kpis_updated', 'actor_user_id' => $administrator->id, 'country_code' => config('health_financing.instance.country_code'), 'role' => 'presentation-module', 'actions' => ['before' => $before, 'after' => $validated], 'reason' => 'Executive dashboard KPI curation changed.']);
+        });
     }
 
     public function flow(?User $user, ?string $focus = null): PolicyFlowResult
@@ -107,6 +149,20 @@ class PolicyDashboardService
     private function add(?BigDecimal $current, BigDecimal $value): BigDecimal
     {
         return ($current ?? BigDecimal::zero())->plus($value);
+    }
+
+    private function formatKpi(?DerivedIndicator $indicator, ?string $editorialLabel, ?string $editorialExplanation, mixed $target, mixed $warningThreshold): array
+    {
+        $value = $indicator?->getAttribute('display_value') ?? $indicator?->value;
+        $status = 'Unavailable';
+        if ($indicator !== null && is_numeric($value) && is_numeric($target)) {
+            $status = (float) $value > (float) $target ? 'Above target' : 'Within target';
+            if (is_numeric($warningThreshold) && (float) $value > (float) $warningThreshold && (float) $value <= (float) $target) {
+                $status = 'Warning';
+            }
+        }
+
+        return ['code' => $indicator?->code, 'title' => $editorialLabel ?? $indicator?->contract?->getAttribute('title') ?? $indicator?->code, 'editorial_label' => $editorialLabel, 'editorial_explanation' => $editorialExplanation, 'value' => $value, 'unit' => $indicator?->unit, 'quality' => $indicator?->getRawOriginal('quality_status'), 'period' => $indicator?->period, 'target' => is_numeric($target) ? number_format((float) $target, 2, '.', '') : null, 'warning_threshold' => is_numeric($warningThreshold) ? number_format((float) $warningThreshold, 2, '.', '') : null, 'status' => $status, 'lineage' => $indicator === null ? [] : ($indicator->lineage ?? []), 'limitations' => $indicator === null ? [] : ($indicator->limitations ?? [])];
     }
 
     /** @param array<string, mixed> $values @return array<string, mixed> */

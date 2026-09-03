@@ -5,6 +5,7 @@ use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DerivedIndicator;
+use App\Models\AuthorizationEvent;
 use App\Models\DisclosureClearance;
 use App\Models\PresentationModuleFeature;
 use App\Models\PresentationModuleSetting;
@@ -14,6 +15,7 @@ use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\PolicyDashboardService;
+use Illuminate\Validation\ValidationException;
 
 function policyDashboardFixture(): array
 {
@@ -90,4 +92,33 @@ test('the policy dashboard excludes non-approved or out-of-period SHA accounts',
     $account->update(['status' => ShaAccountStatus::Approved, 'period' => '2020']);
 
     expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeFalse();
+});
+
+test('administrators can curate ordered dashboard KPIs with editorial target context', function () {
+    [$administrator, $package, $firstIndicator] = policyDashboardFixture();
+    $secondIndicator = DerivedIndicator::factory()->create(['indicator_contract_id' => $firstIndicator->indicator_contract_id, 'code' => 'CHE_TOTAL', 'result_version' => 'derived-v2', 'period' => '2024', 'geography' => 'national', 'display_value' => 100]);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'derived_indicator', 'derived_indicator_id' => $secondIndicator->id, 'output_code' => 'CHE_TOTAL', 'output_version' => 'derived-v2', 'sha_account_id' => null]);
+
+    app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [
+        ['package_id' => $package->id, 'indicator_id' => $secondIndicator->id, 'position' => 0, 'editorial_label' => 'Total CHE', 'editorial_explanation' => 'Total current health expenditure.', 'target' => 120, 'warning_threshold' => 110],
+        ['package_id' => $package->id, 'indicator_id' => $firstIndicator->id, 'position' => 1, 'editorial_label' => 'Household burden', 'editorial_explanation' => 'Out-of-pocket burden.', 'target' => 15, 'warning_threshold' => 14],
+    ]);
+
+    $result = app(PolicyDashboardService::class)->dashboard($administrator);
+
+    expect($result->kpis)->toHaveCount(2)
+        ->and($result->kpis[0]['code'])->toBe('CHE_TOTAL')
+        ->and($result->kpis[0]['editorial_label'])->toBe('Total CHE')
+        ->and($result->kpis[0]['target'])->toBe('120.00')
+        ->and($result->kpis[0]['status'])->toBe('Within target')
+        ->and($result->kpis[1]['code'])->toBe('OOP_CHE')
+        ->and(AuthorizationEvent::query()->where('event_type', 'dashboard_kpis_updated')->where('actor_user_id', $administrator->id)->exists())->toBeTrue();
+});
+
+test('dashboard KPI curation rejects indicators outside the selected release', function () {
+    [$administrator, $package] = policyDashboardFixture();
+    $indicator = DerivedIndicator::factory()->create(['indicator_contract_id' => DerivedIndicator::query()->where('code', 'OOP_CHE')->value('indicator_contract_id'), 'code' => 'UNFEATURED', 'result_version' => 'derived-v2', 'period' => '2024', 'geography' => 'national']);
+
+    expect(fn () => app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0]]))
+        ->toThrow(ValidationException::class);
 });

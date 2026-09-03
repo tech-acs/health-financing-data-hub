@@ -17,7 +17,7 @@ class IndicatorContract extends Model
 
     use HasInstanceScope;
 
-    protected $fillable = ['contract_id', 'country_code', 'code', 'version', 'title', 'domain', 'definition', 'numerator', 'denominator', 'unit', 'period', 'disease_applicability', 'disease_classification_version', 'disease_aggregation', 'disease_scope', 'source_path', 'calculation_method', 'quality_rules', 'limitations', 'status', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'decided_at', 'retired_at', 'supersedes_id'];
+    protected $fillable = ['contract_id', 'country_code', 'code', 'version', 'title', 'domain', 'definition', 'numerator', 'denominator', 'unit', 'period', 'disease_applicability', 'disease_classification_version', 'disease_aggregation', 'disease_scope', 'geography_applicability', 'geography_levels', 'geography_aggregation', 'source_path', 'calculation_method', 'quality_rules', 'limitations', 'status', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'decided_at', 'retired_at', 'supersedes_id'];
 
     protected static function booted(): void
     {
@@ -35,7 +35,7 @@ class IndicatorContract extends Model
 
     protected function casts(): array
     {
-        return ['status' => IndicatorContractStatus::class, 'quality_rules' => 'array', 'limitations' => 'array', 'disease_scope' => 'array', 'decided_at' => 'datetime', 'retired_at' => 'datetime'];
+        return ['status' => IndicatorContractStatus::class, 'quality_rules' => 'array', 'limitations' => 'array', 'disease_scope' => 'array', 'geography_levels' => 'array', 'decided_at' => 'datetime', 'retired_at' => 'datetime'];
     }
 
     public function dependencies(): HasMany

@@ -4,7 +4,9 @@ use App\Enums\ReferenceInputDataType;
 use App\Enums\CurrencyBasis;
 use App\Enums\IndicatorContractStatus;
 use App\Enums\IndicatorPeriodicity;
+use App\Enums\GeographyLevel;
 use App\Models\DerivedIndicator;
+use App\Models\Geography;
 use App\Models\DiseaseClassification;
 use App\Models\DiseaseCode;
 use App\Models\AccountingRound;
@@ -37,6 +39,12 @@ new class extends Component
     public string $calculationGeography = 'national';
 
     public string $calculationDiseaseCode = '';
+
+    public string $geographyApplicability = 'national_only';
+
+    public array $geographyLevels = [];
+
+    public string $geographyAggregation = 'sum';
 
     public string $code = '';
 
@@ -241,6 +249,7 @@ new class extends Component
             'calculation_method' => $this->calculationMethod, 'quality_rules' => $this->qualityRules,
             'disease_applicability' => $this->diseaseApplicability, 'disease_classification_version' => $this->diseaseClassificationVersion ?: null,
             'disease_aggregation' => $this->diseaseApplicability === 'specific' ? $this->diseaseAggregation : null, 'disease_scope' => $this->diseaseApplicability === 'specific' ? $this->diseaseScope : null,
+            'geography_applicability' => $this->geographyApplicability, 'geography_levels' => $this->geographyLevels, 'geography_aggregation' => $this->geographyApplicability === 'national_only' ? null : $this->geographyAggregation,
             'limitations' => $this->limitations === '' ? null : ['statement' => $this->limitations],
             'supersedes_id' => $this->supersedesContractId,
         ], $dependencies);
@@ -278,6 +287,7 @@ new class extends Component
             ->where('indicator_contract_id', $contract->id)
             ->where('period', $this->calculationPeriod)
             ->where('geography', $this->calculationGeography)
+            ->where('disease_code', $contract->disease_applicability === 'specific' ? $this->calculationDiseaseCode : null)
             ->oldest('id')
             ->first();
 
@@ -461,6 +471,8 @@ new class extends Component
                 <x-ui.input wire:model="title" label="Title" placeholder="Current health expenditure as % of GDP" required class="md:col-span-2" /><x-ui.input wire:model="domain" label="Domain" required />
                 <x-ui.input wire:model="unit" label="Unit" required /><x-ui.select wire:model="period" label="Period" required><option value="">Select periodicity</option>@foreach (IndicatorPeriodicity::cases() as $periodicity)<option value="{{ $periodicity->value }}">{{ str($periodicity->value)->replace('_', ' ')->title() }}</option>@endforeach</x-ui.select><x-ui.input wire:model="sourcePath" label="Source-of-record path" required />
                 <x-ui.select wire:model.live="diseaseApplicability" label="Disease applicability"><option value="none">Not disease-scoped</option><option value="specific">Disease-specific</option></x-ui.select>
+                <x-ui.select wire:model.live="geographyApplicability" label="Geography applicability"><option value="national_only">National only</option><option value="regional">Regional only</option><option value="national_and_regional">National and regional</option></x-ui.select>
+                @if ($geographyApplicability !== 'national_only')<x-ui.select wire:model="geographyLevels" label="Regional geography levels" multiple required>@foreach (GeographyLevel::cases() as $level)@if ($level !== GeographyLevel::National)<option value="{{ $level->value }}">{{ str($level->value)->headline() }}</option>@endif @endforeach</x-ui.select><x-ui.select wire:model="geographyAggregation" label="Regional aggregation" required><option value="sum">Sum</option><option value="average">Average</option><option value="non_additive">Non-additive</option></x-ui.select>@endif
                 @if ($diseaseApplicability === 'specific')<x-ui.select wire:model.live="diseaseClassificationVersion" label="Disease classification" required><option value="">Select verified classification</option>@foreach ($this->diseaseClassifications as $classification)<option value="{{ $classification->version }}">{{ $classification->version }} / {{ $classification->title }}</option>@endforeach</x-ui.select><x-ui.select wire:model="diseaseAggregation" label="Disease aggregation" required><option value="sum">Sum</option><option value="average">Average</option><option value="non_additive">Non-additive</option></x-ui.select><x-ui.select wire:model="diseaseScope" label="Disease codes" multiple required>@foreach ($this->diseaseCodes as $diseaseCode)<option value="{{ $diseaseCode->code }}">{{ $diseaseCode->code }} / {{ $diseaseCode->title }}</option>@endforeach</x-ui.select>@endif
                 <x-ui.textarea wire:model="definition" label="Definition" required class="md:col-span-2" /><x-ui.textarea wire:model="numerator" label="Numerator" required /><x-ui.textarea wire:model="denominator" label="Denominator" required /><x-ui.textarea wire:model="calculationMethod" label="Calculation method" required class="md:col-span-2" /><x-ui.textarea wire:model="limitations" label="Limitations and evidence status" class="md:col-span-2" />
                 <x-ui.select wire:model="selectedShaAccountIds" label="SHA account dependencies" multiple required>@foreach ($this->approvedAccounts as $account)<option value="{{ $account->id }}">{{ $account->period }} / {{ $account->version }} / {{ $account->account_id }}</option>@endforeach</x-ui.select>

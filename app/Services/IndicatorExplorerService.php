@@ -3,12 +3,15 @@
 namespace App\Services;
 
 use App\Enums\DerivedIndicatorQualityStatus;
+use App\Enums\GeographyLevel;
 use App\Enums\PresentationModule;
 use App\Models\DerivedIndicator;
+use App\Models\Geography;
 use App\Models\PresentationIndicatorFeature;
 use App\Models\ReleasePackageItem;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Spatie\SimpleExcel\SimpleExcelWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -38,6 +41,8 @@ class IndicatorExplorerService
                 }
             }
         }
+        $geographyCatalog = Geography::query()->where('is_active', true)->whereIn('code', collect($discoverable)->map(fn (array $entry): string => $entry['indicator']->geography)->unique())->get()->keyBy('code');
+        $discoverable = array_values(array_filter($discoverable, fn (array $entry): bool => $this->geographyIsValid($entry['indicator'], $geographyCatalog)));
         $indicators = collect(array_map(fn (array $entry): DerivedIndicator => $entry['indicator'], $discoverable));
         $periods = $indicators->pluck('period')->filter()->unique()->sort()->values()->all();
         $geographies = $indicators->pluck('geography')->filter()->unique()->sort()->values()->all();
@@ -66,6 +71,9 @@ class IndicatorExplorerService
                 'domain' => $indicator->contract?->getAttribute('domain'),
                 'period' => $indicator->period,
                 'geography' => $indicator->geography,
+                'geography_id' => $geographyCatalog->get($indicator->geography)?->id,
+                'geography_name' => $geographyCatalog->get($indicator->geography)?->name,
+                'geography_level' => $this->geographyLevel($geographyCatalog->get($indicator->geography)),
                 'disease_code' => $indicator->disease_code,
                 'disease_classification_version' => $indicator->disease_classification_version,
                 'value' => $indicator->display_value ?? $indicator->value,
@@ -117,10 +125,10 @@ class IndicatorExplorerService
                 $path = $temporaryPath.'.xlsx';
                 try {
                     $writer = SimpleExcelWriter::create($path);
-                    $writer->addHeader(['row_type', 'derived_indicator_id', 'result_version', 'contract_version', 'code', 'title', 'domain', 'period', 'geography', 'disease_code', 'disease_classification_version', 'value', 'underlying_value', 'display_precision', 'unit', 'data_type', 'quality', 'availability', 'release', 'release_id', 'release_reference_period', 'lineage', 'limitations', 'filters', 'sorting', 'available_periods', 'available_geographies', 'available_domains', 'available_diseases', 'unavailable_reasons', 'releases']);
-                    $writer->addRow(['row_type' => 'metadata', 'derived_indicator_id' => null, 'result_version' => null, 'contract_version' => null, 'code' => null, 'title' => null, 'domain' => null, 'period' => null, 'geography' => null, 'disease_code' => null, 'disease_classification_version' => null, 'value' => null, 'underlying_value' => null, 'display_precision' => null, 'unit' => null, 'data_type' => null, 'quality' => null, 'availability' => null, 'release' => implode(', ', array_column($releases, 'version')), 'release_id' => implode(', ', array_column($releases, 'id')), 'release_reference_period' => implode(', ', array_column($releases, 'reference_period')), 'lineage' => null, 'limitations' => null, 'filters' => json_encode($filters, JSON_THROW_ON_ERROR), 'sorting' => $sorting, 'available_periods' => json_encode($result->periods, JSON_THROW_ON_ERROR), 'available_geographies' => json_encode($result->geographies, JSON_THROW_ON_ERROR), 'available_domains' => json_encode($result->domains, JSON_THROW_ON_ERROR), 'available_diseases' => json_encode($result->diseases, JSON_THROW_ON_ERROR), 'unavailable_reasons' => implode(' ', $result->unavailableReasons), 'releases' => json_encode($releases, JSON_THROW_ON_ERROR)]);
+                    $writer->addHeader(['row_type', 'derived_indicator_id', 'result_version', 'contract_version', 'code', 'title', 'domain', 'period', 'geography', 'geography_id', 'geography_name', 'geography_level', 'disease_code', 'disease_classification_version', 'value', 'underlying_value', 'display_precision', 'unit', 'data_type', 'quality', 'availability', 'release', 'release_id', 'release_reference_period', 'lineage', 'limitations', 'filters', 'sorting', 'available_periods', 'available_geographies', 'available_domains', 'available_diseases', 'unavailable_reasons', 'releases']);
+                    $writer->addRow(['row_type' => 'metadata', 'derived_indicator_id' => null, 'result_version' => null, 'contract_version' => null, 'code' => null, 'title' => null, 'domain' => null, 'period' => null, 'geography' => null, 'geography_id' => null, 'geography_name' => null, 'geography_level' => null, 'disease_code' => null, 'disease_classification_version' => null, 'value' => null, 'underlying_value' => null, 'display_precision' => null, 'unit' => null, 'data_type' => null, 'quality' => null, 'availability' => null, 'release' => implode(', ', array_column($releases, 'version')), 'release_id' => implode(', ', array_column($releases, 'id')), 'release_reference_period' => implode(', ', array_column($releases, 'reference_period')), 'lineage' => null, 'limitations' => null, 'filters' => json_encode($filters, JSON_THROW_ON_ERROR), 'sorting' => $sorting, 'available_periods' => json_encode($result->periods, JSON_THROW_ON_ERROR), 'available_geographies' => json_encode($result->geographies, JSON_THROW_ON_ERROR), 'available_domains' => json_encode($result->domains, JSON_THROW_ON_ERROR), 'available_diseases' => json_encode($result->diseases, JSON_THROW_ON_ERROR), 'unavailable_reasons' => implode(' ', $result->unavailableReasons), 'releases' => json_encode($releases, JSON_THROW_ON_ERROR)]);
                     foreach ($rows as $row) {
-                        $writer->addRow(['row_type' => 'data', 'derived_indicator_id' => $row['derived_indicator_id'], 'result_version' => $row['result_version'], 'contract_version' => $row['contract_version'], 'code' => $row['code'], 'title' => $row['title'], 'domain' => $row['domain'], 'period' => $row['period'], 'geography' => $row['geography'], 'disease_code' => $row['disease_code'], 'disease_classification_version' => $row['disease_classification_version'], 'value' => $row['value'], 'underlying_value' => $row['underlying_value'], 'display_precision' => $row['display_precision'], 'unit' => $row['unit'], 'data_type' => $row['data_type'], 'quality' => $row['quality'], 'availability' => $row['availability'], 'release' => $row['release'], 'release_id' => $row['release_id'], 'release_reference_period' => $row['release_reference_period'], 'lineage' => json_encode($row['lineage'], JSON_THROW_ON_ERROR), 'limitations' => json_encode($row['limitations'], JSON_THROW_ON_ERROR), 'filters' => null, 'sorting' => null, 'available_periods' => null, 'available_geographies' => null, 'available_domains' => null, 'available_diseases' => null, 'unavailable_reasons' => null, 'releases' => null]);
+                        $writer->addRow(['row_type' => 'data', 'derived_indicator_id' => $row['derived_indicator_id'], 'result_version' => $row['result_version'], 'contract_version' => $row['contract_version'], 'code' => $row['code'], 'title' => $row['title'], 'domain' => $row['domain'], 'period' => $row['period'], 'geography' => $row['geography'], 'geography_id' => $row['geography_id'], 'geography_name' => $row['geography_name'], 'geography_level' => $row['geography_level'], 'disease_code' => $row['disease_code'], 'disease_classification_version' => $row['disease_classification_version'], 'value' => $row['value'], 'underlying_value' => $row['underlying_value'], 'display_precision' => $row['display_precision'], 'unit' => $row['unit'], 'data_type' => $row['data_type'], 'quality' => $row['quality'], 'availability' => $row['availability'], 'release' => $row['release'], 'release_id' => $row['release_id'], 'release_reference_period' => $row['release_reference_period'], 'lineage' => json_encode($row['lineage'], JSON_THROW_ON_ERROR), 'limitations' => json_encode($row['limitations'], JSON_THROW_ON_ERROR), 'filters' => null, 'sorting' => null, 'available_periods' => null, 'available_geographies' => null, 'available_domains' => null, 'available_diseases' => null, 'unavailable_reasons' => null, 'releases' => null]);
                     }
                     $writer->close();
                     readfile($path);
@@ -137,9 +145,9 @@ class IndicatorExplorerService
 
         return response()->streamDownload(function () use ($result): void {
             $handle = fopen('php://output', 'w');
-            fputcsv($handle, ['code', 'title', 'domain', 'period', 'geography', 'disease_code', 'disease_classification_version', 'value', 'unit', 'quality', 'release', 'release_id', 'lineage', 'limitations']);
+            fputcsv($handle, ['code', 'title', 'domain', 'period', 'geography', 'geography_id', 'geography_name', 'geography_level', 'disease_code', 'disease_classification_version', 'value', 'unit', 'quality', 'release', 'release_id', 'lineage', 'limitations']);
             foreach ($result->rows as $row) {
-                fputcsv($handle, [$row['code'], $row['title'], $row['domain'], $row['period'], $row['geography'], $row['disease_code'], $row['disease_classification_version'], $row['value'], $row['unit'], $row['quality'], $row['release'], $row['release_id'], json_encode($row['lineage'], JSON_THROW_ON_ERROR), json_encode($row['limitations'], JSON_THROW_ON_ERROR)]);
+                fputcsv($handle, [$row['code'], $row['title'], $row['domain'], $row['period'], $row['geography'], $row['geography_id'], $row['geography_name'], $row['geography_level'], $row['disease_code'], $row['disease_classification_version'], $row['value'], $row['unit'], $row['quality'], $row['release'], $row['release_id'], json_encode($row['lineage'], JSON_THROW_ON_ERROR), json_encode($row['limitations'], JSON_THROW_ON_ERROR)]);
             }
             fclose($handle);
         }, 'indicator-explorer.csv', ['Content-Type' => 'text/csv']);
@@ -152,5 +160,21 @@ class IndicatorExplorerService
         }
 
         return in_array($value, is_array($filter) ? $filter : [$filter], true);
+    }
+
+    private function geographyLevel(?Geography $geography): ?string
+    {
+        if ($geography === null) {
+            return null;
+        }
+        $level = $geography->getAttribute('level');
+
+        return ($level instanceof GeographyLevel ? $level : GeographyLevel::from((string) $level))->value;
+    }
+
+    /** @param Collection<string, Geography> $geographyCatalog */
+    private function geographyIsValid(DerivedIndicator $indicator, Collection $geographyCatalog): bool
+    {
+        return $indicator->geography_id !== null && $geographyCatalog->get($indicator->geography)?->id === $indicator->geography_id;
     }
 }

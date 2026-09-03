@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\DerivedIndicatorQualityStatus;
+use App\Enums\GeographyLevel;
 use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
@@ -11,6 +12,7 @@ use App\Models\AccountingRound;
 use App\Models\DerivedIndicator;
 use App\Models\DiseaseClassification;
 use App\Models\DiseaseCode;
+use App\Models\Geography;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\ShaAccount;
@@ -57,6 +59,19 @@ class DerivedIndicatorService
             }
         } elseif ($diseaseCode !== null) {
             throw ValidationException::withMessages(['disease_code' => 'This indicator contract does not support disease scope.']);
+        }
+        $geographyRecord = Geography::query()->where('code', $geography)->where('is_active', true)->first();
+        if ($geographyRecord === null) {
+            throw ValidationException::withMessages(['geography' => 'The requested geography must be an active geography catalogue entry.']);
+        }
+        $rawGeographyLevel = $geographyRecord->getAttribute('level');
+        $geographyLevel = $rawGeographyLevel instanceof GeographyLevel ? $rawGeographyLevel : GeographyLevel::from((string) $rawGeographyLevel);
+        $geographyApplicability = $contract->geography_applicability ?? 'national_only';
+        if (($geographyLevel === GeographyLevel::National && $geographyApplicability === 'regional') || ($geographyLevel !== GeographyLevel::National && $geographyApplicability === 'national_only') || ($geographyLevel !== GeographyLevel::National && ! in_array($geographyLevel->value, $contract->geography_levels ?? [], true))) {
+            throw ValidationException::withMessages(['geography' => 'This indicator contract does not support the requested geography level.']);
+        }
+        if ($geographyLevel !== GeographyLevel::National && $contract->geography_aggregation === null) {
+            throw ValidationException::withMessages(['geography_aggregation' => 'Regional indicators must declare aggregation behavior.']);
         }
         if ($round !== null && ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $period)->exists())) {
             throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the indicator period.']);
@@ -110,7 +125,7 @@ class DerivedIndicatorService
         $quality = $this->quality($dependencies);
         $limitations = $this->limitations($contract, $dependencies, $quality);
 
-        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $round, $diseaseCode, $diseaseClassificationVersion, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
+        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $geographyRecord, $geographyLevel, $round, $diseaseCode, $diseaseClassificationVersion, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
             $existing = DerivedIndicator::query()
                 ->where('indicator_contract_id', $contract->id)
                 ->where('period', $period)
@@ -142,6 +157,7 @@ class DerivedIndicatorService
                 'result_version' => $resultVersion,
                 'period' => $period,
                 'geography' => $geography,
+                'geography_id' => $geographyRecord->id,
                 'disease_code' => $diseaseCode,
                 'disease_classification_version' => $diseaseClassificationVersion,
                 'value' => $value->toScale(12, RoundingMode::HalfUp)->__toString(),
@@ -156,7 +172,7 @@ class DerivedIndicatorService
                 'denominator_unit' => $this->dependencyUnit($dependencies, 'denominator'),
                 'quality_status' => $quality,
                 'limitations' => $limitations,
-                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'period' => $period, 'geography' => $geography, 'disease_code' => $diseaseCode, 'disease_classification_version' => $diseaseClassificationVersion, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
+                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'period' => $period, 'geography' => $geography, 'geography_id' => $geographyRecord->id, 'geography_level' => $geographyLevel->value, 'geography_name' => $geographyRecord->name, 'disease_code' => $diseaseCode, 'disease_classification_version' => $diseaseClassificationVersion, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
                 'dependency_manifest' => $dependencyManifest,
                 'calculation_method' => $contract->calculation_method,
                 'calculated_by_user_id' => $analyst->id,

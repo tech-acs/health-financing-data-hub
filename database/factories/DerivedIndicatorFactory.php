@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Enums\DerivedIndicatorQualityStatus;
 use App\Models\DerivedIndicator;
+use App\Models\Geography;
 use App\Models\IndicatorContract;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -30,6 +31,7 @@ class DerivedIndicatorFactory extends Factory
             'result_version' => 'derived-v1',
             'period' => '2024',
             'geography' => 'national',
+            'geography_id' => fn () => Geography::query()->where('code', 'national')->value('id'),
             'disease_code' => null,
             'disease_classification_version' => null,
             'value' => 25.123456789,

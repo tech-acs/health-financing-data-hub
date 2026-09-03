@@ -197,8 +197,12 @@ class IndicatorContractService
             'disease_classification_version' => ['nullable', 'string', 'max:50'],
             'disease_aggregation' => ['nullable', Rule::in(['sum', 'average', 'non_additive'])],
             'disease_scope' => ['nullable', 'array'], 'disease_scope.*' => ['string', 'max:50'],
+            'geography_applicability' => ['nullable', Rule::in(['national_only', 'regional', 'national_and_regional'])],
+            'geography_levels' => ['nullable', 'array'], 'geography_levels.*' => [Rule::in(['region', 'zone', 'woreda', 'kebele'])],
+            'geography_aggregation' => ['nullable', Rule::in(['sum', 'average', 'non_additive'])],
         ])->validate();
         $validated = [...$validated, ...$this->validatedDiseaseScope($validated)];
+        $validated = [...$validated, ...$this->validatedGeographyScope($validated)];
         $this->assertDependenciesBelongToEthiopia($dependencies);
         if ($validated['supersedes_id'] ?? null) {
             $superseded = IndicatorContract::query()->where('country_code', config('health_financing.instance.country_code'))->find($validated['supersedes_id']);
@@ -253,6 +257,24 @@ class IndicatorContractService
         }
 
         return ['disease_applicability' => 'specific', 'disease_classification_version' => $version, 'disease_aggregation' => $attributes['disease_aggregation'], 'disease_scope' => $scope];
+    }
+
+    /** @param array<string, mixed> $attributes @return array{geography_applicability: string, geography_levels: ?array<int, string>, geography_aggregation: ?string} */
+    private function validatedGeographyScope(array $attributes): array
+    {
+        $applicability = $attributes['geography_applicability'] ?? 'national_only';
+        if ($applicability === 'national_only') {
+            return ['geography_applicability' => $applicability, 'geography_levels' => null, 'geography_aggregation' => null];
+        }
+        $levels = array_values(array_unique($attributes['geography_levels'] ?? []));
+        if ($levels === [] || ($attributes['geography_aggregation'] ?? null) === null) {
+            throw ValidationException::withMessages(['geography_levels' => 'Regional indicators must declare at least one geography level and aggregation behavior.']);
+        }
+        if ($applicability === 'regional' && in_array('national', $levels, true)) {
+            throw ValidationException::withMessages(['geography_levels' => 'Regional geography levels cannot include national.']);
+        }
+
+        return ['geography_applicability' => $applicability, 'geography_levels' => $levels, 'geography_aggregation' => $attributes['geography_aggregation']];
     }
 
     public function submitContractForReview(IndicatorContract $contract, User $steward): IndicatorContract

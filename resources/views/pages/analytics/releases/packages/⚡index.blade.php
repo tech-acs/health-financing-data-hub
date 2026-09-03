@@ -1,7 +1,9 @@
 <?php
 
 use App\Enums\StatisticalReleasePackageStatus;
+use App\Enums\GeographyLevel;
 use App\Models\DerivedIndicator;
+use App\Models\Geography;
 use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
 use App\Services\StatisticalReleasePackageService;
@@ -308,7 +310,7 @@ new class extends Component
     #[Computed]
     public function availableGeographies(): array
     {
-        return ShaAccount::query()
+        $shaGeographies = ShaAccount::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('status', 'APPROVED')
             ->where('period', $this->referencePeriod)
@@ -316,6 +318,33 @@ new class extends Component
             ->orderBy('geography')
             ->pluck('geography')
             ->all();
+        $indicatorGeographies = DerivedIndicator::query()
+            ->with('contract')
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('period', $this->referencePeriod)
+            ->whereNotNull('geography_id')
+            ->whereHas('contract', fn ($query) => $query->where('status', 'APPROVED')->whereIn('geography_applicability', ['regional', 'national_and_regional']))
+            ->get()
+            ->pipe(function ($indicators) {
+                $geographies = Geography::query()->whereIn('id', $indicators->pluck('geography_id')->filter())->get()->keyBy('id');
+
+                return $indicators->map(fn (DerivedIndicator $indicator): array => [$indicator, $geographies->get($indicator->geography_id)]);
+            })
+            ->filter(function (array $entry): bool {
+                $geography = $entry[1];
+                $indicator = $entry[0];
+                $contract = $indicator->contract;
+                if ($geography === null || $contract === null || $indicator->geography_id !== $geography->id || ! $geography->is_active) {
+                    return false;
+                }
+                $level = $geography->level instanceof GeographyLevel ? $geography->level->value : (string) $geography->level;
+
+                return $level !== GeographyLevel::National->value && in_array($level, $contract->geography_levels ?? [], true) && $contract->geography_aggregation !== null;
+            })
+            ->map(fn (array $entry): string => $entry[0]->geography)
+            ->all();
+
+        return collect([...$shaGeographies, ...$indicatorGeographies])->unique()->sort()->values()->all();
     }
 
     public function render(): mixed

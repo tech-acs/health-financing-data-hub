@@ -70,6 +70,32 @@ test('a draft grant can be created before its source system has an active pipeli
         ->toThrow(ValidationException::class);
 });
 
+test('a grant cannot enter review without source-owner evidence', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
+    $grant->sourceOwner()->update(['evidence_reference' => null]);
+    SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id,
+        'status' => 'ACTIVE',
+    ]);
+
+    expect(fn () => app(SourceAuthorizationGrantService::class)->submitForReview($grant, $administrator))
+        ->toThrow(ValidationException::class);
+
+    expect($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft);
+});
+
+test('a grant cannot be revoked without a reason', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'created_by_user_id' => $administrator->id,
+        'status' => SourceAuthorizationGrantStatus::Active,
+    ]);
+
+    expect(fn () => app(SourceAuthorizationGrantService::class)->revoke($grant, $administrator, '   '))
+        ->toThrow(ValidationException::class);
+});
+
 test('a source authorization grant follows the governed lifecycle', function () {
     $administrator = User::factory()->administrator()->create();
     $approver = User::factory()->administrator()->create();

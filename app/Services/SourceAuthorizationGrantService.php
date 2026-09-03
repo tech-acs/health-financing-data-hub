@@ -96,6 +96,9 @@ class SourceAuthorizationGrantService
                 ->exists()) {
                 throw ValidationException::withMessages(['pipeline' => 'The selected source system must have an active ingestion pipeline before the grant can be submitted for review.']);
             }
+            if (blank($grant->sourceOwner?->evidence_reference)) {
+                throw ValidationException::withMessages(['evidence_reference' => 'Source-owner evidence is required before a grant can be submitted for review.']);
+            }
             $approvalWork = ApprovalWork::create([
                 'work_type' => 'grant',
                 'owner_id' => $grant->created_by_user_id,
@@ -148,6 +151,9 @@ class SourceAuthorizationGrantService
     public function revoke(SourceAuthorizationGrant $grant, User $administrator, string $reason): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('update', $grant);
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'A revocation reason is required.']);
+        }
         DB::transaction(function () use ($grant, $administrator, $reason): void {
             $grant = SourceAuthorizationGrant::query()->lockForUpdate()->findOrFail($grant->id);
             $fromStatus = $this->statusOf($grant);

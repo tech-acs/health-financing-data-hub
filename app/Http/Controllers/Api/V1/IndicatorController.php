@@ -24,6 +24,7 @@ class IndicatorController extends Controller
             'period' => ['sometimes', 'string', 'max:100'],
             'geography' => ['sometimes', 'string', 'max:100'],
             'domain' => ['sometimes', 'string', 'max:100'],
+            'disease' => ['sometimes', 'string', 'max:50'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'format' => ['sometimes', 'in:json,csv'],
@@ -44,6 +45,7 @@ class IndicatorController extends Controller
             ['code', 'asc'],
             ['period', 'asc'],
             ['geography', 'asc'],
+            ['disease_code', 'asc'],
             ['release_id', 'asc'],
         ])->values();
         $perPage = (int) ($filters['per_page'] ?? 25);
@@ -68,6 +70,7 @@ class IndicatorController extends Controller
             'available_periods' => $result->periods,
             'available_geographies' => $result->geographies,
             'available_domains' => $result->domains,
+            'available_diseases' => $result->diseases,
             'unavailable_reasons' => $result->unavailableReasons,
         ]]);
     }
@@ -76,9 +79,9 @@ class IndicatorController extends Controller
     {
         return response()->streamDownload(function () use ($paginator): void {
             $handle = fopen('php://output', 'w');
-            fputcsv($handle, ['code', 'title', 'domain', 'period', 'geography', 'value', 'unit', 'data_type', 'quality', 'limitations', 'lineage', 'release_id', 'release_version', 'release_reference_period']);
+            fputcsv($handle, ['code', 'title', 'domain', 'period', 'geography', 'disease_code', 'disease_classification_version', 'value', 'unit', 'data_type', 'quality', 'limitations', 'lineage', 'release_id', 'release_version', 'release_reference_period']);
             foreach ($paginator->items() as $row) {
-                fputcsv($handle, [$row['code'], $row['title'], $row['domain'], $row['period'], $row['geography'], $row['value'], $row['unit'], $row['data_type'], $row['quality'], json_encode($row['limitations'], JSON_THROW_ON_ERROR), json_encode($row['lineage'], JSON_THROW_ON_ERROR), $row['release_id'], $row['release'], $row['release_reference_period']]);
+                fputcsv($handle, [$row['code'], $row['title'], $row['domain'], $row['period'], $row['geography'], $row['disease_code'], $row['disease_classification_version'], $row['value'], $row['unit'], $row['data_type'], $row['quality'], json_encode($row['limitations'], JSON_THROW_ON_ERROR), json_encode($row['lineage'], JSON_THROW_ON_ERROR), $row['release_id'], $row['release'], $row['release_reference_period']]);
             }
             fclose($handle);
         }, 'indicators.csv', ['Content-Type' => 'text/csv']);

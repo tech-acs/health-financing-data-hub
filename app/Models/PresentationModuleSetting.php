@@ -12,7 +12,7 @@ class PresentationModuleSetting extends Model
 {
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'module', 'enabled', 'access_level', 'view_permission', 'updated_by_user_id'];
+    protected $fillable = ['country_code', 'module', 'enabled', 'access_level', 'view_permission', 'featured_indicator_id', 'updated_by_user_id'];
 
     protected function casts(): array
     {

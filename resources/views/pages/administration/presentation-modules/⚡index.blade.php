@@ -6,6 +6,8 @@ use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Models\PresentationModuleFeature;
 use App\Models\PresentationIndicatorFeature;
+use App\Models\DerivedIndicator;
+use App\Models\ReleasePackageItem;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use Livewire\Attributes\Computed;
@@ -20,6 +22,8 @@ new class extends Component
     public array $selectedPackageIds = [];
 
     public array $selectedIndicatorIds = [];
+
+    public ?int $featuredIndicatorId = null;
 
     public ?string $message = null;
 
@@ -49,6 +53,9 @@ new class extends Component
                 ->pluck('statistical_release_package_id')
                 ->map(fn (int $id): string => (string) $id)
                 ->all();
+            if ($module === PresentationModule::ExecutivePolicyDashboard->value) {
+                $this->featuredIndicatorId = $setting->featured_indicator_id;
+            }
         }
         foreach ($this->eligiblePackages as $package) {
             $this->selectedIndicatorIds[$package->id] = PresentationIndicatorFeature::query()->where('statistical_release_package_id', $package->id)->pluck('derived_indicator_id')->map(fn (int $id): string => (string) $id)->all();
@@ -69,6 +76,7 @@ new class extends Component
             'selectedIndicatorIds' => ['array'],
             'selectedIndicatorIds.*' => ['array'],
             'selectedIndicatorIds.*.*' => ['integer'],
+            'featuredIndicatorId' => ['nullable', 'integer'],
         ]);
 
         $changes = [];
@@ -78,6 +86,7 @@ new class extends Component
         $selections = collect($this->selectedPackageIds)->map(fn (array $packageIds): array => array_map('intval', $packageIds))->all();
         $indicatorSelections = collect($this->selectedIndicatorIds)->map(fn (array $indicatorIds): array => array_map('intval', $indicatorIds))->all();
         $this->evidenceService->save(auth()->user(), $changes, $selections, $indicatorSelections);
+        $this->evidenceService->setFeaturedIndicator(auth()->user(), $this->featuredIndicatorId);
         $this->message = 'Presentation module access saved.';
     }
 
@@ -91,6 +100,12 @@ new class extends Component
     public function eligiblePackages(): array
     {
         return $this->evidenceService->eligiblePackages()->all();
+    }
+
+    #[Computed]
+    public function dashboardIndicators(): array
+    {
+        return ReleasePackageItem::query()->with('derivedIndicator.contract')->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->where('output_type', 'derived_indicator')->get()->pluck('derivedIndicator')->filter()->unique('id')->values()->all();
     }
 
     public function render(): mixed
@@ -145,6 +160,9 @@ new class extends Component
                 <x-ui.empty-state title="No eligible release packages" description="Approve and mark a statistical release package current before featuring it." icon="releases" />
             @endforelse
         </div>
+    </x-ui.panel>
+    <x-ui.panel title="Executive dashboard KPI" description="Choose the released indicator shown as the initial OOP/CHE policy KPI.">
+        <x-ui.select label="Initial KPI" wire:model="featuredIndicatorId"><option value="">Use the first eligible indicator</option>@foreach ($this->dashboardIndicators as $indicator)<option value="{{ $indicator->id }}">{{ $indicator->contract?->title ?? $indicator->code }}</option>@endforeach</x-ui.select>
     </x-ui.panel>
     <x-ui.alert variant="info" title="Governance boundary">Changing access does not alter approved health financing evidence. Every presentation route and download applies the same access decision, country scope, release eligibility, and disclosure rules.</x-ui.alert>
 </div>

@@ -23,6 +23,7 @@ use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
+use App\Services\PolicyDashboardService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use Illuminate\Support\Facades\Route;
@@ -31,9 +32,7 @@ Route::get('/setup', [InstallationController::class, 'create'])->name('installat
 Route::post('/setup', [InstallationController::class, 'store'])->name('installation.store');
 Route::view('/', 'welcome')->middleware(EnsureInstanceConfigured::class);
 
-Route::get('/policy-dashboard', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
-    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::ExecutivePolicyDashboard->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::ExecutivePolicyDashboard)]);
-})->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.dashboard');
+Route::get('/policy-dashboard', fn (PolicyDashboardService $service) => view('pages.presentation.policy-dashboard', ['dashboard' => $service->dashboard(request()->user())]))->middleware([EnsureInstanceConfigured::class, 'presentation.module:executive-policy-dashboard'])->name('presentation.dashboard');
 
 Route::livewire('/matrices', 'pages::presentation.matrices.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
 Route::get('/matrices/export', fn (MatrixTableService $service) => $service->export(request()->user()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices.export');

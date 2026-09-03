@@ -98,6 +98,16 @@ class PresentationEvidenceService
         }
     }
 
+    public function setFeaturedIndicator(User $administrator, ?int $indicatorId): void
+    {
+        Gate::forUser($administrator)->authorize('manage presentation modules');
+        $setting = $this->modules->setting(PresentationModule::ExecutivePolicyDashboard);
+        if ($indicatorId !== null && ! ReleasePackageItem::query()->whereIn('statistical_release_package_id', $this->eligiblePackages()->pluck('id'))->where('output_type', 'derived_indicator')->where('derived_indicator_id', $indicatorId)->exists()) {
+            throw ValidationException::withMessages(['featuredIndicatorId' => 'The initial KPI must be included in an approved current release.']);
+        }
+        $setting->update(['featured_indicator_id' => $indicatorId, 'updated_by_user_id' => $administrator->id]);
+    }
+
     public function resolve(?User $user, PresentationModule|string $module): PresentationEvidenceResult
     {
         $setting = $this->modules->setting($module);
@@ -151,7 +161,7 @@ class PresentationEvidenceService
                 }
                 if ($audience === 'public' && $item->output_type === 'sha_account') {
                     $clearance = DisclosureClearance::query()->where('statistical_release_package_id', $package->id)->where('output_type', 'sha_account')->where('output_id', $item->sha_account_id)->where('audience', 'public')->latest('reviewed_at')->first();
-                    if ($moduleValue !== PresentationModule::MatrixTables->value || $clearance === null || $clearance->getRawOriginal('decision') !== DisclosureClearanceDecision::Cleared->value || ($clearance->getRawOriginal('re_review_at') !== null && Carbon::parse((string) $clearance->getRawOriginal('re_review_at'))->isPast())) {
+                    if (! in_array($moduleValue, [PresentationModule::MatrixTables->value, PresentationModule::ExecutivePolicyDashboard->value], true) || $clearance === null || $clearance->getRawOriginal('decision') !== DisclosureClearanceDecision::Cleared->value || ($clearance->getRawOriginal('re_review_at') !== null && Carbon::parse((string) $clearance->getRawOriginal('re_review_at'))->isPast())) {
                         $reasons[] = 'Source-level evidence is not available through public presentation modules.';
 
                         continue;

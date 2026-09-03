@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Models\PresentationModuleFeature;
+use App\Models\PresentationIndicatorFeature;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use Livewire\Attributes\Computed;
@@ -17,6 +18,8 @@ new class extends Component
     public array $enabled = [];
 
     public array $selectedPackageIds = [];
+
+    public array $selectedIndicatorIds = [];
 
     public ?string $message = null;
 
@@ -47,6 +50,9 @@ new class extends Component
                 ->map(fn (int $id): string => (string) $id)
                 ->all();
         }
+        foreach ($this->eligiblePackages as $package) {
+            $this->selectedIndicatorIds[$package->id] = PresentationIndicatorFeature::query()->where('statistical_release_package_id', $package->id)->pluck('derived_indicator_id')->map(fn (int $id): string => (string) $id)->all();
+        }
     }
 
     public function save(): void
@@ -60,6 +66,9 @@ new class extends Component
             'selectedPackageIds' => ['array'],
             'selectedPackageIds.*' => ['array'],
             'selectedPackageIds.*.*' => ['integer'],
+            'selectedIndicatorIds' => ['array'],
+            'selectedIndicatorIds.*' => ['array'],
+            'selectedIndicatorIds.*.*' => ['integer'],
         ]);
 
         $changes = [];
@@ -67,7 +76,8 @@ new class extends Component
             $changes[$module] = ['enabled' => (bool) ($this->enabled[$module] ?? false), 'access_level' => $this->accessLevels[$module] ?? PresentationAccessLevel::Public->value];
         }
         $selections = collect($this->selectedPackageIds)->map(fn (array $packageIds): array => array_map('intval', $packageIds))->all();
-        $this->evidenceService->save(auth()->user(), $changes, $selections);
+        $indicatorSelections = collect($this->selectedIndicatorIds)->map(fn (array $indicatorIds): array => array_map('intval', $indicatorIds))->all();
+        $this->evidenceService->save(auth()->user(), $changes, $selections, $indicatorSelections);
         $this->message = 'Presentation module access saved.';
     }
 
@@ -126,6 +136,10 @@ new class extends Component
                             <x-ui.checkbox label="{{ $definition['label'] }}" value="{{ $package->id }}" wire:model="selectedPackageIds.{{ $module }}" />
                         @endforeach
                     </div>
+                    @php($packageIndicators = $package->items->where('output_type', 'derived_indicator')->pluck('derivedIndicator')->filter())
+                    @if ($packageIndicators->isNotEmpty())
+                        <div class="mt-4 border-t border-border pt-4"><p class="text-xs font-semibold uppercase tracking-wider text-muted">Discoverable indicators</p><div class="mt-3 grid gap-3 sm:grid-cols-2">@foreach ($packageIndicators as $indicator)<x-ui.checkbox label="{{ $indicator->contract?->title ?? $indicator->code }}" value="{{ $indicator->id }}" wire:model="selectedIndicatorIds.{{ $package->id }}" />@endforeach</div></div>
+                    @endif
                 </div>
             @empty
                 <x-ui.empty-state title="No eligible release packages" description="Approve and mark a statistical release package current before featuring it." icon="releases" />

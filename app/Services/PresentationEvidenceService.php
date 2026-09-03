@@ -7,6 +7,7 @@ use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DisclosureClearance;
+use App\Models\PresentationIndicatorFeature;
 use App\Models\PresentationModuleFeature;
 use App\Models\ReleasePackageItem;
 use App\Models\StatisticalReleasePackage;
@@ -28,6 +29,7 @@ class PresentationEvidenceService
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('status', StatisticalReleasePackageStatus::Approved)
             ->where('is_current', true)
+            ->with('items.derivedIndicator.contract')
             ->latest('decided_at')
             ->get();
     }
@@ -62,17 +64,38 @@ class PresentationEvidenceService
     }
 
     /** @param array<string, array{enabled: bool, access_level: string}> $changes @param array<string, list<int>> $selections */
-    public function save(User $administrator, array $changes, array $selections): void
+    /** @param array<string, array<int, int>> $indicatorSelections */
+    public function save(User $administrator, array $changes, array $selections, array $indicatorSelections = []): void
     {
         Gate::forUser($administrator)->authorize('manage presentation modules');
 
-        DB::transaction(function () use ($administrator, $changes, $selections): void {
+        DB::transaction(function () use ($administrator, $changes, $selections, $indicatorSelections): void {
             $this->modules->update($administrator, $changes);
             foreach ($this->modules->definitions() as $module => $definition) {
                 $packageIds = ($changes[$module]['enabled'] ?? false) ? ($selections[$module] ?? []) : [];
                 $this->feature($administrator, $module, $packageIds);
             }
+            $this->featureIndicators($administrator, $indicatorSelections);
         });
+    }
+
+    /** @param array<int|string, list<int>> $selections */
+    public function featureIndicators(User $administrator, array $selections): void
+    {
+        Gate::forUser($administrator)->authorize('manage presentation modules');
+        $packageIds = array_unique([...array_map('intval', array_keys($selections)), ...PresentationIndicatorFeature::query()->pluck('statistical_release_package_id')->map(fn (int $id): int => $id)->all()]);
+        foreach ($packageIds as $packageId) {
+            $indicatorIds = $selections[$packageId] ?? $selections[(string) $packageId] ?? [];
+            $package = StatisticalReleasePackage::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', StatisticalReleasePackageStatus::Approved)->where('is_current', true)->findOrFail((int) $packageId);
+            $eligibleIds = $package->items()->where('output_type', 'derived_indicator')->whereIn('derived_indicator_id', $indicatorIds)->pluck('derived_indicator_id')->all();
+            if (count($eligibleIds) !== count(array_unique($indicatorIds))) {
+                throw ValidationException::withMessages(['indicators' => 'Only indicators included in the approved current package can be discovered.']);
+            }
+            PresentationIndicatorFeature::query()->where('statistical_release_package_id', $package->id)->delete();
+            foreach (array_unique($eligibleIds) as $indicatorId) {
+                PresentationIndicatorFeature::create(['country_code' => $package->country_code, 'statistical_release_package_id' => $package->id, 'derived_indicator_id' => $indicatorId, 'selected_by_user_id' => $administrator->id]);
+            }
+        }
     }
 
     public function resolve(?User $user, PresentationModule|string $module): PresentationEvidenceResult

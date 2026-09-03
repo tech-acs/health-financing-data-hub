@@ -21,6 +21,7 @@ use App\Models\SourceOwner;
 use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
+use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
@@ -37,9 +38,8 @@ Route::get('/policy-dashboard', function (PresentationModuleService $service, Pr
 Route::livewire('/matrices', 'pages::presentation.matrices.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices');
 Route::get('/matrices/export', fn (MatrixTableService $service) => $service->export(request()->user()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:matrix-tables'])->name('presentation.matrices.export');
 
-Route::get('/data-explorer', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
-    return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::IndicatorExplorer->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::IndicatorExplorer)]);
-})->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer');
+Route::livewire('/data-explorer', 'pages::presentation.explorer.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer');
+Route::get('/data-explorer/export', fn (IndicatorExplorerService $service) => $service->export(request()->user(), request()->query()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer.export');
 
 Route::get('/reports', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
     return view('pages.presentation.module', ['module' => $service->definitions()[PresentationModule::NationalReports->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::NationalReports)]);

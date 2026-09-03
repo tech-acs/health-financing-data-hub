@@ -19,7 +19,7 @@ use ZipArchive;
 function ghedSubmissionFixture(): array
 {
     $administrator = User::factory()->administrator()->create();
-    $package = StatisticalReleasePackage::factory()->create(['version' => 'release-ghed-v1', 'dependency_manifest' => ['release' => 'release-ghed-v1'], 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    $package = StatisticalReleasePackage::factory()->create(['version' => 'release-ghed-v1', 'dependency_manifest' => ['release' => 'release-ghed-v1'], 'quality_assessment' => ['status' => 'PASS', 'balance_status' => 'PASS'], 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024']);
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'output_version' => $account->version, 'derived_indicator_id' => null]);
     ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'hc' => 'HC.1', 'value' => 125, 'expenditure_type' => 'CURRENT']);

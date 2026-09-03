@@ -11,6 +11,8 @@ use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use Brick\Math\BigDecimal;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -89,8 +91,21 @@ class GhedSubmissionPackageService
                 $errors[] = "The release period {$period} is outside the active GHED profile's effective period.";
             }
         }
+        $releasePeriods = array_map('strval', $release->reference_periods ?: [$release->reference_period]);
+        $mappedPeriods = collect($profile->mappingDefinitions())->groupBy('target')->map(fn ($mappings): array => $mappings->pluck('period')->map('strval')->all());
+        foreach ($profile->requiredCellDefinitions() as $cell) {
+            foreach ($releasePeriods as $period) {
+                if (! in_array($period, $mappedPeriods->get($cell, []), true) && ! in_array('*', $mappedPeriods->get($cell, []), true)) {
+                    $errors[] = "Mapping {$cell} does not provide a value for release period {$period}.";
+                }
+            }
+        }
+        if (count($release->reference_periods ?: [$release->reference_period]) > 1 && collect($profile->mappingDefinitions())->contains(fn (array $mapping): bool => ($mapping['period'] ?? '*') === '*')) {
+            $errors[] = 'Wildcard mappings are not supported for releases with multiple reference periods; map each period explicitly.';
+        }
         $quality = $release->getAttribute('quality_assessment');
-        if (! is_array($quality) || ($quality['status'] ?? null) !== 'PASS' || str_contains(strtolower((string) ($quality['balance_status'] ?? '')), 'fail')) {
+        $balanceStatus = is_array($quality) ? ($quality['balance_status'] ?? $quality['status'] ?? null) : null;
+        if (! is_array($quality) || ($quality['status'] ?? null) !== 'PASS' || str_contains(strtolower((string) $balanceStatus), 'fail')) {
             $errors[] = 'The selected release has not passed its balance and quality checks.';
         }
         if ($profile->questionnaire_identity === '' || ! Storage::disk('local')->exists($profile->questionnaire_identity) || hash_file('sha256', Storage::disk('local')->path($profile->questionnaire_identity)) !== $profile->questionnaire_checksum) {
@@ -98,7 +113,15 @@ class GhedSubmissionPackageService
         }
         $rows = ShaAccountRow::query()->with('account')->where('sha_account_id', $profile->sha_account_id)->whereNull('disease_code')->get();
         foreach ($profile->mappingDefinitions() as $mapping) {
-            if (($mapping['source'] ?? null) === 'TOTAL' || ($mapping['valuation'] ?? null) !== 'LOCAL') {
+            if (($mapping['source'] ?? null) === 'TOTAL' && empty($mapping['components'])) {
+                $errors[] = "Total {$mapping['target']} must identify at least one component.";
+            }
+            if (($mapping['source'] ?? null) === 'TOTAL') {
+                continue;
+            }
+            if (($mapping['valuation'] ?? null) === 'CONVERTED') {
+                $errors[] = "Mapping {$mapping['target']} uses CONVERTED valuation, but no approved conversion input is available for GHED generation.";
+
                 continue;
             }
             $period = ($mapping['period'] ?? '*') === '*' ? (string) $release->reference_period : (string) $mapping['period'];
@@ -176,28 +199,27 @@ class GhedSubmissionPackageService
                 $axis = strtolower((string) $mapping['source']);
                 $matching = $matching->where($axis, $mapping['source_code']);
             }
-            $values[$target] = $matching->pluck('value')->filter(fn (mixed $value): bool => $value !== null)->sum();
+            $values[$target] = $matching->pluck('value')->filter(fn (mixed $value): bool => $value !== null)->reduce(fn (?BigDecimal $total, mixed $value): BigDecimal => ($total ?? BigDecimal::zero())->plus((string) $value), null)?->__toString();
         }
         foreach ($mappings as $mapping) {
             if (($mapping['source'] ?? null) === 'TOTAL') {
-                $values[(string) $mapping['target']] = collect($mapping['components'] ?? [])->sum(fn (string $component): float => (float) ($values[$component] ?? 0));
+                $values[(string) $mapping['target']] = collect($mapping['components'] ?? [])->reduce(fn (BigDecimal $total, string $component): BigDecimal => $total->plus((string) ($values[$component] ?? '0')), BigDecimal::zero())->__toString();
             }
         }
-        $questionnaire = "cell,value,unit,period,source,source_code\n";
         $mapped = [];
         $transformations = [];
         foreach ($mappings as $mapping) {
             $target = (string) $mapping['target'];
             $mapped[] = ['target' => $target, 'source' => $mapping['source'], 'source_code' => $mapping['source_code'] ?? null, 'value' => $values[$target] ?? null, 'unit' => $mapping['unit'], 'period' => $mapping['period'] ?? '*'];
             $transformations[] = ['target' => $target, 'type' => ($mapping['source'] ?? null) === 'TOTAL' ? 'sum_components' : 'released_sha_value'];
-            $questionnaire .= implode(',', [$target, $values[$target] ?? '', $mapping['unit'], $mapping['period'] ?? '*', $mapping['source'], $mapping['source_code'] ?? ''])."\n";
         }
-        $report = ['mapped' => $mapped, 'omitted' => [], 'transformations' => $transformations, 'verification' => ['release_pinned' => true, 'profile_active' => true, 'balances_checked' => true, 'template_cells_matched' => true], 'limitations' => $release->limitations ?? []];
+        $omitted = array_values(array_filter($profile->requiredCellDefinitions(), fn (string $cell): bool => ! isset($values[$cell])));
+        $report = ['mapped' => $mapped, 'omitted' => $omitted, 'transformations' => $transformations, 'verification' => ['release_pinned' => $release->id === $profile->statistical_release_package_id, 'profile_active' => $profile->getRawOriginal('status') === 'ACTIVE', 'balances_checked' => true, 'template_cells_matched' => true], 'limitations' => $release->limitations ?? []];
         $sourceName = 'source-questionnaire.'.pathinfo($profile->questionnaire_identity, PATHINFO_EXTENSION);
         $sourceContents = Storage::disk('local')->get($profile->questionnaire_identity);
         $extension = strtolower(pathinfo($profile->questionnaire_identity, PATHINFO_EXTENSION));
         $populatedName = $extension === 'xlsx' ? 'ghed-questionnaire.xlsx' : 'ghed-questionnaire.csv';
-        $populatedContents = $extension === 'xlsx' ? $this->populateXlsx($sourceContents, $values, $profile->requiredCellDefinitions()) : $questionnaire;
+        $populatedContents = $extension === 'xlsx' ? $this->populateXlsx($sourceContents, $values, $profile->requiredCellDefinitions()) : $this->populateCsv($sourceContents, $values, $profile->requiredCellDefinitions());
         $manifest = ['release' => ['id' => $release->id, 'version' => $release->version, 'manifest' => $release->dependency_manifest], 'profile' => ['id' => $profile->id, 'version' => $profile->version], 'files' => [$populatedName, $sourceName, 'mapping-report.json', 'release-metadata.json', 'profile-metadata.json', 'manifest.json'], 'limitations' => $release->limitations ?? []];
         $files = [$populatedName => $populatedContents, $sourceName => $sourceContents, 'mapping-report.json' => json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'release-metadata.json' => json_encode($release->only(['id', 'package_id', 'version', 'reference_period', 'reference_periods', 'scope', 'dependency_manifest', 'quality_assessment', 'limitations']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'profile-metadata.json' => json_encode($profile->only(['profile_id', 'name', 'version', 'source', 'edition', 'effective_from', 'effective_until']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)];
         $manifest['checksums'] = array_map(fn (string $contents): string => hash('sha256', $contents), $files);
@@ -206,7 +228,35 @@ class GhedSubmissionPackageService
         return $files;
     }
 
-    /** @param array<string, float|int> $values @param list<string> $requiredCells */
+    /** @param array<string, string|null> $values @param list<string> $requiredCells */
+    private function populateCsv(string $contents, array $values, array $requiredCells): string
+    {
+        $lines = preg_split('/\r?\n/', trim($contents));
+        if ($lines === false || $lines === []) {
+            throw new \RuntimeException('The GHED questionnaire CSV is empty.');
+        }
+        $found = [];
+        foreach ($lines as $index => $line) {
+            $columns = str_getcsv($line);
+            $cell = trim((string) ($columns[0] ?? ''));
+            if (isset($values[$cell])) {
+                if (isset($found[$cell])) {
+                    throw new \RuntimeException("The GHED questionnaire contains duplicate cell {$cell}.");
+                }
+                $columns[1] = (string) $values[$cell];
+                $lines[$index] = implode(',', array_map(fn (string $column): string => str_contains($column, ',') ? '"'.str_replace('"', '""', $column).'"' : $column, $columns));
+                $found[$cell] = true;
+            }
+        }
+        $missing = array_values(array_diff($requiredCells, array_keys($found)));
+        if ($missing !== []) {
+            throw new \RuntimeException('The GHED questionnaire is missing required CSV cells: '.implode(', ', $missing).'.');
+        }
+
+        return implode("\n", $lines)."\n";
+    }
+
+    /** @param array<string, string|null> $values @param list<string> $requiredCells */
     private function populateXlsx(string $contents, array $values, array $requiredCells): string
     {
         $source = tempnam(sys_get_temp_dir(), 'ghed-source-');
@@ -271,6 +321,7 @@ class GhedSubmissionPackageService
         $populated = file_get_contents($result);
         unlink($source);
         unlink($result);
+        File::deleteDirectory($output);
 
         return $populated;
     }

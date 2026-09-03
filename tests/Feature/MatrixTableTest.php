@@ -1,12 +1,14 @@
 <?php
 
 use App\Enums\PresentationModule;
+use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaValueType;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DisclosureClearance;
 use App\Models\PresentationModuleFeature;
+use App\Models\ReferenceInput;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
@@ -17,11 +19,12 @@ use App\Services\PresentationModuleService;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
-function featuredMatrixPackage(): StatisticalReleasePackage
+function featuredMatrixPackage(array $manifest = []): StatisticalReleasePackage
 {
     $package = StatisticalReleasePackage::factory()->create([
         'status' => StatisticalReleasePackageStatus::Approved,
         'is_current' => true,
+        'dependency_manifest' => $manifest,
     ]);
     $account = ShaAccount::factory()->create([
         'status' => ShaAccountStatus::Approved,
@@ -144,4 +147,42 @@ test('matrix preserves null coordinate breakdowns and audits them as null rows',
 test('invalid matrix views are unavailable rather than server errors', function () {
     expect(fn () => app(MatrixTableService::class)->grid(null, 'unknown'))
         ->toThrow(NotFoundHttpException::class);
+});
+
+test('matrix valuation modes calculate from governed released dependencies', function () {
+    $fx = ReferenceInput::factory()->create(['series_key' => 'FX_USD_ETB', 'unit' => 'ETB_PER_USD', 'value' => 50, 'period' => '2024', 'status' => ReferenceInputStatus::Approved, 'version' => 'reference-fx-v1']);
+    $gdp = ReferenceInput::factory()->create(['series_key' => 'GDP_CURRENT_ETB', 'unit' => 'ETB', 'value' => 1000, 'period' => '2024', 'status' => ReferenceInputStatus::Approved, 'version' => 'reference-gdp-v1']);
+    $package = featuredMatrixPackage([
+        ['type' => 'reference_input', 'id' => $fx->id, 'series_key' => $fx->series_key, 'version' => $fx->version, 'period' => $fx->period],
+        ['type' => 'reference_input', 'id' => $gdp->id, 'series_key' => $gdp->series_key, 'version' => $gdp->version, 'period' => $gdp->period],
+    ]);
+
+    $service = app(MatrixTableService::class);
+
+    expect($service->grid(null, 'hc_hp', 'local')->cells['HC.1']['HP.1']['value'])->toBe('20.00')
+        ->and($service->grid(null, 'hc_hp', 'usd')->cells['HC.1']['HP.1']['value'])->toBe('0.40')
+        ->and($service->grid(null, 'hc_hp', 'che_percent')->cells['HC.1']['HP.1']['value'])->toBe('100.000')
+        ->and($service->grid(null, 'hc_hp', 'gdp_percent')->cells['HC.1']['HP.1']['value'])->toBe('2.000')
+        ->and($service->grid(null, 'hc_hp', 'usd')->dependencies[0]['version'])->toBe($fx->version)
+        ->and($package->version)->not->toBeEmpty();
+});
+
+test('matrix valuation reports unavailable dependencies instead of falling back', function () {
+    featuredMatrixPackage();
+
+    $result = app(MatrixTableService::class)->grid(null, 'hc_hp', 'usd');
+
+    expect($result->available)->toBeTrue()
+        ->and($result->cells['HC.1']['HP.1']['value'])->toBeNull()
+        ->and($result->unavailableReasons)->toContain('An approved release-linked USD exchange rate is unavailable for period 2024.');
+});
+
+test('matrix valuation rejects an incompatible approved dependency unit', function () {
+    $fx = ReferenceInput::factory()->create(['series_key' => 'FX_USD_ETB', 'unit' => 'USD', 'value' => 50, 'period' => '2024', 'status' => ReferenceInputStatus::Approved, 'version' => 'reference-fx-v1']);
+    featuredMatrixPackage([['type' => 'reference_input', 'id' => $fx->id, 'series_key' => $fx->series_key, 'version' => $fx->version, 'period' => $fx->period]]);
+
+    $result = app(MatrixTableService::class)->grid(null, 'hc_hp', 'usd');
+
+    expect($result->cells['HC.1']['HP.1']['value'])->toBeNull()
+        ->and($result->unavailableReasons)->toContain('The approved release-linked FX_USD_ETB input has an incompatible unit for period 2024.');
 });

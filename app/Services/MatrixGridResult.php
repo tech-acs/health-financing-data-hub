@@ -17,5 +17,11 @@ final readonly class MatrixGridResult
         public string $matrix = 'hc_hp',
         public string $rowLabel = 'Health care function',
         public string $columnLabel = 'Health care provider',
+        public string $valuation = 'local',
+        /** @var list<array<string, mixed>> */
+        public array $dependencies = [],
+        /** @var list<string> */
+        public array $unavailableReasons = [],
+        public int $displayPrecision = 2,
     ) {}
 }

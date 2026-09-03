@@ -1,42 +1,4 @@
-<!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="description" content="Connect existing financial and health systems to produce timely, comparable, traceable SHA 2011 evidence.">
-        <title>Health Financing Data Hub</title>
-        <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=figtree:400,500,600,700&display=swap" rel="stylesheet" />
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
-    </head>
-    <body class="bg-background font-sans text-foreground antialiased">
-        <div class="min-h-screen overflow-hidden">
-            <header class="border-b border-border bg-surface/95">
-                <div class="mx-auto flex max-w-7xl items-center justify-between gap-6 px-5 py-4 sm:px-8 lg:px-10">
-                    <a href="{{ url('/') }}" class="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Health Financing Data Hub home">
-                        <x-application-logo />
-                    </a>
-                    <div class="hidden items-center gap-5 lg:flex">
-                        <a href="#capabilities" class="rounded-md text-sm text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Capabilities</a>
-                        <x-layout.public-navigation />
-                    </div>
-                    <div class="flex items-center gap-3">
-                        @auth
-                            <x-ui.button href="{{ route('dashboard') }}" size="sm">Open workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>
-                        @else
-                            <a href="{{ route('login') }}" class="inline-flex min-h-10 items-center justify-center rounded-md px-3 text-sm font-semibold text-primary-strong underline-offset-4 hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Sign in</a>
-                        @endauth
-                    </div>
-                </div>
-                @php($publicModules = app(\App\Services\PresentationModuleService::class)->navigation(auth()->user()))
-                <nav class="flex gap-2 overflow-x-auto border-t border-border px-5 py-3 text-sm text-muted lg:hidden" aria-label="Landing page module navigation">
-                    @foreach ($publicModules as $module)
-                        <a href="{{ route($module['route']) }}" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ $module['label'] }}</a>
-                    @endforeach
-                </nav>
-            </header>
-
-            <main>
+<x-public-layout>
                 <section class="relative border-b border-border bg-surface">
                     <div class="mx-auto grid max-w-7xl gap-12 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(420px,0.86fr)] lg:items-center lg:gap-16 lg:px-10 lg:py-28">
                         <div class="max-w-2xl">
@@ -151,14 +113,10 @@
                         @endauth
                     </div>
                 </section>
-            </main>
-
             <footer class="border-t border-border bg-surface">
                 <div class="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-6 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-10">
                     <div class="flex items-center gap-3"><x-application-mark class="size-7" /><span>Health Financing Data Hub</span></div>
                     <p>Evidence infrastructure for clear, accountable decisions.</p>
                 </div>
             </footer>
-        </div>
-    </body>
-</html>
+</x-public-layout>

@@ -3,6 +3,20 @@
 - The specs are here: /home/nahom/Documents/Health-Financing-Specs
 - The issues/tickets from which this app was developed are here: https://github.com/amestsantim/health-financing-wiki/issues
 
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues and are managed with `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the repository's default canonical triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+This is a single-context repository. See `docs/agents/domain.md`.
+
 
 # Health Financing Data Hub UI Rules
 
@@ -331,4 +345,3 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
 <!-- CODEGRAPH_END -->
-

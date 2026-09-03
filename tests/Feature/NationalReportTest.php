@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\NationalReportArtifactStatus;
 use App\Enums\PresentationAccessLevel;
 use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
@@ -41,7 +42,7 @@ test('an authorized report manager generates an immutable national PDF artifact'
 
     $artifact = app(NationalReportService::class)->generate($administrator);
 
-    expect($artifact->status)->toBe('GENERATED')
+    expect($artifact->status)->toBe(NationalReportArtifactStatus::Draft)
         ->and($artifact->checksum)->toHaveLength(64)
         ->and($artifact->release_manifest)->toBeArray()
         ->and(Storage::disk('local')->exists($artifact->storage_identity))->toBeTrue();
@@ -53,7 +54,7 @@ test('a failed report generation records a safe failure artifact', function () {
 
     $artifact = app(NationalReportService::class)->generate($administrator);
 
-    expect($artifact->status)->toBe('FAILED')
+    expect($artifact->status)->toBe(NationalReportArtifactStatus::Failed)
         ->and($artifact->failure_reason)->toBe('Report generation failed safely.');
 });
 

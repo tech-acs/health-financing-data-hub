@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\Process\Process;
 
 class NationalReportService
@@ -20,6 +19,7 @@ class NationalReportService
 
     public function generate(User $user, ?int $templateId = null): NationalReportArtifact
     {
+        abort_unless($user->country_code === config('health_financing.instance.country_code'), 403, 'This report action is outside the configured country scope.');
         Gate::forUser($user)->authorize('generate national reports');
         $template = $this->template($user, $templateId);
         $releaseEvidence = $this->evidence->resolve($user, PresentationModule::NationalReports);
@@ -48,7 +48,7 @@ class NationalReportService
                 throw new \RuntimeException('The browser renderer did not produce a PDF.');
             }
             $artifactAttributes['checksum'] = hash_file('sha256', $pdfPath);
-            $artifactAttributes['status'] = 'GENERATED';
+            $artifactAttributes['status'] = 'DRAFT';
             $artifactAttributes['generated_at'] = now();
         } catch (\Throwable $exception) {
             if (isset($htmlPath)) {
@@ -98,15 +98,5 @@ class NationalReportService
         $this->templates->activate($user, $template);
 
         return $template->fresh();
-    }
-
-    public function download(User $user, int $artifactId): BinaryFileResponse
-    {
-        Gate::forUser($user)->authorize('generate national reports');
-        $artifact = NationalReportArtifact::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'GENERATED')->findOrFail($artifactId);
-        $path = Storage::disk('local')->path((string) $artifact->storage_identity);
-        abort_unless(is_file($path), 404);
-
-        return response()->download($path, 'national-report-'.$artifact->report_id.'.pdf', ['Content-Type' => 'application/pdf']);
     }
 }

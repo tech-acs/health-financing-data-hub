@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Enums\DerivedIndicatorQualityStatus;
 use App\Enums\DisclosureClearanceDecision;
 use App\Enums\IndicatorContractStatus;
+use App\Enums\NationalReportArtifactStatus;
 use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaCoverageStatus;
@@ -59,7 +60,7 @@ class DemoPresentationSeeder extends Seeder
                 'methods' => ['sha_method' => 'sha-account-method-v1'],
                 'adjustments' => [],
                 'provenance' => ['source' => 'Health Financing Data Hub demonstration dataset'],
-                'dependency_manifest' => [],
+                'dependency_manifest' => ['package_version' => 'demo-release-2024-v1'],
                 'status' => StatisticalReleasePackageStatus::Approved,
                 'is_current' => true,
                 'created_by_user_id' => $demoUser->id,
@@ -93,8 +94,9 @@ class DemoPresentationSeeder extends Seeder
         PresentationDashboardKpi::query()->updateOrCreate(['country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $package->id, 'derived_indicator_id' => $indicator->id], ['position' => 0, 'editorial_label' => 'Current health expenditure as % of GDP', 'editorial_explanation' => 'Demonstration KPI from the approved 2024 release.', 'target' => 7, 'warning_threshold' => 5, 'target_scope' => 'national', 'selected_by_user_id' => $demoUser->id]);
         DisclosureClearance::query()->firstOrCreate(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'output_id' => $account->id, 'audience' => 'public'], ['clearance_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'artifact_type' => 'sha_account', 'artifact_id' => $account->id, 'assessment' => ['status' => 'LOW_RISK'], 'source_terms' => ['publication_allowed' => true], 'decision' => DisclosureClearanceDecision::Cleared, 'reviewed_at' => now(), 'reviewer_user_id' => $demoUser->id, 'manifest_linkage' => ['source' => 'demo']]);
 
-        $artifact = NationalReportArtifact::query()->firstOrCreate(['report_id' => 'demo-report-2024', 'country_code' => config('health_financing.instance.country_code')], ['statistical_release_package_id' => $package->id, 'release_manifest' => $package->dependency_manifest, 'template_version' => 'national-report-v1', 'checksum' => hash('sha256', 'demo-report-2024'), 'created_by_user_id' => $demoUser->id, 'status' => 'GENERATED', 'storage_identity' => 'reports/demo-report-2024.pdf', 'generated_at' => now()]);
-        Storage::disk('local')->put((string) $artifact->storage_identity, "%PDF-1.4\n% Demo report\n");
+        $demoPdf = "%PDF-1.4\n% Demo report\n";
+        $artifact = NationalReportArtifact::query()->firstOrCreate(['report_id' => 'demo-report-2024', 'country_code' => config('health_financing.instance.country_code')], ['statistical_release_package_id' => $package->id, 'release_manifest' => ['package_version' => $package->version], 'template_version' => 'national-report-v1', 'checksum' => hash('sha256', $demoPdf), 'created_by_user_id' => $demoUser->id, 'status' => NationalReportArtifactStatus::Draft, 'storage_identity' => 'reports/demo-report-2024.pdf', 'generated_at' => now()]);
+        Storage::disk('local')->put((string) $artifact->storage_identity, $demoPdf);
 
         $run = SimulatorRun::query()->firstOrCreate(['run_id' => 'demo-simulator-run-2024'], ['country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $package->id, 'baseline_package_id' => $package->package_id, 'baseline_version' => $package->version, 'baseline_manifest' => $package->dependency_manifest, 'selected_cells' => ['DEMO_CHE_GDP'], 'external_inputs' => [['key' => 'GDP_CURRENT_ETB', 'version' => 'demo-reference-v1']], 'parameters' => ['scenario' => 'baseline', 'unit' => 'ETB'], 'model_version' => 'demo-model-v1', 'calibration_version' => 'demo-calibration-v1', 'horizon' => '2025-2030', 'contract_version' => 'demo-simulator-contract-v1', 'environment' => 'local', 'bundle_fingerprint' => hash('sha256', 'demo-simulator-run-2024'), 'status' => SimulatorRunStatus::Succeeded, 'submitted_by_user_id' => $demoUser->id, 'completed_at' => now()]);
         SimulatorResult::query()->firstOrCreate(['simulator_run_id' => $run->id], ['result_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'result_version' => 'demo-result-v1', 'data_type' => 'MODELED', 'value_type' => 'PROJECTED', 'payload' => ['cells' => [['code' => 'DEMO_CHE_GDP', 'value' => 7.1]]], 'lineage' => ['source' => 'demo']]);

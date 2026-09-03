@@ -25,6 +25,7 @@ use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
+use App\Services\NationalReportLifecycleService;
 use App\Services\NationalReportService;
 use App\Services\PolicyBriefingService;
 use App\Services\PolicyComparisonService;
@@ -48,11 +49,16 @@ Route::get('/matrices/export', fn (MatrixTableService $service) => $service->exp
 Route::livewire('/data-explorer', 'pages::presentation.explorer.index')->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer');
 Route::get('/data-explorer/export', fn (IndicatorExplorerService $service) => $service->export(request()->user(), request()->query()))->middleware([EnsureInstanceConfigured::class, 'presentation.module:indicator-explorer'])->name('presentation.explorer.export');
 
-Route::get('/reports', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService) {
-    return view('pages.presentation.reports', ['module' => $service->definitions()[PresentationModule::NationalReports->value], 'evidence' => $evidenceService->resolve(request()->user(), PresentationModule::NationalReports), 'artifacts' => NationalReportArtifact::query()->where('country_code', config('health_financing.instance.country_code'))->latest()->limit(10)->get()]);
+Route::get('/reports', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService, NationalReportLifecycleService $lifecycle) {
+    $manager = request()->user();
+
+    return view('pages.presentation.reports', ['module' => $service->definitions()[PresentationModule::NationalReports->value], 'evidence' => $evidenceService->resolve($manager, PresentationModule::NationalReports), 'artifacts' => $lifecycle->published(), 'workflow' => $manager?->can('view national report history') ? $lifecycle->workflow($manager) : [], 'history' => $manager?->can('view national report history') ? $lifecycle->history($manager) : []]);
 })->middleware([EnsureInstanceConfigured::class, 'presentation.module:national-reports'])->name('presentation.reports');
 Route::post('/reports/generate', fn (NationalReportService $service) => redirect()->route('presentation.reports')->with('report', $service->generate(request()->user())))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:generate national reports'])->name('presentation.reports.generate');
-Route::get('/reports/{artifact}/download', fn (NationalReportService $service, int $artifact) => $service->download(request()->user(), $artifact))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:generate national reports'])->name('presentation.reports.download');
+Route::post('/reports/{artifact}/submit-review', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->submitForReview(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:submit national reports for review'])->name('presentation.reports.submit-review');
+Route::post('/reports/{artifact}/publish', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->publish(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:publish national reports'])->name('presentation.reports.publish');
+Route::post('/reports/{artifact}/withdraw', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->withdraw(request()->user(), $artifact, (string) request()->input('reason'))))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:withdraw national reports'])->name('presentation.reports.withdraw');
+Route::get('/reports/{artifact}/download', fn (NationalReportLifecycleService $service, int $artifact) => $service->download(request()->user(), $artifact))->middleware([EnsureInstanceConfigured::class, 'presentation.module:national-reports'])->name('presentation.reports.download');
 
 Route::middleware([
     EnsureInstanceConfigured::class,

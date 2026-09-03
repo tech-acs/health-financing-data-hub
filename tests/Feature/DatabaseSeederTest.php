@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\NationalReportArtifactStatus;
 use App\Enums\PresentationModule;
 use App\Models\DataSource;
 use App\Models\NationalReportArtifact;
@@ -45,7 +46,7 @@ test('local seed data makes every presentation module and simulator feature view
     expect(PresentationModuleFeature::query()->where('statistical_release_package_id', $packageId)->pluck('module')->map(fn (PresentationModule $module): string => $module->value)->sort()->values()->all())
         ->toBe(collect(PresentationModule::cases())->map(fn (PresentationModule $module): string => $module->value)->sort()->values()->all())
         ->and(PresentationIndicatorFeature::query()->exists())->toBeTrue()
-        ->and(NationalReportArtifact::query()->where('status', 'GENERATED')->exists())->toBeTrue()
+        ->and(NationalReportArtifact::query()->where('status', NationalReportArtifactStatus::Draft)->exists())->toBeTrue()
         ->and(SimulatorResult::query()->exists())->toBeTrue()
         ->and(PresentationModuleFeature::query()->count())->toBe(4)
         ->and(User::query()->where('email', 'demo@example.com')->exists())->toBeTrue();

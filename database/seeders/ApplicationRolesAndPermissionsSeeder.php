@@ -44,6 +44,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'approve:indicator',
             'approve:reference',
             'approve:disclosure',
+            'approve:report',
             'review release packages',
             'review disclosure clearances',
             'view release outputs',
@@ -61,6 +62,10 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'manage sdmx mapping profiles',
             'view matrix audit lineage',
             'generate national reports',
+            'submit national reports for review',
+            'publish national reports',
+            'withdraw national reports',
+            'view national report history',
             'manage national report templates',
             'manage ghed export profiles',
         ];
@@ -85,6 +90,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'approve:indicator',
             'approve:reference',
             'approve:disclosure',
+            'approve:report',
             'review release packages',
             'review disclosure clearances',
             'view release outputs',
@@ -94,6 +100,8 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view indicator explorer',
             'save indicator explorer queries',
             'view national reports',
+            'publish national reports',
+            'view national report history',
         ];
 
         foreach (array_unique([...$administratorPermissions, ...$approverPermissions]) as $permission) {

@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Enums\NationalReportArtifactStatus;
 use App\Models\NationalReportArtifact;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -27,10 +28,12 @@ class NationalReportArtifactFactory extends Factory
             'template_version' => 'national-report-v1',
             'checksum' => hash('sha256', fake()->sentence()),
             'created_by_user_id' => User::factory(),
-            'status' => 'GENERATED',
+            'status' => NationalReportArtifactStatus::Draft,
             'storage_identity' => 'reports/'.fake()->uuid().'.pdf',
             'failure_reason' => null,
             'generated_at' => now(),
+            'published_at' => null,
+            'withdrawn_at' => null,
         ];
     }
 }

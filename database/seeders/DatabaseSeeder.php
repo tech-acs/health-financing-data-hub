@@ -39,6 +39,7 @@ class DatabaseSeeder extends Seeder
             DomainConceptSeeder::class,
             GeographySeeder::class,
             IchaCodeListSeeder::class,
+            DiseaseClassificationSeeder::class,
             ReferenceInputSeeder::class,
             IndicatorContractPresetSeeder::class,
 

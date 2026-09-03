@@ -8,6 +8,8 @@ use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
 use App\Models\ApprovalWork;
+use App\Models\DiseaseClassification;
+use App\Models\DiseaseCode;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\IndicatorContractPreset;
@@ -191,7 +193,12 @@ class IndicatorContractService
             'denominator' => ['required', 'string', 'max:5000'], 'unit' => ['required', 'string', 'max:100'], 'period' => ['required', 'string', 'max:100'],
             'source_path' => ['required', 'string', 'max:500'], 'calculation_method' => ['required', 'string', 'max:5000'],
             'quality_rules' => ['required', 'array', 'min:1'], 'limitations' => ['nullable', 'array'], 'supersedes_id' => ['nullable', 'integer'],
+            'disease_applicability' => ['nullable', Rule::in(['none', 'specific'])],
+            'disease_classification_version' => ['nullable', 'string', 'max:50'],
+            'disease_aggregation' => ['nullable', Rule::in(['sum', 'average', 'non_additive'])],
+            'disease_scope' => ['nullable', 'array'], 'disease_scope.*' => ['string', 'max:50'],
         ])->validate();
+        $validated = [...$validated, ...$this->validatedDiseaseScope($validated)];
         $this->assertDependenciesBelongToEthiopia($dependencies);
         if ($validated['supersedes_id'] ?? null) {
             $superseded = IndicatorContract::query()->where('country_code', config('health_financing.instance.country_code'))->find($validated['supersedes_id']);
@@ -221,6 +228,31 @@ class IndicatorContractService
 
             return $contract->load('dependencies');
         });
+    }
+
+    /** @param array<string, mixed> $attributes @return array{disease_applicability: string, disease_classification_version: ?string, disease_aggregation: ?string, disease_scope: ?array<int, string>} */
+    private function validatedDiseaseScope(array $attributes): array
+    {
+        $applicability = $attributes['disease_applicability'] ?? 'none';
+        if ($applicability === 'none') {
+            return ['disease_applicability' => 'none', 'disease_classification_version' => null, 'disease_aggregation' => null, 'disease_scope' => null];
+        }
+
+        $version = $attributes['disease_classification_version'] ?? null;
+        $scope = array_values(array_unique($attributes['disease_scope'] ?? []));
+        if ($version === null || $scope === [] || ($attributes['disease_aggregation'] ?? null) === null) {
+            throw ValidationException::withMessages(['disease_scope' => 'Disease indicators must declare a classification version, aggregation behavior, and at least one disease code.']);
+        }
+        $classification = DiseaseClassification::query()->where('dimension', 'disease')->where('version', $version)->first();
+        if ($classification === null || ! $classification->isVerified()) {
+            throw ValidationException::withMessages(['disease_classification_version' => 'The disease classification must be verified before use.']);
+        }
+        $validCodes = DiseaseCode::query()->where('disease_classification_id', $classification->id)->whereIn('code', $scope)->where('is_selectable', true)->pluck('code')->all();
+        if (count($validCodes) !== count($scope)) {
+            throw ValidationException::withMessages(['disease_scope' => 'Every disease scope code must be selectable in the verified classification.']);
+        }
+
+        return ['disease_applicability' => 'specific', 'disease_classification_version' => $version, 'disease_aggregation' => $attributes['disease_aggregation'], 'disease_scope' => $scope];
     }
 
     public function submitContractForReview(IndicatorContract $contract, User $steward): IndicatorContract

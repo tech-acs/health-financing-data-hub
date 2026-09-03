@@ -11,6 +11,7 @@ use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
+use App\Models\DiseaseClassification;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
 use App\Models\ReleaseSupersession;
@@ -220,7 +221,7 @@ class StatisticalReleasePackageService
                 $resolved->push($this->resolvedAccount($account));
             } else {
                 $indicator = DerivedIndicator::query()->where('country_code', config('health_financing.instance.country_code'))->find($item['id']);
-                if ($indicator === null || ($round !== null && $indicator->accounting_round_id !== $round->id) || $indicator->getAttribute('period') !== $period || $indicator->getAttribute('geography') !== ($scope['geography'] ?? $indicator->getAttribute('geography'))) {
+                if ($indicator === null || ($round !== null && $indicator->accounting_round_id !== $round->id) || $indicator->getAttribute('period') !== $period || $indicator->getAttribute('geography') !== ($scope['geography'] ?? $indicator->getAttribute('geography')) || ! $this->diseaseScopeMatches($indicator)) {
                     throw ValidationException::withMessages(['items' => 'Every derived indicator must match the Ethiopia package period and geography.']);
                 }
                 $resolved->push($this->resolvedIndicator($indicator));
@@ -237,7 +238,20 @@ class StatisticalReleasePackageService
 
     private function resolvedIndicator(DerivedIndicator $indicator): array
     {
-        return ['record' => ['output_type' => 'derived_indicator', 'sha_account_id' => null, 'derived_indicator_id' => $indicator->id, 'output_code' => $indicator->code, 'output_version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'lineage' => ['derived_indicator_id' => $indicator->derived_indicator_id, 'contract_version' => $indicator->contract_version, 'is_restricted' => $indicator->is_restricted, 'dependency_manifest' => $indicator->dependency_manifest]], 'output' => ['type' => 'derived_indicator', 'code' => $indicator->code, 'version' => $indicator->result_version], 'manifest' => ['type' => 'derived_indicator', 'id' => $indicator->id, 'version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'is_restricted' => $indicator->is_restricted, 'lineage' => $indicator->lineage]];
+        return ['record' => ['output_type' => 'derived_indicator', 'sha_account_id' => null, 'derived_indicator_id' => $indicator->id, 'output_code' => $indicator->code, 'output_version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'disease_code' => $indicator->disease_code, 'disease_classification_version' => $indicator->disease_classification_version, 'lineage' => ['derived_indicator_id' => $indicator->derived_indicator_id, 'contract_version' => $indicator->contract_version, 'is_restricted' => $indicator->is_restricted, 'dependency_manifest' => $indicator->dependency_manifest, 'disease_code' => $indicator->disease_code, 'disease_classification_version' => $indicator->disease_classification_version]], 'output' => ['type' => 'derived_indicator', 'code' => $indicator->code, 'version' => $indicator->result_version, 'disease_code' => $indicator->disease_code], 'manifest' => ['type' => 'derived_indicator', 'id' => $indicator->id, 'version' => $indicator->result_version, 'period' => $indicator->period, 'geography' => $indicator->geography, 'disease_code' => $indicator->disease_code, 'disease_classification_version' => $indicator->disease_classification_version, 'is_restricted' => $indicator->is_restricted, 'lineage' => $indicator->lineage]];
+    }
+
+    private function diseaseScopeMatches(DerivedIndicator $indicator): bool
+    {
+        $contract = $indicator->contract;
+        if (! $contract instanceof IndicatorContract || $contract->disease_applicability === 'none') {
+            return $indicator->disease_code === null && $indicator->disease_classification_version === null;
+        }
+
+        return $indicator->disease_code !== null
+            && $indicator->disease_classification_version === $contract->disease_classification_version
+            && in_array($indicator->disease_code, $contract->disease_scope ?? [], true)
+            && DiseaseClassification::query()->where('dimension', 'disease')->where('version', $contract->disease_classification_version)->where('verification_status', 'VERIFIED')->whereHas('codes', fn ($query) => $query->where('code', $indicator->disease_code)->where('is_selectable', true))->exists();
     }
 
     private function itemIsEligible(ReleasePackageItem $item, StatisticalReleasePackage $package): bool
@@ -260,13 +274,15 @@ class StatisticalReleasePackageService
             return false;
         }
         $scopeAudience = $scope['audience'] ?? 'private';
-        if ($indicator->is_restricted && ! DisclosureClearance::query()->where('output_type', 'derived_indicator')->where('output_id', $indicator->id)->where('audience', $scopeAudience)->whereIn('decision', [DisclosureClearanceDecision::Cleared->value, DisclosureClearanceDecision::Generalized->value])->where(function ($query): void {
+        if ($indicator->is_restricted && ! DisclosureClearance::query()->where(function ($query) use ($package): void {
+            $query->where('statistical_release_package_id', $package->id)->orWhereNull('statistical_release_package_id');
+        })->where('output_type', 'derived_indicator')->where('output_id', $indicator->id)->where('audience', $scopeAudience)->whereIn('decision', [DisclosureClearanceDecision::Cleared->value, DisclosureClearanceDecision::Generalized->value])->where(function ($query): void {
             $query->whereNull('re_review_at')->orWhere('re_review_at', '>=', now());
         })->exists()) {
             return false;
         }
 
-        return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
+        return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && $this->diseaseScopeMatches($indicator) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
     }
 
     /**

@@ -30,6 +30,8 @@ class DerivedIndicatorFactory extends Factory
             'result_version' => 'derived-v1',
             'period' => '2024',
             'geography' => 'national',
+            'disease_code' => null,
+            'disease_classification_version' => null,
             'value' => 25.123456789,
             'unrounded_value' => '25.123456789',
             'display_value' => 25.12,

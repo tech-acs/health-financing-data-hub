@@ -20,6 +20,8 @@ class IndicatorResource extends JsonResource
             'domain' => $this->resource['domain'],
             'period' => $this->resource['period'],
             'geography' => $this->resource['geography'],
+            'disease' => $this->resource['disease_code'],
+            'disease_classification_version' => $this->resource['disease_classification_version'],
             'value' => $this->resource['value'],
             'unit' => $this->resource['unit'],
             'data_type' => $this->resource['data_type'],

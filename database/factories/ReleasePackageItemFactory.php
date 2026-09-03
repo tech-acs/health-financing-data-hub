@@ -28,6 +28,8 @@ class ReleasePackageItemFactory extends Factory
             'output_version' => 'derived-v1',
             'period' => '2024',
             'geography' => 'national',
+            'disease_code' => null,
+            'disease_classification_version' => null,
             'lineage' => ['pinned' => true],
         ];
     }

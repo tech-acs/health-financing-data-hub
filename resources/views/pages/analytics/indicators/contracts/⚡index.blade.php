@@ -5,6 +5,8 @@ use App\Enums\CurrencyBasis;
 use App\Enums\IndicatorContractStatus;
 use App\Enums\IndicatorPeriodicity;
 use App\Models\DerivedIndicator;
+use App\Models\DiseaseClassification;
+use App\Models\DiseaseCode;
 use App\Models\AccountingRound;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractPreset;
@@ -34,6 +36,8 @@ new class extends Component
 
     public string $calculationGeography = 'national';
 
+    public string $calculationDiseaseCode = '';
+
     public string $code = '';
 
     public string $version = 'indicator-v1';
@@ -51,6 +55,15 @@ new class extends Component
     public string $unit = 'PERCENT';
 
     public string $period = 'annual';
+
+    public string $diseaseApplicability = 'none';
+
+    public string $diseaseClassificationVersion = '';
+
+    public string $diseaseAggregation = 'sum';
+
+    /** @var array<int, string> */
+    public array $diseaseScope = [];
 
     public string $sourcePath = '';
 
@@ -226,6 +239,8 @@ new class extends Component
             'definition' => $this->definition, 'numerator' => $this->numerator, 'denominator' => $this->denominator,
             'unit' => $this->unit, 'period' => $this->period, 'source_path' => $this->sourcePath,
             'calculation_method' => $this->calculationMethod, 'quality_rules' => $this->qualityRules,
+            'disease_applicability' => $this->diseaseApplicability, 'disease_classification_version' => $this->diseaseClassificationVersion ?: null,
+            'disease_aggregation' => $this->diseaseApplicability === 'specific' ? $this->diseaseAggregation : null, 'disease_scope' => $this->diseaseApplicability === 'specific' ? $this->diseaseScope : null,
             'limitations' => $this->limitations === '' ? null : ['statement' => $this->limitations],
             'supersedes_id' => $this->supersedesContractId,
         ], $dependencies);
@@ -276,7 +291,7 @@ new class extends Component
         $accountingRound = $this->round !== ''
             ? AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round)
             : null;
-        $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography, $accountingRound);
+        $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography, $accountingRound, $this->calculationDiseaseCode ?: null);
         $this->message = 'Indicator calculated from approved dependencies.';
         $this->view = 'derived-results';
     }
@@ -338,6 +353,22 @@ new class extends Component
             ->latest()
             ->limit(100)
             ->get();
+    }
+
+    #[Computed]
+    public function diseaseClassifications()
+    {
+        return DiseaseClassification::query()->where('dimension', 'disease')->where('verification_status', 'VERIFIED')->orderBy('version')->get();
+    }
+
+    #[Computed]
+    public function diseaseCodes()
+    {
+        if ($this->diseaseClassificationVersion === '') {
+            return collect();
+        }
+
+        return DiseaseCode::query()->whereHas('classification', fn ($query) => $query->where('version', $this->diseaseClassificationVersion)->where('verification_status', 'VERIFIED'))->selectable()->orderBy('code')->get();
     }
 
     #[Computed]
@@ -406,8 +437,8 @@ new class extends Component
         </x-ui.panel>
     @elseif ($view === 'derived-results')
         <x-ui.panel title="Calculate indicator" description="Calculations use only approved contracts and their pinned approved dependencies.">
-            <div class="grid gap-4 md:grid-cols-3"><x-ui.input wire:model="calculationPeriod" label="Period" required /><x-ui.input wire:model="calculationGeography" label="Geography" required /><div class="flex items-end"><span wire:loading wire:target="calculate" class="text-xs text-muted">Calculating from approved dependencies...</span></div></div>
-            <div class="mt-5 grid gap-3 md:grid-cols-2">@foreach ($this->contracts->filter(fn ($contract) => $contract->status->value === 'APPROVED') as $contract)@php($existingResult = $this->results->first(fn ($result): bool => $result->indicator_contract_id === $contract->id && $result->period === $calculationPeriod && $result->geography === $calculationGeography))<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-muted p-4"><div><p class="text-sm font-semibold text-foreground">{{ $contract->title }}</p><p class="font-mono text-xs text-muted">{{ $contract->code }} / {{ $contract->version }}</p></div>@if ($existingResult)<x-ui.badge variant="success">Already calculated · {{ $existingResult->result_version }}</x-ui.badge>@else<x-ui.button wire:click="calculate({{ $contract->id }})" wire:loading.attr="disabled" variant="primary" size="sm">Calculate</x-ui.button>@endif</div>@endforeach</div>
+            <div class="grid gap-4 md:grid-cols-4"><x-ui.input wire:model="calculationPeriod" label="Period" required /><x-ui.input wire:model="calculationGeography" label="Geography" required /><x-ui.input wire:model="calculationDiseaseCode" label="Disease code" hint="Required for disease-specific contracts." /><div class="flex items-end"><span wire:loading wire:target="calculate" class="text-xs text-muted">Calculating from approved dependencies...</span></div></div>
+            <div class="mt-5 grid gap-3 md:grid-cols-2">@foreach ($this->contracts->filter(fn ($contract) => $contract->status->value === 'APPROVED') as $contract)@php($existingResult = $this->results->first(fn ($result): bool => $result->indicator_contract_id === $contract->id && $result->period === $calculationPeriod && $result->geography === $calculationGeography && $result->disease_code === ($contract->disease_applicability === 'specific' ? $calculationDiseaseCode : null)))<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-muted p-4"><div><p class="text-sm font-semibold text-foreground">{{ $contract->title }}</p><p class="font-mono text-xs text-muted">{{ $contract->code }} / {{ $contract->version }}</p></div>@if ($existingResult)<x-ui.badge variant="success">Already calculated · {{ $existingResult->result_version }}</x-ui.badge>@else<x-ui.button wire:click="calculate({{ $contract->id }})" wire:loading.attr="disabled" variant="primary" size="sm">Calculate</x-ui.button>@endif</div>@endforeach</div>
         </x-ui.panel>
             <x-ui.panel title="Derived results" description="Exact values, display precision, quality, and dependency lineage remain available for verification."><x-data.table><table class="min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Indicator</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Value</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Numerator / denominator</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Quality</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Lineage</th></tr></thead><tbody class="divide-y divide-border">@forelse ($this->results as $result)@php($currencyPlaces = config('health_financing.display.currency_decimal_places', 2))@php($formatValue = static fn (mixed $value, ?string $unit): string => $value === null ? 'n/a' : Number::format((float) $value, precision: in_array($unit, ['CURRENCY', 'ETB', 'USD', 'USD_PER_CAPITA'], true) ? $currencyPlaces : $result->display_precision))<tr><td class="px-5 py-4"><p class="font-medium text-foreground">{{ $result->code }}</p><p class="text-xs text-muted">{{ $result->period }} / {{ $result->geography }} / {{ $result->result_version }}</p></td><td class="px-5 py-4"><p class="font-semibold text-foreground">{{ $formatValue($result->display_value, $result->unit) }} {{ $result->unit }}</p><p class="text-xs text-muted">Exact: {{ $result->unrounded_value }}</p></td><td class="px-5 py-4 text-xs text-muted">{{ $formatValue($result->numerator_value, $result->numerator_unit) }} {{ $result->numerator_unit }} / {{ $formatValue($result->denominator_value, $result->denominator_unit) }} {{ $result->denominator_unit ?? '' }}</td><td class="px-5 py-4"><x-ui.badge :variant="$result->quality_status->value === 'PASS' ? 'success' : 'warning'">{{ $result->quality_status->value }} / {{ $result->data_type }}</x-ui.badge></td><td class="px-5 py-4 text-xs text-muted">{{ count($result->dependency_manifest) }} pinned dependencies</td></tr>@empty<x-data.empty-row :colspan="5" title="No derived results calculated yet" description="Calculate an approved indicator contract to produce derived results." icon="indicators" />@endforelse</tbody></table></x-data.table></x-ui.panel>
     @elseif ($view === 'create-reference')
@@ -429,6 +460,8 @@ new class extends Component
                 <x-ui.input wire:model="code" label="Indicator code" placeholder="CHE_GDP" required /><x-ui.input wire:model="version" label="Contract version" required />
                 <x-ui.input wire:model="title" label="Title" placeholder="Current health expenditure as % of GDP" required class="md:col-span-2" /><x-ui.input wire:model="domain" label="Domain" required />
                 <x-ui.input wire:model="unit" label="Unit" required /><x-ui.select wire:model="period" label="Period" required><option value="">Select periodicity</option>@foreach (IndicatorPeriodicity::cases() as $periodicity)<option value="{{ $periodicity->value }}">{{ str($periodicity->value)->replace('_', ' ')->title() }}</option>@endforeach</x-ui.select><x-ui.input wire:model="sourcePath" label="Source-of-record path" required />
+                <x-ui.select wire:model.live="diseaseApplicability" label="Disease applicability"><option value="none">Not disease-scoped</option><option value="specific">Disease-specific</option></x-ui.select>
+                @if ($diseaseApplicability === 'specific')<x-ui.select wire:model.live="diseaseClassificationVersion" label="Disease classification" required><option value="">Select verified classification</option>@foreach ($this->diseaseClassifications as $classification)<option value="{{ $classification->version }}">{{ $classification->version }} / {{ $classification->title }}</option>@endforeach</x-ui.select><x-ui.select wire:model="diseaseAggregation" label="Disease aggregation" required><option value="sum">Sum</option><option value="average">Average</option><option value="non_additive">Non-additive</option></x-ui.select><x-ui.select wire:model="diseaseScope" label="Disease codes" multiple required>@foreach ($this->diseaseCodes as $diseaseCode)<option value="{{ $diseaseCode->code }}">{{ $diseaseCode->code }} / {{ $diseaseCode->title }}</option>@endforeach</x-ui.select>@endif
                 <x-ui.textarea wire:model="definition" label="Definition" required class="md:col-span-2" /><x-ui.textarea wire:model="numerator" label="Numerator" required /><x-ui.textarea wire:model="denominator" label="Denominator" required /><x-ui.textarea wire:model="calculationMethod" label="Calculation method" required class="md:col-span-2" /><x-ui.textarea wire:model="limitations" label="Limitations and evidence status" class="md:col-span-2" />
                 <x-ui.select wire:model="selectedShaAccountIds" label="SHA account dependencies" multiple required>@foreach ($this->approvedAccounts as $account)<option value="{{ $account->id }}">{{ $account->period }} / {{ $account->version }} / {{ $account->account_id }}</option>@endforeach</x-ui.select>
                 <x-ui.select wire:model="selectedReferenceInputId" label="Reference input dependency"><option value="">No reference selected</option>@foreach ($this->references as $input)<option value="{{ $input->id }}">{{ $input->series_key }} / {{ $input->version }} / {{ $input->status->value }}</option>@endforeach</x-ui.select>

@@ -34,7 +34,7 @@ class MatrixTableService
 
     public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules) {}
 
-    public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null): MatrixGridResult
+    public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, ?string $diseaseCode = null): MatrixGridResult
     {
         $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
         abort_unless(in_array($valuation, ['local', 'usd', 'che_percent', 'gdp_percent'], true), 404, 'The selected valuation is not supported.');
@@ -53,7 +53,7 @@ class MatrixTableService
         abort_unless($this->modules->matrixViews()[$matrix] ?? false, 404, 'This matrix is not available.');
 
         $accountIds = collect($release->package?->items)->filter(fn (mixed $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id')->unique()->values();
-        $rows = ShaAccountRow::query()->with('account.accountingRound')->whereIn('sha_account_id', $accountIds)->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))->get();
+        $rows = ShaAccountRow::query()->with('account.accountingRound')->whereIn('sha_account_id', $accountIds)->when($diseaseCode === null, fn ($query) => $query->whereNull('disease_code'), fn ($query) => $query->where('disease_code', $diseaseCode))->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))->get();
         $preparedRows = $rows->map(fn (ShaAccountRow $row): array => ['row' => $row, ...$this->valueFor($row, $valuation, $release->package, $rows)]);
         $dependencies = $preparedRows->pluck('dependency')->filter()->unique(fn (array $dependency): string => ($dependency['id'] ?? '').':'.($dependency['version'] ?? ''))->values()->all();
         $unavailableReasons = $preparedRows->pluck('reason')->filter()->unique()->values()->all();
@@ -129,17 +129,17 @@ class MatrixTableService
         return ['value' => $cell['value'] ?? null, 'underlying_value' => $cell['underlying_value'] ?? null, 'valuation' => $valuation, 'unit' => $cell['unit'] ?? null, 'dependencies' => $cell['dependencies'] ?? [], 'unavailable_reasons' => $cell['unavailable_reasons'] ?? [], 'coordinates' => [$definition['row'] => $row, $definition['column'] => $column], 'value_type' => $cell['value_type'] ?? null, 'coverage' => $cell['coverage'] ?? null, 'release' => $grid->package?->version, 'limitations' => $grid->package?->getAttribute('limitations') ?? [], 'canonical_facts' => $rows->pluck('canonicalFact')->filter()->values()->all(), 'source_decisions' => $rows->pluck('sourceDecision')->filter()->values()->all(), 'balancing_adjustments' => $adjustments->all()];
     }
 
-    public function export(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, int $hierarchyDepth = 99): StreamedResponse
+    public function export(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, int $hierarchyDepth = 99, ?string $diseaseCode = null): StreamedResponse
     {
-        $grid = $this->grid($user, $matrix, $valuation, $releaseVersion);
+        $grid = $this->grid($user, $matrix, $valuation, $releaseVersion, $diseaseCode);
         abort_unless($grid->available, 404, $grid->reason);
         $definition = self::MATRICES[$matrix];
 
-        return response()->streamDownload(function () use ($grid, $definition, $hierarchyDepth): void {
+        return response()->streamDownload(function () use ($grid, $definition, $hierarchyDepth, $diseaseCode): void {
             $path = tempnam(sys_get_temp_dir(), 'matrix-').'.xlsx';
             $writer = SimpleExcelWriter::create($path);
-            $writer->addRow(['Row code', 'Row label', 'Column code', 'Column label', 'Value', 'Underlying value', 'Unit', 'Valuation', 'Value type', 'Coverage', 'Release', 'Dependencies', 'Unavailable reasons']);
-            $writer->addRow(['METADATA', 'Matrix: '.$grid->rowLabel.' by '.$grid->columnLabel, 'Period: '.($grid->package->reference_period ?? 'Not stated'), 'Scope: '.json_encode($grid->package->scope), null, null, null, 'Valuation: '.$grid->valuation, null, 'Balance status: '.json_encode($grid->package->quality_assessment), 'Release: '.($grid->package->version ?? 'Not stated'), 'Provenance: '.json_encode($grid->package->provenance), 'Limitations: '.json_encode($grid->package->limitations)]);
+            $writer->addRow(['Row code', 'Row label', 'Column code', 'Column label', 'Value', 'Underlying value', 'Unit', 'Valuation', 'Value type', 'Coverage', 'Release', 'Dependencies', 'Unavailable reasons', 'Disease']);
+            $writer->addRow(['METADATA', 'Matrix: '.$grid->rowLabel.' by '.$grid->columnLabel, 'Period: '.($grid->package->reference_period ?? 'Not stated'), 'Scope: '.json_encode($grid->package->scope), null, null, null, 'Valuation: '.$grid->valuation, null, 'Balance status: '.json_encode($grid->package->quality_assessment), 'Release: '.($grid->package->version ?? 'Not stated'), 'Provenance: '.json_encode($grid->package->provenance), 'Limitations: '.json_encode($grid->package->limitations), $diseaseCode ?? 'Unscoped SHA rows']);
             $rowLabels = $this->labels(array_column($grid->rows, 'code'), $definition['row']);
             $columnLabels = $this->labels($grid->columns, $definition['column']);
             foreach ($grid->cells as $row => $cells) {
@@ -151,7 +151,7 @@ class MatrixTableService
                         continue;
                     }
                     $label = $rowLabels[$row] ?? collect($grid->rows)->firstWhere('code', $row)['label'] ?? $row;
-                    $writer->addRow([$row, $label, $column, $columnLabels[$column] ?? $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package?->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons'])]);
+                    $writer->addRow([$row, $label, $column, $columnLabels[$column] ?? $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package?->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons']), $diseaseCode]);
                 }
             }
             $writer->close();

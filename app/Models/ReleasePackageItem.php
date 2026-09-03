@@ -12,7 +12,7 @@ class ReleasePackageItem extends Model
     /** @use HasFactory<ReleasePackageItemFactory> */
     use HasFactory;
 
-    protected $fillable = ['statistical_release_package_id', 'output_type', 'sha_account_id', 'derived_indicator_id', 'output_code', 'output_version', 'period', 'geography', 'lineage'];
+    protected $fillable = ['statistical_release_package_id', 'output_type', 'sha_account_id', 'derived_indicator_id', 'output_code', 'output_version', 'period', 'geography', 'disease_code', 'disease_classification_version', 'lineage'];
 
     protected static function booted(): void
     {

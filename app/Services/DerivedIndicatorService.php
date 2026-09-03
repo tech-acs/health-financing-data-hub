@@ -9,6 +9,8 @@ use App\Enums\ShaAccountStatus;
 use App\Enums\ShaValueType;
 use App\Models\AccountingRound;
 use App\Models\DerivedIndicator;
+use App\Models\DiseaseClassification;
+use App\Models\DiseaseCode;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\ShaAccount;
@@ -40,18 +42,34 @@ class DerivedIndicatorService
     /**
      * Calculate a new immutable result from one approved contract version.
      */
-    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography, ?AccountingRound $round = null): DerivedIndicator
+    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography, ?AccountingRound $round = null, ?string $diseaseCode = null): DerivedIndicator
     {
         Gate::forUser($analyst)->authorize('calculate', $contract);
         $this->assertApprovedContract($contract);
+        $diseaseClassificationVersion = $contract->disease_classification_version;
+        if ($contract->disease_applicability === 'specific') {
+            if ($diseaseCode === null) {
+                throw ValidationException::withMessages(['disease_code' => 'A disease-specific indicator requires a disease code.']);
+            }
+            $classification = DiseaseClassification::query()->where('dimension', 'disease')->where('version', $diseaseClassificationVersion)->first();
+            if ($classification === null || ! $classification->isVerified() || ! in_array($diseaseCode, $contract->disease_scope ?? [], true) || ! DiseaseCode::query()->where('disease_classification_id', $classification->id)->where('code', $diseaseCode)->where('is_selectable', true)->exists()) {
+                throw ValidationException::withMessages(['disease_code' => 'The disease code must be selectable in the verified contract classification.']);
+            }
+        } elseif ($diseaseCode !== null) {
+            throw ValidationException::withMessages(['disease_code' => 'This indicator contract does not support disease scope.']);
+        }
         if ($round !== null && ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $period)->exists())) {
             throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the indicator period.']);
         }
         $dependencies = $contract->dependencies()->with(['shaAccount.rows', 'referenceInput'])->get();
         $this->assertDependencies($dependencies, $period, $geography);
 
-        $numerator = $this->dependencyValue($dependencies, 'numerator');
-        $denominator = $this->dependencyValue($dependencies, 'denominator');
+        $diseaseAggregation = $contract->disease_aggregation ?? 'sum';
+        $diseaseFilters = $contract->disease_applicability === 'specific'
+            ? ['disease_code' => $diseaseCode, 'disease_classification_version' => $diseaseClassificationVersion]
+            : ['disease_code' => null, 'disease_classification_version' => null];
+        $numerator = $this->dependencyValue($dependencies, 'numerator', $diseaseFilters, $diseaseAggregation);
+        $denominator = $this->dependencyValue($dependencies, 'denominator', $diseaseFilters, $diseaseAggregation);
         $calculation = self::CALCULATIONS[$contract->code] ?? null;
         if ($calculation === null) {
             throw ValidationException::withMessages(['contract' => 'This indicator contract has no supported calculation method.']);
@@ -79,6 +97,7 @@ class DerivedIndicatorService
             ->where('indicator_contract_id', $contract->id)
             ->where('period', $period)
             ->where('geography', $geography)
+            ->where('disease_code', $diseaseCode)
             ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
             ->oldest('id')
             ->first();
@@ -91,11 +110,12 @@ class DerivedIndicatorService
         $quality = $this->quality($dependencies);
         $limitations = $this->limitations($contract, $dependencies, $quality);
 
-        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $round, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
+        return DB::transaction(function () use ($analyst, $contract, $period, $geography, $round, $diseaseCode, $diseaseClassificationVersion, $dependencies, $numerator, $denominator, $value, $exactValue, $precision, $quality, $limitations): DerivedIndicator {
             $existing = DerivedIndicator::query()
                 ->where('indicator_contract_id', $contract->id)
                 ->where('period', $period)
                 ->where('geography', $geography)
+                ->where('disease_code', $diseaseCode)
                 ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
                 ->oldest('id')
                 ->first();
@@ -122,6 +142,8 @@ class DerivedIndicatorService
                 'result_version' => $resultVersion,
                 'period' => $period,
                 'geography' => $geography,
+                'disease_code' => $diseaseCode,
+                'disease_classification_version' => $diseaseClassificationVersion,
                 'value' => $value->toScale(12, RoundingMode::HalfUp)->__toString(),
                 'unrounded_value' => $exactValue->toRepeatingDecimalString(),
                 'display_value' => $value->toScale($precision, RoundingMode::HalfUp)->__toString(),
@@ -134,7 +156,7 @@ class DerivedIndicatorService
                 'denominator_unit' => $this->dependencyUnit($dependencies, 'denominator'),
                 'quality_status' => $quality,
                 'limitations' => $limitations,
-                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'period' => $period, 'geography' => $geography, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
+                'lineage' => ['contract_id' => $contract->contract_id, 'contract_version' => $contract->version, 'source_path' => $contract->source_path, 'reviewer_user_id' => $contract->reviewer_user_id, 'period' => $period, 'geography' => $geography, 'disease_code' => $diseaseCode, 'disease_classification_version' => $diseaseClassificationVersion, 'calculation_method' => $contract->calculation_method, 'dependency_manifest' => $dependencyManifest],
                 'dependency_manifest' => $dependencyManifest,
                 'calculation_method' => $contract->calculation_method,
                 'calculated_by_user_id' => $analyst->id,
@@ -194,7 +216,7 @@ class DerivedIndicatorService
         }
     }
 
-    private function dependencyValue(Collection $dependencies, string $role): ?BigDecimal
+    private function dependencyValue(Collection $dependencies, string $role, array $diseaseFilters = [], string $aggregation = 'sum'): ?BigDecimal
     {
         $value = null;
         foreach ($dependencies->where('dependency_role', $role) as $dependency) {
@@ -204,9 +226,13 @@ class DerivedIndicatorService
             $lineage = $dependency->getAttribute('lineage');
             $lineage = is_array($lineage) ? $lineage : [];
             $rowFilters = is_array($lineage['row_filters'] ?? null) ? $lineage['row_filters'] : [];
+            $rowFilters = [...$rowFilters, ...$diseaseFilters];
             $current = $dependency->shaAccount instanceof ShaAccount
-                ? $this->accountValue($dependency->shaAccount, $rowFilters)
+                ? $this->accountValue($dependency->shaAccount, $rowFilters, $aggregation)
                 : BigDecimal::of((string) $dependency->referenceInput?->getAttribute('value'));
+            if ($current === null) {
+                continue;
+            }
             $value = $value === null ? $current : $value->plus($current);
         }
 
@@ -214,19 +240,27 @@ class DerivedIndicatorService
     }
 
     /** @param array<string, scalar|null> $rowFilters */
-    private function accountValue(ShaAccount $account, array $rowFilters = []): BigDecimal
+    private function accountValue(ShaAccount $account, array $rowFilters = [], string $aggregation = 'sum'): ?BigDecimal
     {
-        $value = BigDecimal::of('0');
+        $values = [];
         foreach ($account->rows as $row) {
             foreach ($rowFilters as $attribute => $expected) {
                 if ($row->getAttribute($attribute) !== $expected) {
                     continue 2;
                 }
             }
-            $value = $value->plus((string) $row->getAttribute('value'));
+            $values[] = BigDecimal::of((string) $row->getAttribute('value'));
         }
 
-        return $value;
+        if ($aggregation === 'non_additive' && count($values) > 1) {
+            throw ValidationException::withMessages(['disease_aggregation' => 'Non-additive disease indicators cannot aggregate multiple matching account rows.']);
+        }
+        if ($values === []) {
+            return null;
+        }
+        $value = array_reduce($values, fn (BigDecimal $total, BigDecimal $current): BigDecimal => $total->plus($current), BigDecimal::of('0'));
+
+        return $aggregation === 'average' ? $value->dividedBy((string) count($values), 12, RoundingMode::HalfUp) : $value;
     }
 
     private function dependencyUnit(Collection $dependencies, string $role): ?string

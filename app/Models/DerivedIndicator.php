@@ -16,7 +16,7 @@ class DerivedIndicator extends Model
 
     use HasInstanceScope;
 
-    protected $fillable = ['derived_indicator_id', 'country_code', 'accounting_round_id', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'is_restricted', 'restricted_artifact_type', 'restricted_artifact_id', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
+    protected $fillable = ['derived_indicator_id', 'country_code', 'accounting_round_id', 'indicator_contract_id', 'contract_version', 'code', 'result_version', 'period', 'geography', 'disease_code', 'disease_classification_version', 'value', 'unrounded_value', 'display_value', 'display_precision', 'unit', 'data_type', 'is_restricted', 'restricted_artifact_type', 'restricted_artifact_id', 'numerator_value', 'numerator_unit', 'denominator_value', 'denominator_unit', 'quality_status', 'limitations', 'lineage', 'dependency_manifest', 'calculation_method', 'calculated_by_user_id'];
 
     protected static function booted(): void
     {

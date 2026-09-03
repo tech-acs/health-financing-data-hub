@@ -38,6 +38,16 @@ class PolicyDashboardService
                 break;
             }
         }
+        if (! $indicator instanceof DerivedIndicator) {
+            foreach ($items as $item) {
+                $candidate = $item instanceof ReleasePackageItem ? $item->getRelationValue('derivedIndicator') : null;
+                if ($candidate instanceof DerivedIndicator) {
+                    $indicator = $candidate;
+
+                    break;
+                }
+            }
+        }
         $accountIds = $items->filter(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
         $rows = ShaAccountRow::query()->with('account')->whereIn('sha_account_id', $accountIds)->whereHas('account', function ($query) use ($package): void {
             $query->where('country_code', config('health_financing.instance.country_code'))

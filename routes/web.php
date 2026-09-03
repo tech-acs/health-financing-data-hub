@@ -23,6 +23,7 @@ use App\Models\SourceOwner;
 use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
+use App\Services\GhedSubmissionPackageService;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
 use App\Services\NationalReportLifecycleService;
@@ -201,6 +202,8 @@ Route::middleware([
     Route::livewire('/administration/ghed-export-profiles', 'pages::administration.ghed-export-profiles.index')
         ->can('manage ghed export profiles')
         ->name('administration.ghed-export-profiles');
+    Route::post('/administration/ghed-submissions/generate', fn (GhedSubmissionPackageService $service) => redirect()->route('administration.ghed-export-profiles')->with('ghed_package', $service->generate(request()->user())))->can('export ghed submissions')->name('administration.ghed-submissions.generate');
+    Route::get('/administration/ghed-submissions/{package}/download', fn (GhedSubmissionPackageService $service, int $package) => $service->download(request()->user(), $package))->can('export ghed submissions')->name('administration.ghed-submissions.download');
     Route::get('/administration/report-templates/{template}/preview', fn (NationalReportService $service, NationalReportTemplate $template) => $service->preview(request()->user(), $template))
         ->can('manage national report templates')
         ->name('administration.report-templates.preview');

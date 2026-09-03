@@ -68,6 +68,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view national report history',
             'manage national report templates',
             'manage ghed export profiles',
+            'export ghed submissions',
         ];
 
         $approverPermissions = [
@@ -100,6 +101,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view indicator explorer',
             'save indicator explorer queries',
             'view national reports',
+            'export ghed submissions',
             'publish national reports',
             'view national report history',
         ];

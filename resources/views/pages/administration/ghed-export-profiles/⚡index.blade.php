@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\GhedExportProfile;
+use App\Models\GhedSubmissionPackage;
 use App\Models\StatisticalReleasePackage;
 use App\Models\ShaAccount;
 use App\Models\User;
@@ -69,7 +70,7 @@ new class extends Component
     <x-slot name="header"><h2 class="font-semibold text-xl text-foreground">WHO GHED Export Profiles</h2></x-slot>
     <div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
         <x-layout.breadcrumbs :items="[['label' => 'Administration'], ['label' => 'WHO GHED profiles']]" />
-        <x-layout.page-header eyebrow="Analytics & Publication" title="Versioned GHED profiles" description="Register an authoritative questionnaire and map approved SHA outputs without changing the release." />
+        <x-layout.page-header eyebrow="Analytics & Publication" title="Versioned GHED profiles" description="Register an authoritative questionnaire and map approved SHA outputs without changing the release."><x-slot name="actions"><form method="POST" action="{{ route('administration.ghed-submissions.generate') }}">@csrf<x-ui.button type="submit"><x-ui.icon name="download" size="4" /> Generate submission ZIP</x-ui.button></form></x-slot></x-layout.page-header>
         <x-ui.panel title="Register profile version" description="Only CSV and XLSX questionnaire files up to 10 MB are accepted.">
             <form wire:submit="register" class="grid gap-4 md:grid-cols-2">
                 <x-ui.input wire:model="name" label="Profile name" />
@@ -89,5 +90,6 @@ new class extends Component
         <x-ui.panel title="Profile history" description="Active profiles are immutable. Replacements create new versions.">
             <div class="divide-y divide-border">@forelse (GhedExportProfile::query()->latest()->get() as $profile)<div class="flex flex-wrap items-center justify-between gap-4 py-4"><div><p class="font-medium text-foreground">{{ $profile->name }} {{ $profile->version }}</p><p class="text-sm text-muted">{{ $profile->source }} · {{ $profile->status }} · {{ $profile->questionnaire_checksum }}</p></div><div>@if ($profile->status === 'DRAFT')<x-ui.button wire:click="activate({{ $profile->id }})" variant="secondary">Activate</x-ui.button>@else<span class="text-sm text-success">Usable for submission</span>@endif</div></div>@empty<x-ui.empty-state title="No GHED profiles" description="Register the authoritative questionnaire to begin." icon="file" />@endforelse</div>
         </x-ui.panel>
+        <x-ui.panel title="Submission packages" description="Generated ZIPs retain the exact release, profile, mapping report, and checksums used."><div class="divide-y divide-border">@forelse (GhedSubmissionPackage::query()->latest()->limit(25)->get() as $package)<div class="flex flex-wrap items-center justify-between gap-4 py-4"><div><p class="font-medium text-foreground">{{ $package->release_version }} · {{ $package->profile_version }}</p><p class="text-sm text-muted">{{ $package->status }} · {{ $package->created_at?->toDateTimeString() }} · {{ $package->failure_reason ?? $package->checksum }}</p></div>@if ($package->status === 'GENERATED')<x-ui.button variant="secondary" :href="route('administration.ghed-submissions.download', $package)">Download ZIP</x-ui.button>@endif</div>@empty<x-ui.empty-state title="No submission packages" description="Generate a package from an active compatible profile." icon="download" />@endforelse</div></x-ui.panel>
     </div></div>
 </x-app-layout>

@@ -71,7 +71,7 @@ new class extends Component
         }
         foreach (PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->orderBy('position')->get() as $kpi) {
             $this->selectedDashboardKpiIds[] = (string) $kpi->derived_indicator_id;
-            $this->dashboardKpiConfigurations[$kpi->derived_indicator_id] = ['package_id' => $kpi->statistical_release_package_id, 'position' => $kpi->position, 'editorial_label' => $kpi->editorial_label, 'editorial_explanation' => $kpi->editorial_explanation, 'target' => $kpi->target, 'warning_threshold' => $kpi->warning_threshold];
+            $this->dashboardKpiConfigurations[$kpi->derived_indicator_id] = ['package_id' => $kpi->statistical_release_package_id, 'position' => $kpi->position, 'editorial_label' => $kpi->editorial_label, 'editorial_explanation' => $kpi->editorial_explanation, 'target' => $kpi->target, 'warning_threshold' => $kpi->warning_threshold, 'target_scope' => $kpi->target_scope];
         }
     }
 

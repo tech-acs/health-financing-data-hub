@@ -157,7 +157,11 @@ class PolicyDashboardService
     {
         $value = $indicator?->getAttribute('display_value') ?? $indicator?->value;
         $status = 'Unavailable';
-        if ($indicator !== null && is_numeric($value) && is_numeric($target) && ($targetScope === null || in_array($targetScope, ['national', 'international'], true))) {
+        if ($target === null) {
+            $status = 'Unavailable: No target is configured.';
+        } elseif ($targetScope !== null && $indicator !== null && in_array($indicator->geography, ['national', 'international'], true) && $targetScope !== $indicator->geography) {
+            $status = 'Unavailable: Target scope does not match indicator geography.';
+        } elseif ($indicator !== null && is_numeric($value) && is_numeric($target) && ($targetScope === null || in_array($targetScope, ['national', 'international'], true))) {
             $status = (float) $value > (float) $target ? 'Above target' : 'Within target';
             if (is_numeric($warningThreshold) && (float) $value > (float) $warningThreshold && (float) $value <= (float) $target) {
                 $status = 'Warning';

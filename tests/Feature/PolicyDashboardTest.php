@@ -123,3 +123,11 @@ test('dashboard KPI curation rejects indicators outside the selected release', f
     expect(fn () => app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0]]))
         ->toThrow(ValidationException::class);
 });
+
+test('dashboard target comparisons explain incompatible target scope', function () {
+    [$administrator, $package, $indicator] = policyDashboardFixture();
+
+    app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0, 'target' => 15, 'target_scope' => 'international']]);
+
+    expect(app(PolicyDashboardService::class)->dashboard($administrator)->kpis[0]['status'])->toBe('Unavailable: Target scope does not match indicator geography.');
+});

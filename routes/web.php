@@ -192,6 +192,9 @@ Route::middleware([
     Route::livewire('/administration/report-templates', 'pages::administration.report-templates.index')
         ->can('manage national report templates')
         ->name('administration.report-templates');
+    Route::livewire('/administration/ghed-export-profiles', 'pages::administration.ghed-export-profiles.index')
+        ->can('manage ghed export profiles')
+        ->name('administration.ghed-export-profiles');
     Route::get('/administration/report-templates/{template}/preview', fn (NationalReportService $service, NationalReportTemplate $template) => $service->preview(request()->user(), $template))
         ->can('manage national report templates')
         ->name('administration.report-templates.preview');

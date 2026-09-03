@@ -62,6 +62,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view matrix audit lineage',
             'generate national reports',
             'manage national report templates',
+            'manage ghed export profiles',
         ];
 
         $approverPermissions = [

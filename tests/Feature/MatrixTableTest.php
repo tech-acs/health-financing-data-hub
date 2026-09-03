@@ -186,3 +186,37 @@ test('matrix valuation rejects an incompatible approved dependency unit', functi
     expect($result->cells['HC.1']['HP.1']['value'])->toBeNull()
         ->and($result->unavailableReasons)->toContain('The approved release-linked FX_USD_ETB input has an incompatible unit for period 2024.');
 });
+
+test('matrix page restores navigable matrix, valuation, hierarchy, and cell state from the URL', function () {
+    featuredMatrixPackage();
+
+    Livewire::withQueryParams(['matrix' => 'hc_hp', 'valuation' => 'local', 'depth' => '1', 'row' => 'HC.1', 'column' => 'HP.1'])
+        ->test('pages::presentation.matrices.index')
+        ->assertSet('selectedMatrix', 'hc_hp')
+        ->assertSet('selectedValuation', 'local')
+        ->assertSet('hierarchyDepth', 1)
+        ->assertSet('selectedRow', 'HC.1')
+        ->assertSet('selectedColumn', 'HP.1')
+        ->assertSee('Expand rows and columns')
+        ->assertSee('Hierarchy depth: 1');
+});
+
+test('matrix export is an Excel workbook with governed metadata', function () {
+    featuredMatrixPackage();
+
+    $response = app(MatrixTableService::class)->export(null);
+
+    expect($response->headers->get('content-type'))->toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        ->and($response->headers->get('content-disposition'))->toContain('.xlsx');
+});
+
+test('matrix generates usable parent totals when column classifications are hierarchical', function () {
+    $package = featuredMatrixPackage();
+    $accountId = $package->items()->where('output_type', 'sha_account')->value('sha_account_id');
+    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'hc' => 'HC.1', 'hp' => 'HP.1.1', 'value' => 4]);
+
+    $grid = app(MatrixTableService::class)->grid(null);
+
+    expect($grid->columns)->toContain('HP.1')
+        ->and($grid->cells['HC.1']['HP.1']['value'])->toBe('24.00');
+});

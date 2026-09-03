@@ -19,6 +19,7 @@ use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
+use Spatie\SimpleExcel\SimpleExcelWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MatrixTableService
@@ -33,12 +34,19 @@ class MatrixTableService
 
     public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules) {}
 
-    public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local'): MatrixGridResult
+    public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null): MatrixGridResult
     {
         $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
         abort_unless(in_array($valuation, ['local', 'usd', 'che_percent', 'gdp_percent'], true), 404, 'The selected valuation is not supported.');
         $displayPrecision = in_array($valuation, ['local', 'usd'], true) ? (int) config('health_financing.display.currency_decimal_places', 2) : (int) config('health_financing.display.decimal_places', 3);
         $release = $this->evidence->resolve($user, PresentationModule::MatrixTables);
+        if ($releaseVersion !== null && $releaseVersion !== '') {
+            $selectedPackage = collect($release->packages)->first(fn (StatisticalReleasePackage $package): bool => $package->version === $releaseVersion);
+            if ($selectedPackage === null) {
+                return new MatrixGridResult(false, 'The selected release is not available for this presentation module.', null, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
+            }
+            $release = new PresentationEvidenceResult(true, null, $selectedPackage, $selectedPackage->items->all(), [], [$selectedPackage]);
+        }
         if (! $release->available) {
             return new MatrixGridResult(false, $release->reason, $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }
@@ -56,6 +64,7 @@ class MatrixTableService
         }
         $columns = $preparedRows->map(fn (array $entry): string => $this->coordinate($entry['row'], $definition['column']))->unique()->sort()->values()->all();
         $sourceCells = $cells;
+        $sourceColumns = $columns;
         foreach (array_keys($cells) as $rowCode) {
             if ($rowCode === 'UNAVAILABLE') {
                 continue;
@@ -72,6 +81,26 @@ class MatrixTableService
                 $parent = $this->parentCode($parent);
             }
         }
+        foreach ($sourceColumns as $columnCode) {
+            $parent = $this->parentCode($columnCode);
+            while ($parent !== null) {
+                foreach (array_keys($cells) as $rowCode) {
+                    $children = collect($cells[$rowCode])->filter(fn (array $cell, string $child): bool => ($child === $parent || str_starts_with($child, $parent.'.')) && $cell['underlying_value'] !== null);
+                    if ($children->isNotEmpty()) {
+                        $cells[$rowCode][$parent] = $this->aggregateCells(array_values($children->all()), $displayPrecision);
+                    }
+                }
+                $parent = $this->parentCode($parent);
+            }
+        }
+        $columns = collect([...$columns, ...collect($sourceColumns)->flatMap(function (string $column): array {
+            $parents = [];
+            while (($column = $this->parentCode($column)) !== null) {
+                $parents[] = $column;
+            }
+
+            return $parents;
+        })->all()])->unique()->sort()->values()->all();
         $labels = $this->labels(array_keys($cells), $definition['row']);
         $hierarchy = collect(array_keys($cells))->sort()->map(fn (string $code): array => ['code' => $code, 'label' => $labels[$code] ?? ($code === 'UNAVAILABLE' ? 'Unavailable' : $code), 'parent' => $this->parentCode($code), 'level' => $code === 'UNAVAILABLE' ? 1 : substr_count($code, '.') + 1])->all();
 
@@ -79,10 +108,10 @@ class MatrixTableService
     }
 
     /** @return array<string, mixed> */
-    public function audit(User $user, string $row, string $column, string $matrix = 'hc_hp', string $valuation = 'local'): array
+    public function audit(User $user, string $row, string $column, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null): array
     {
         Gate::forUser($user)->authorize('view matrix audit lineage');
-        $grid = $this->grid($user, $matrix, $valuation);
+        $grid = $this->grid($user, $matrix, $valuation, $releaseVersion);
         abort_unless($grid->available, 404, $grid->reason);
         $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
         $accountIds = collect($grid->package?->items)->filter(fn (mixed $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
@@ -100,21 +129,35 @@ class MatrixTableService
         return ['value' => $cell['value'] ?? null, 'underlying_value' => $cell['underlying_value'] ?? null, 'valuation' => $valuation, 'unit' => $cell['unit'] ?? null, 'dependencies' => $cell['dependencies'] ?? [], 'unavailable_reasons' => $cell['unavailable_reasons'] ?? [], 'coordinates' => [$definition['row'] => $row, $definition['column'] => $column], 'value_type' => $cell['value_type'] ?? null, 'coverage' => $cell['coverage'] ?? null, 'release' => $grid->package?->version, 'limitations' => $grid->package?->getAttribute('limitations') ?? [], 'canonical_facts' => $rows->pluck('canonicalFact')->filter()->values()->all(), 'source_decisions' => $rows->pluck('sourceDecision')->filter()->values()->all(), 'balancing_adjustments' => $adjustments->all()];
     }
 
-    public function export(?User $user, string $matrix = 'hc_hp', string $valuation = 'local'): StreamedResponse
+    public function export(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, int $hierarchyDepth = 99): StreamedResponse
     {
-        $grid = $this->grid($user, $matrix, $valuation);
+        $grid = $this->grid($user, $matrix, $valuation, $releaseVersion);
         abort_unless($grid->available, 404, $grid->reason);
+        $definition = self::MATRICES[$matrix];
 
-        return response()->streamDownload(function () use ($grid): void {
-            $handle = fopen('php://output', 'w');
-            fputcsv($handle, [$grid->rowLabel, $grid->columnLabel, 'value', 'underlying_value', 'unit', 'valuation', 'value_type', 'coverage', 'release', 'dependencies', 'unavailable_reasons']);
+        return response()->streamDownload(function () use ($grid, $definition, $hierarchyDepth): void {
+            $path = tempnam(sys_get_temp_dir(), 'matrix-').'.xlsx';
+            $writer = SimpleExcelWriter::create($path);
+            $writer->addRow(['Row code', 'Row label', 'Column code', 'Column label', 'Value', 'Underlying value', 'Unit', 'Valuation', 'Value type', 'Coverage', 'Release', 'Dependencies', 'Unavailable reasons']);
+            $writer->addRow(['METADATA', 'Matrix: '.$grid->rowLabel.' by '.$grid->columnLabel, 'Period: '.($grid->package->reference_period ?? 'Not stated'), 'Scope: '.json_encode($grid->package->scope), null, null, null, 'Valuation: '.$grid->valuation, null, 'Balance status: '.json_encode($grid->package->quality_assessment), 'Release: '.($grid->package->version ?? 'Not stated'), 'Provenance: '.json_encode($grid->package->provenance), 'Limitations: '.json_encode($grid->package->limitations)]);
+            $rowLabels = $this->labels(array_column($grid->rows, 'code'), $definition['row']);
+            $columnLabels = $this->labels($grid->columns, $definition['column']);
             foreach ($grid->cells as $row => $cells) {
+                if (($grid->rows[array_search($row, array_column($grid->rows, 'code'), true)]['level'] ?? 1) > $hierarchyDepth) {
+                    continue;
+                }
                 foreach ($cells as $column => $cell) {
-                    fputcsv($handle, [$row, $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package?->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons'])]);
+                    if (substr_count($column, '.') + 1 > $hierarchyDepth) {
+                        continue;
+                    }
+                    $label = $rowLabels[$row] ?? collect($grid->rows)->firstWhere('code', $row)['label'] ?? $row;
+                    $writer->addRow([$row, $label, $column, $columnLabels[$column] ?? $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package?->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons'])]);
                 }
             }
-            fclose($handle);
-        }, 'matrix-'.$matrix.'.csv', ['Content-Type' => 'text/csv']);
+            $writer->close();
+            readfile($path);
+            unlink($path);
+        }, 'matrix-'.$matrix.'.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 
     private function coordinate(ShaAccountRow $row, string $axis): string

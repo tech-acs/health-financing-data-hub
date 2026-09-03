@@ -2,13 +2,22 @@
 
 use App\Services\MatrixTableService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new class extends Component
 {
+    #[Url(as: 'matrix')]
     public string $selectedMatrix = 'hc_hp';
+    #[Url(as: 'valuation')]
     public string $selectedValuation = 'local';
+    #[Url(as: 'release')]
+    public string $selectedRelease = '';
+    #[Url(as: 'depth')]
+    public int $hierarchyDepth = 99;
+    #[Url(as: 'row', except: null)]
     public ?string $selectedRow = null;
+    #[Url(as: 'column', except: null)]
     public ?string $selectedColumn = null;
     public ?array $audit = null;
     private MatrixTableService $matrixService;
@@ -17,6 +26,8 @@ new class extends Component
     {
         $this->selectedMatrix = request()->string('matrix')->toString() ?: 'hc_hp';
         $this->selectedValuation = request()->string('valuation')->toString() ?: 'local';
+        $this->selectedRelease = request()->string('release')->toString();
+        $this->hierarchyDepth = max(1, request()->integer('depth', 99));
     }
 
     public function boot(MatrixTableService $matrixService): void
@@ -29,7 +40,7 @@ new class extends Component
         $this->selectedRow = $row;
         $this->selectedColumn = $column;
         $this->audit = auth()->user()?->can('view matrix audit lineage')
-            ? $this->matrixService->audit(auth()->user(), $row, $column, $this->selectedMatrix, $this->selectedValuation)
+            ? $this->matrixService->audit(auth()->user(), $row, $column, $this->selectedMatrix, $this->selectedValuation, $this->selectedRelease ?: null)
             : null;
     }
 
@@ -40,15 +51,48 @@ new class extends Component
         $this->audit = null;
     }
 
+    public function expandHierarchy(): void
+    {
+        $this->hierarchyDepth = 99;
+    }
+
+    public function collapseHierarchy(): void
+    {
+        $this->hierarchyDepth = 1;
+        $this->selectedRow = null;
+        $this->selectedColumn = null;
+        $this->audit = null;
+    }
+
+    #[Computed]
+    public function visibleRows(): array
+    {
+        return array_values(array_filter($this->grid->rows, fn (array $row): bool => ($row['level'] ?? 1) <= $this->hierarchyDepth));
+    }
+
+    #[Computed]
+    public function visibleColumns(): array
+    {
+        return array_values(array_filter($this->grid->columns, fn (string $column): bool => substr_count($column, '.') + 1 <= $this->hierarchyDepth));
+    }
+
     #[Computed]
     public function grid(): \App\Services\MatrixGridResult
     {
-        return $this->matrixService->grid(auth()->user(), $this->selectedMatrix, $this->selectedValuation);
+        return $this->matrixService->grid(auth()->user(), $this->selectedMatrix, $this->selectedValuation, $this->selectedRelease ?: null);
     }
 };
 ?>
 
 <x-public-layout>
+    <style>
+        @media print {
+            .matrix-print-hidden { display: none !important; }
+            .matrix-print-table thead { display: table-header-group; }
+            .matrix-print-table tr { break-inside: avoid; }
+            @page { margin: 1.25cm; }
+        }
+    </style>
     <section class="mx-auto max-w-7xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
         <div>
             <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Last Mile / Analytics &amp; Publication</p>
@@ -57,29 +101,31 @@ new class extends Component
                     <h1 class="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">Interactive Matrix Tables</h1>
                     <p class="mt-4 max-w-2xl text-lg leading-8 text-muted">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }} expenditure using the selected valuation basis from the governed release package.</p>
                 </div>
-                <x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation])" variant="secondary"><x-ui.icon name="download" size="4" /> Export CSV</x-ui.button>
+                <div class="matrix-print-hidden flex flex-wrap gap-2"><x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth])" variant="secondary"><x-ui.icon name="download" size="4" /> Export Excel</x-ui.button><x-ui.button type="button" variant="secondary" x-on:click="window.print()"><x-ui.icon name="printer" size="4" /> Print</x-ui.button></div>
             </div>
         </div>
         <nav aria-label="Matrix views" class="flex flex-wrap gap-2 border-b border-border pb-4">
             @foreach (['hc_hp' => 'HC by HP', 'hp_hf' => 'HP by HF', 'hc_hf' => 'HC by HF', 'fs_hf' => 'FS by HF (scheme revenue)'] as $matrix => $label)
                 @if (app(\App\Services\PresentationModuleService::class)->matrixViews()[$matrix] ?? false)
-                    <a href="{{ route('presentation.matrices', ['matrix' => $matrix, 'valuation' => $selectedValuation]) }}" class="rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary {{ $selectedMatrix === $matrix ? 'bg-primary text-white' : 'text-muted hover:bg-surface-muted hover:text-foreground' }}" @if ($selectedMatrix === $matrix) aria-current="page" @endif>{{ $label }}</a>
+                    <a href="{{ route('presentation.matrices', ['matrix' => $matrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth, 'row' => $selectedRow, 'column' => $selectedColumn]) }}" class="rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary {{ $selectedMatrix === $matrix ? 'bg-primary text-white' : 'text-muted hover:bg-surface-muted hover:text-foreground' }}" @if ($selectedMatrix === $matrix) aria-current="page" @endif>{{ $label }}</a>
                 @endif
             @endforeach
         </nav>
-        <form method="get" action="{{ route('presentation.matrices') }}" class="max-w-sm"><input type="hidden" name="matrix" value="{{ $selectedMatrix }}"><x-ui.select id="valuation" name="valuation" label="Valuation" hint="Underlying released totals are retained; only the displayed valuation changes."><option value="local" @selected($selectedValuation === 'local')>Local currency</option><option value="usd" @selected($selectedValuation === 'usd')>USD</option><option value="che_percent" @selected($selectedValuation === 'che_percent')>Percentage of CHE</option><option value="gdp_percent" @selected($selectedValuation === 'gdp_percent')>Percentage of GDP</option></x-ui.select><div class="mt-3"><x-ui.button type="submit">Apply valuation</x-ui.button></div></form>
+        <form method="get" action="{{ route('presentation.matrices') }}" class="max-w-sm"><input type="hidden" name="matrix" value="{{ $selectedMatrix }}"><input type="hidden" name="release" value="{{ $selectedRelease }}"><input type="hidden" name="depth" value="{{ $hierarchyDepth }}"><input type="hidden" name="row" value="{{ $selectedRow }}"><input type="hidden" name="column" value="{{ $selectedColumn }}"><x-ui.select id="valuation" name="valuation" label="Valuation" hint="Underlying released totals are retained; only the displayed valuation changes."><option value="local" @selected($selectedValuation === 'local')>Local currency</option><option value="usd" @selected($selectedValuation === 'usd')>USD</option><option value="che_percent" @selected($selectedValuation === 'che_percent')>Percentage of CHE</option><option value="gdp_percent" @selected($selectedValuation === 'gdp_percent')>Percentage of GDP</option></x-ui.select><div class="mt-3"><x-ui.button type="submit">Apply valuation</x-ui.button></div></form>
+        <div class="matrix-print-hidden flex flex-wrap items-center gap-2" aria-label="Hierarchy controls"><span class="mr-2 text-sm font-semibold text-foreground">Hierarchy depth: {{ $hierarchyDepth === 99 ? 'All' : $hierarchyDepth }}</span><x-ui.button type="button" variant="secondary" wire:click="expandHierarchy" aria-label="Expand row and column hierarchies">Expand rows and columns</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="collapseHierarchy" aria-label="Collapse row and column hierarchies">Collapse rows and columns</x-ui.button></div>
         @php($matrixReason = $this->grid->reason ?? 'No eligible evidence is available.')
+        <dl class="mb-4 hidden grid-cols-2 gap-x-6 gap-y-2 border-y border-border py-3 text-sm print:grid"><div><dt class="font-semibold text-foreground">Matrix</dt><dd class="text-muted">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }}</dd></div><div><dt class="font-semibold text-foreground">Period</dt><dd class="text-muted">{{ $this->grid->package?->reference_period ?? 'Not stated' }}</dd></div><div><dt class="font-semibold text-foreground">Scope</dt><dd class="text-muted">{{ $this->grid->package?->scope ? json_encode($this->grid->package->scope) : 'Not stated' }}</dd></div><div><dt class="font-semibold text-foreground">Currency / valuation</dt><dd class="text-muted">{{ $this->grid->valuation }}</dd></div><div><dt class="font-semibold text-foreground">Release</dt><dd class="text-muted">{{ $this->grid->package?->version ?? 'Not stated' }}</dd></div><div><dt class="font-semibold text-foreground">Balance status</dt><dd class="text-muted">{{ $this->grid->package?->quality_assessment ? json_encode($this->grid->package->quality_assessment) : 'Not stated' }}</dd></div></dl>
         @if (! $this->grid->available)
             <x-ui.empty-state title="Matrix evidence is unavailable" :description="$matrixReason" icon="releases" />
         @else
             <x-ui.panel :title="$this->grid->rowLabel.' by '.$this->grid->columnLabel" :description="'Release '.$this->grid->package?->version.' · Valuation: '.$this->grid->valuation.' · Display precision: '.$this->grid->displayPrecision.' decimal places.'">
                 <div class="overflow-x-auto rounded-md border border-border" tabindex="0" aria-label="Use the buttons to inspect a matrix cell.">
-                    <table class="min-w-[42rem] divide-y divide-border text-left"><caption class="sr-only">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }}</caption>
-                        <thead class="bg-surface-muted"><tr><th scope="col" class="sticky left-0 z-10 min-w-48 border-r border-border bg-surface-muted px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">{{ $this->grid->rowLabel }}</th>@foreach ($this->grid->columns as $column)<th scope="col" class="min-w-36 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">{{ $column }}</th>@endforeach</tr></thead>
+                    <table class="matrix-print-table min-w-[42rem] divide-y divide-border text-left"><caption class="sr-only">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }}</caption>
+                        <thead class="bg-surface-muted"><tr><th scope="col" class="sticky left-0 z-10 min-w-48 border-r border-border bg-surface-muted px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">{{ $this->grid->rowLabel }}</th>@foreach ($this->visibleColumns as $column)<th scope="col" class="min-w-36 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">{{ $column }}</th>@endforeach</tr></thead>
                         <tbody class="divide-y divide-border">
-                            @foreach ($this->grid->rows as $row)
+                            @foreach ($this->visibleRows as $row)
                                 <tr><th scope="row" class="sticky left-0 z-[1] border-r border-border bg-surface px-4 py-3 text-sm font-medium text-foreground" style="padding-left: {{ 1 + (($row['level'] ?? 1) - 1) * 0.75 }}rem">{{ $row['label'] }}</th>
-                                    @foreach ($this->grid->columns as $column)
+                                    @foreach ($this->visibleColumns as $column)
                                         @php($cell = $this->grid->cells[$row['code']][$column] ?? null)
                                         <td class="px-4 py-3 text-sm">@if ($cell && $cell['value'] !== null)<button type="button" wire:click="selectCell('{{ $row['code'] }}', '{{ $column }}')" class="w-full rounded-md px-2 py-1 text-left text-foreground underline-offset-4 hover:bg-primary-soft hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Inspect {{ $row['code'] }} by {{ $column }} value"><span class="font-medium">{{ $cell['value'] }}</span><span class="mt-1 block text-xs text-muted">{{ $cell['value_type'] }} · {{ $cell['coverage'] }}</span></button>@else<span class="text-xs text-muted">Unavailable</span>@endif</td>
                                     @endforeach

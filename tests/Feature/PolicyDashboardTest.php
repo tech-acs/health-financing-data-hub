@@ -101,7 +101,7 @@ test('administrators can curate ordered dashboard KPIs with editorial target con
 
     app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [
         ['package_id' => $package->id, 'indicator_id' => $secondIndicator->id, 'position' => 0, 'editorial_label' => 'Total CHE', 'editorial_explanation' => 'Total current health expenditure.', 'target' => 120, 'warning_threshold' => 110, 'target_scope' => 'national'],
-        ['package_id' => $package->id, 'indicator_id' => $firstIndicator->id, 'position' => 1, 'editorial_label' => 'Household burden', 'editorial_explanation' => 'Out-of-pocket burden.', 'target' => 15, 'warning_threshold' => 14],
+        ['package_id' => $package->id, 'indicator_id' => $firstIndicator->id, 'position' => 1, 'editorial_label' => 'Household burden', 'editorial_explanation' => 'Out-of-pocket burden.', 'target' => 15, 'warning_threshold' => 14, 'target_scope' => 'national'],
     ]);
 
     $result = app(PolicyDashboardService::class)->dashboard($administrator);
@@ -139,4 +139,16 @@ test('dashboard can render a curated KPI without requiring the legacy OOP code',
     PresentationModuleSetting::query()->where('module', PresentationModule::ExecutivePolicyDashboard)->update(['featured_indicator_id' => $indicator->id]);
 
     expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeTrue();
+});
+
+test('dashboard KPI curation requires scoped targets and unique positions', function () {
+    [$administrator, $package, $indicator] = policyDashboardFixture();
+
+    expect(fn () => app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0, 'target' => 15]]))
+        ->toThrow(ValidationException::class);
+
+    expect(fn () => app(PolicyDashboardService::class)->saveDashboardKpis($administrator, [
+        ['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0],
+        ['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0],
+    ]))->toThrow(ValidationException::class);
 });

@@ -107,10 +107,17 @@ class PolicyDashboardService
             'configurations.*.target_scope' => ['nullable', 'string', 'in:national,international'],
         ])->validate()['configurations'];
         foreach ($validated as $configuration) {
+            if (($configuration['target'] ?? null) !== null && ($configuration['target_scope'] ?? null) === null) {
+                throw ValidationException::withMessages(['configurations' => 'Every target must declare a national or international scope.']);
+            }
             $package = $eligiblePackages->get($configuration['package_id']);
             if ($package === null || ! $package->items->contains(fn ($item): bool => $item->getAttribute('output_type') === 'derived_indicator' && $item->getAttribute('derived_indicator_id') === $configuration['indicator_id'])) {
                 throw ValidationException::withMessages(['configurations' => 'Every dashboard KPI must belong to an eligible release package.']);
             }
+        }
+        $duplicatePositions = collect($validated)->groupBy(fn (array $configuration): string => $configuration['package_id'].':'.$configuration['position'])->filter(fn ($configurations): bool => $configurations->count() > 1);
+        if ($duplicatePositions->isNotEmpty()) {
+            throw ValidationException::withMessages(['configurations' => 'Dashboard KPI positions must be unique within a release package.']);
         }
         $before = PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', $eligiblePackages->keys())->orderBy('position')->get()->map(fn (PresentationDashboardKpi $kpi): array => $kpi->only(['statistical_release_package_id', 'derived_indicator_id', 'position', 'editorial_label', 'editorial_explanation', 'target', 'warning_threshold', 'target_scope']))->all();
         DB::transaction(function () use ($administrator, $validated, $eligiblePackages, $before): void {

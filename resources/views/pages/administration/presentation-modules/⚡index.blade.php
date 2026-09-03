@@ -95,7 +95,7 @@ new class extends Component
             'selectedIndicatorIds.*.*' => ['integer'],
             'featuredIndicatorId' => ['nullable', 'integer'],
             'selectedDashboardKpiIds' => ['array'],
-            'selectedDashboardKpiIds.*' => ['integer'],
+            'selectedDashboardKpiIds.*' => ['integer', 'distinct'],
             'dashboardKpiConfigurations' => ['array'],
         ]);
 

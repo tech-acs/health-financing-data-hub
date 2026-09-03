@@ -93,7 +93,8 @@ class PolicyDashboardService
     public function saveDashboardKpis(User $administrator, array $configurations): void
     {
         Gate::forUser($administrator)->authorize('manage presentation modules');
-        $eligiblePackages = $this->evidence->eligiblePackages()->keyBy('id');
+        $dashboardEvidence = $this->evidence->resolve($administrator, PresentationModule::ExecutivePolicyDashboard);
+        $eligiblePackages = $this->evidence->eligiblePackages()->filter(fn ($package): bool => $dashboardEvidence->package?->id === $package->id)->keyBy('id');
         $validated = validator(['configurations' => $configurations], [
             'configurations' => ['array'],
             'configurations.*.package_id' => ['required', 'integer'],

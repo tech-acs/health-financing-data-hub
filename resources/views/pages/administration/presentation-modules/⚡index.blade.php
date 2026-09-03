@@ -130,7 +130,8 @@ new class extends Component
     #[Computed]
     public function dashboardIndicators(): array
     {
-        return ReleasePackageItem::query()->with('derivedIndicator.contract')->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->where('output_type', 'derived_indicator')->get()->filter(fn (ReleasePackageItem $item): bool => $item->derivedIndicator !== null)->unique('derived_indicator_id')->map(fn (ReleasePackageItem $item): array => ['indicator' => $item->derivedIndicator, 'package_id' => $item->statistical_release_package_id])->values()->all();
+        $packageId = PresentationModuleFeature::query()->where('module', PresentationModule::ExecutivePolicyDashboard)->orderBy('position')->value('statistical_release_package_id');
+        return ReleasePackageItem::query()->with('derivedIndicator.contract')->where('statistical_release_package_id', $packageId)->where('output_type', 'derived_indicator')->get()->filter(fn (ReleasePackageItem $item): bool => $item->derivedIndicator !== null)->unique('derived_indicator_id')->map(fn (ReleasePackageItem $item): array => ['indicator' => $item->derivedIndicator, 'package_id' => $item->statistical_release_package_id])->values()->all();
     }
 
     public function render(): mixed

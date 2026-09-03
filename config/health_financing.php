@@ -6,6 +6,7 @@ use App\Enums\SourceFormat;
 use App\Enums\SourcePeriodType;
 
 return [
+    'report' => ['chromium_binary' => env('HEALTH_FINANCING_CHROMIUM_BINARY', 'google-chrome')],
     'instance' => [
         'id' => 'ethiopia',
         'country_code' => 'ETH',

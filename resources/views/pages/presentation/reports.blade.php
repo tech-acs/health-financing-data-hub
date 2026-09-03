@@ -1,0 +1,11 @@
+<x-public-layout>
+    <section class="mx-auto max-w-5xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
+        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'National Reports']]" />
+        <x-layout.page-header eyebrow="Analytics & Publication" title="National Reports" description="Immutable, release-stamped PDF reports generated from governed publication outputs.">
+            <x-slot name="actions">@can('generate national reports')<form method="POST" action="{{ route('presentation.reports.generate') }}">@csrf<x-ui.button type="submit"><x-ui.icon name="file" size="4" /> Generate report</x-ui.button></form>@endcan</x-slot>
+        </x-layout.page-header>
+        @php($reportReason = $evidence->reason ?? 'No eligible release is available.')
+        @if (! $evidence->available)<x-ui.empty-state title="Report generation is unavailable" :description="$reportReason" icon="releases" />@else<x-ui.panel title="Governed source" :description="'Featured release '.$evidence->package?->version"><p class="text-sm text-muted">Reports include the executive summary, methodology, released KPI, HC by HP annex, and release balance context.</p></x-ui.panel>@endif
+        <x-ui.panel title="Generated artifacts" description="Previous artifacts are immutable and remain available for audit."><div class="divide-y divide-border">@forelse ($artifacts as $artifact)<div class="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"><div><p class="text-sm font-medium text-foreground">{{ $artifact->report_id }}</p><p class="mt-1 text-xs text-muted">{{ $artifact->status }} · {{ $artifact->template_version }} · {{ $artifact->created_at?->toDateTimeString() }}</p></div><div class="flex items-center gap-4"><span class="font-mono text-xs text-muted">{{ $artifact->checksum ?? 'No checksum' }}</span>@if ($artifact->status === 'GENERATED')<a class="text-sm font-semibold text-primary" href="{{ route('presentation.reports.download', $artifact) }}">Download PDF</a>@endif</div></div>@empty<x-ui.empty-state title="No reports generated" description="An authorized report manager can generate the first national PDF." icon="file" />@endforelse</div></x-ui.panel>
+    </section>
+</x-public-layout>

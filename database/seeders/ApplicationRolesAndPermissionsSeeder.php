@@ -58,6 +58,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view national reports',
             'manage presentation modules',
             'view matrix audit lineage',
+            'generate national reports',
         ];
 
         $approverPermissions = [

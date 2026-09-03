@@ -51,3 +51,43 @@ test('the policy dashboard does not imply zero when governed evidence is missing
 
     expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeFalse();
 });
+
+test('the policy flow exposes exact paths, shares, release identity, and incomplete rows', function () {
+    [$administrator, $package] = policyDashboardFixture();
+    ShaAccountRow::factory()->create(['sha_account_id' => ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id'), 'fs' => null, 'hf' => 'HF.2', 'hp' => 'HP.2', 'hc' => 'HC.2', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+
+    $result = app(PolicyDashboardService::class)->flow($administrator, 'FS.1');
+
+    expect($result->available)->toBeTrue()
+        ->and($result->release->version)->toBe($package->version)
+        ->and($result->rows[0]['path'])->toBe('FS.1 > HF.1 > HP.1 > HC.1')
+        ->and($result->rows[0]['value'])->toBe('100.00')
+        ->and($result->rows[0]['share'])->toBe('100.00')
+        ->and($result->incompleteFlows)->toBe(1)
+        ->and($result->incompleteFlowDetails[0]['fs'])->toBeNull();
+});
+
+test('the policy flow page provides an equivalent accessible table', function () {
+    [$administrator] = policyDashboardFixture();
+
+    $this->actingAs($administrator)
+        ->get(route('presentation.policy-flow'))
+        ->assertOk()
+        ->assertSee('Accessible flow table')
+        ->assertSee('Flow paths')
+        ->assertSee('FS.1')
+        ->assertSee('100.00%')
+        ->assertSee('Exact released values');
+});
+
+test('the policy dashboard excludes non-approved or out-of-period SHA accounts', function () {
+    [$administrator, $package] = policyDashboardFixture();
+    $account = ShaAccount::query()->firstOrFail();
+    $account->update(['status' => ShaAccountStatus::Draft]);
+
+    expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeFalse();
+
+    $account->update(['status' => ShaAccountStatus::Approved, 'period' => '2020']);
+
+    expect(app(PolicyDashboardService::class)->dashboard($administrator)->available)->toBeFalse();
+});

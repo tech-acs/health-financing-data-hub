@@ -16,5 +16,8 @@ final readonly class PolicyDashboardResult
         public array $heatmap,
         public array $trend,
         public array $limitations = [],
+        public int $incompleteFlows = 0,
+        /** @var list<array<string, mixed>> */
+        public array $incompleteFlowDetails = [],
     ) {}
 }

@@ -73,7 +73,8 @@ new class extends Component
             $indicatorId = $entry['indicator']->id;
             $this->dashboardKpiConfigurations[$indicatorId] = ['package_id' => $entry['package_id'], ...($this->dashboardKpiConfigurations[$indicatorId] ?? [])];
         }
-        foreach (PresentationDashboardKpi::query()->whereIn('statistical_release_package_id', collect($this->eligiblePackages)->pluck('id'))->orderBy('position')->get() as $kpi) {
+        $dashboardPackageId = PresentationModuleFeature::query()->where('module', PresentationModule::ExecutivePolicyDashboard)->orderBy('position')->value('statistical_release_package_id');
+        foreach (PresentationDashboardKpi::query()->where('statistical_release_package_id', $dashboardPackageId)->orderBy('position')->get() as $kpi) {
             $this->selectedDashboardKpiIds[] = (string) $kpi->derived_indicator_id;
             $this->dashboardKpiConfigurations[$kpi->derived_indicator_id] = ['package_id' => $kpi->statistical_release_package_id, 'position' => $kpi->position, 'editorial_label' => $kpi->editorial_label, 'editorial_explanation' => $kpi->editorial_explanation, 'target' => $kpi->target, 'warning_threshold' => $kpi->warning_threshold, 'target_scope' => $kpi->target_scope];
         }

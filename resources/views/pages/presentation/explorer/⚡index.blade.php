@@ -3,10 +3,11 @@
 use App\Services\IndicatorExplorerResult;
 use App\Services\IndicatorExplorerService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
-new class extends Component
+new #[Layout('layouts.public')] class extends Component
 {
     #[Url(as: 'period')]
     public string $period = '';

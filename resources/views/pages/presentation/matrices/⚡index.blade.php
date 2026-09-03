@@ -2,10 +2,11 @@
 
 use App\Services\MatrixTableService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
-new class extends Component
+new #[Layout('layouts.public')] class extends Component
 {
     #[Url(as: 'matrix')]
     public string $selectedMatrix = 'hc_hp';
@@ -84,7 +85,7 @@ new class extends Component
 };
 ?>
 
-<x-public-layout>
+<div>
     <style>
         @media print {
             .matrix-print-hidden { display: none !important; }
@@ -147,4 +148,4 @@ new class extends Component
             </section>
         </div>
     @endif
-</x-public-layout>
+</div>

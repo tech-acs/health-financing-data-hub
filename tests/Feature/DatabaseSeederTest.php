@@ -1,8 +1,15 @@
 <?php
 
+use App\Enums\PresentationModule;
 use App\Models\DataSource;
+use App\Models\NationalReportArtifact;
+use App\Models\PresentationIndicatorFeature;
+use App\Models\PresentationModuleFeature;
+use App\Models\SimulatorResult;
+use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\DemoPresentationSeeder;
 use Database\Seeders\SourceIngestionPipelineSeeder;
 
 test('normal database seeding does not create the development administrator', function () {
@@ -27,4 +34,19 @@ test('source seeders create the researched Ethiopian catalogue and active execut
         ->and($pipelines->every(fn ($pipeline): bool => $pipeline->status->value === 'ACTIVE'))->toBeTrue()
         ->and($pipelines->every(fn ($pipeline): bool => $pipeline->steps->sole()->adapter_key === 'file_parser'))->toBeTrue()
         ->and($pipelines->every(fn ($pipeline): bool => $pipeline->created_by_user_id === $administrator->id))->toBeTrue();
+});
+
+test('local seed data makes every presentation module and simulator feature viewable', function () {
+    $this->seed(DemoPresentationSeeder::class);
+    $this->seed(DemoPresentationSeeder::class);
+
+    $packageId = StatisticalReleasePackage::query()->where('version', 'demo-release-2024-v1')->value('id');
+
+    expect(PresentationModuleFeature::query()->where('statistical_release_package_id', $packageId)->pluck('module')->map(fn (PresentationModule $module): string => $module->value)->sort()->values()->all())
+        ->toBe(collect(PresentationModule::cases())->map(fn (PresentationModule $module): string => $module->value)->sort()->values()->all())
+        ->and(PresentationIndicatorFeature::query()->exists())->toBeTrue()
+        ->and(NationalReportArtifact::query()->where('status', 'GENERATED')->exists())->toBeTrue()
+        ->and(SimulatorResult::query()->exists())->toBeTrue()
+        ->and(PresentationModuleFeature::query()->count())->toBe(4)
+        ->and(User::query()->where('email', 'demo@example.com')->exists())->toBeTrue();
 });

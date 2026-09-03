@@ -110,8 +110,14 @@ class PolicyDashboardService
             if (($configuration['target'] ?? null) !== null && ($configuration['target_scope'] ?? null) === null) {
                 throw ValidationException::withMessages(['configurations' => 'Every target must declare a national or international scope.']);
             }
+            if (($configuration['warning_threshold'] ?? null) !== null && ($configuration['target'] ?? null) === null) {
+                throw ValidationException::withMessages(['configurations' => 'Every warning threshold must have a target.']);
+            }
+            if (is_numeric($configuration['warning_threshold'] ?? null) && is_numeric($configuration['target'] ?? null) && (float) $configuration['warning_threshold'] > (float) $configuration['target']) {
+                throw ValidationException::withMessages(['configurations' => 'Warning thresholds must not exceed their target.']);
+            }
             $package = $eligiblePackages->get($configuration['package_id']);
-            if ($package === null || ! $package->items->contains(fn ($item): bool => $item->getAttribute('output_type') === 'derived_indicator' && $item->getAttribute('derived_indicator_id') === $configuration['indicator_id'])) {
+            if ($package === null || ! $package->items->contains(fn ($item): bool => $item->getAttribute('output_type') === 'derived_indicator' && $item->getAttribute('derived_indicator_id') === $configuration['indicator_id']) || ! collect($dashboardEvidence->items)->contains(fn (ReleasePackageItem $item): bool => $item->output_type === 'derived_indicator' && $item->derived_indicator_id === $configuration['indicator_id'])) {
                 throw ValidationException::withMessages(['configurations' => 'Every dashboard KPI must belong to an eligible release package.']);
             }
         }

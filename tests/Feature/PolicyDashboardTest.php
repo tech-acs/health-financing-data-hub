@@ -16,6 +16,7 @@ use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\PolicyDashboardService;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function policyDashboardFixture(): array
 {
@@ -151,4 +152,15 @@ test('dashboard KPI curation requires scoped targets and unique positions', func
         ['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0],
         ['package_id' => $package->id, 'indicator_id' => $indicator->id, 'position' => 0],
     ]))->toThrow(ValidationException::class);
+});
+
+test('dashboard KPI curation is executable through the administration component', function () {
+    [$administrator, $package, $indicator] = policyDashboardFixture();
+
+    Livewire::actingAs($administrator)
+        ->test('pages::administration.presentation-modules.index')
+        ->set('selectedDashboardKpiIds', [(string) $indicator->id])
+        ->set('dashboardKpiConfigurations.'.$indicator->id, ['package_id' => $package->id, 'position' => 0, 'editorial_label' => 'Household burden', 'editorial_explanation' => 'Out-of-pocket burden.', 'target' => 15, 'warning_threshold' => 14, 'target_scope' => 'national'])
+        ->call('save')
+        ->assertHasNoErrors();
 });

@@ -55,6 +55,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view executive policy dashboard',
             'view matrix tables',
             'view indicator explorer',
+            'save indicator explorer queries',
             'view national reports',
             'manage presentation modules',
             'view matrix audit lineage',
@@ -88,6 +89,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
             'view executive policy dashboard',
             'view matrix tables',
             'view indicator explorer',
+            'save indicator explorer queries',
             'view national reports',
         ];
 

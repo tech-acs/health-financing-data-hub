@@ -34,6 +34,11 @@ new class extends Component
         $this->reviewUserId = null;
     }
 
+    public function updatedReviewUserId(): void
+    {
+        $this->verdict = null;
+    }
+
     #[Computed]
     public function users()
     {
@@ -75,6 +80,33 @@ new class extends Component
             ->where('country_code', config('health_financing.instance.country_code'))
             ->orderByDesc('effective_from')
             ->get();
+    }
+
+    #[Computed]
+    public function reviewRolePermissions(): array
+    {
+        if (empty($this->reviewUserId)) {
+            return [];
+        }
+
+        $roleNames = $this->reviewAssignments
+            ->pluck('role')
+            ->unique()
+            ->values();
+
+        return Role::query()
+            ->with('permissions')
+            ->whereIn('name', $roleNames)
+            ->get()
+            ->mapWithKeys(fn (Role $role): array => [
+                $role->name => $role->permissions
+                    ->pluck('name')
+                    ->filter(fn (string $permission): bool => str_starts_with($permission, 'approve:'))
+                    ->sort()
+                    ->values()
+                    ->all(),
+            ])
+            ->all();
     }
 
     #[Computed]
@@ -138,6 +170,10 @@ new class extends Component
             return 'Expired';
         }
 
+        if ($assignment->effective_from->isFuture()) {
+            return 'Scheduled';
+        }
+
         return 'Active';
     }
 
@@ -188,7 +224,7 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Access control', 'url' => route('administration.roles')], ['label' => 'Authorization & audit']]" />
     <x-layout.page-header eyebrow="System" title="Authorization & audit" description="Review application roles, approval assignments, and authorization history." />
 
-    <x-ui.panel title="Access review" description="Inspect a user's role assignments and the approval permissions currently carried by those roles.">
+    <x-ui.panel title="Authorization review" description="Inspect a user's role assignments and verify whether they may approve a selected work item.">
         <div class="max-w-sm">
             <x-ui.select id="review-user" label="User" wire:model.live="reviewUserId" required>
                 <option value="">Select a user…</option>
@@ -199,26 +235,28 @@ new class extends Component
         </div>
 
         @if (empty($reviewUserId))
-            <p class="mt-4 text-sm text-muted">Select a user to review their assignments and approval coverage.</p>
+            <p class="mt-4 text-sm text-muted">Select a user to review their assignments and run an approval check.</p>
         @else
             <div class="mt-4 space-y-3">
+                <h4 class="text-sm font-medium text-foreground">Role assignments</h4>
                 @forelse ($this->reviewAssignments as $assignment)
                     <article wire:key="assignment-{{ $assignment->id }}" class="rounded-md border border-border p-4">
                         <div class="flex flex-wrap items-start justify-between gap-2">
                             <div>
                                 <p class="text-sm font-semibold text-foreground">{{ str($assignment->role)->headline() }}</p>
                                 <p class="mt-1 text-xs text-muted">
-                                    {{ $assignment->effective_from?->toDateString() }} – {{ $assignment->effective_until?->toDateString() ?? 'no end date' }}
+                                    From {{ $assignment->effective_from?->toDateString() }} to {{ $assignment->effective_until?->toDateString() ?? 'Open-ended' }}
                                 </p>
                             </div>
                             @php $status = $this->assignmentStatus($assignment); @endphp
-                            <x-ui.badge :variant="$status === 'Active' ? 'success' : ($status === 'Expired' ? 'warning' : 'danger')">{{ $status }}</x-ui.badge>
+                            <x-ui.badge :variant="$status === 'Active' ? 'success' : ($status === 'Scheduled' ? 'info' : ($status === 'Expired' ? 'warning' : 'danger'))">{{ $status }}</x-ui.badge>
                         </div>
                         <div class="mt-2 flex flex-wrap gap-1.5">
-                            @forelse ($assignment->actions as $assignmentAction)
+                            <span class="w-full text-xs font-medium text-muted">Approval permissions</span>
+                            @forelse (($this->reviewRolePermissions[$assignment->role] ?? []) as $assignmentAction)
                                 <x-ui.badge variant="info">{{ $assignmentAction }}</x-ui.badge>
                             @empty
-                                <span class="text-xs text-muted">No permitted actions</span>
+                                <span class="text-xs text-muted">No approval permissions</span>
                             @endforelse
                         </div>
                     </article>
@@ -227,7 +265,7 @@ new class extends Component
                 @endforelse
             </div>
 
-            <div class="mt-5">
+            <div class="mt-5 border-t border-border pt-4">
                 <h4 class="text-sm font-medium text-foreground">Currently holds</h4>
                 <div class="mt-2 flex flex-wrap gap-1.5">
                     @forelse ($this->currentApproveActions as $currentAction)
@@ -238,36 +276,38 @@ new class extends Component
                 </div>
             </div>
         @endif
-    </x-ui.panel>
 
-    <x-ui.panel title="Approval check" description="Verify whether the user selected above may approve a work item. Checks are dry-run and do not write audit events.">
-        <x-ui.validation-summary title="Approval check requires selection" />
-        <div class="grid gap-4 md:grid-cols-2">
-            <x-ui.select id="check-work" label="Approval work" wire:model="workId" required>
-                <option value="">Select a work item…</option>
-                @foreach ($this->works as $work)
-                    <option value="{{ $work->id }}">#{{ $work->id }} · {{ str($work->work_type)->headline() }} · {{ $work->owner?->name }}</option>
-                @endforeach
-            </x-ui.select>
-            <x-ui.select id="check-action" label="Action" wire:model="action" required>
-                @foreach ($this->availableActions as $availableAction)
-                    <option value="{{ $availableAction }}">{{ str($availableAction)->after(':')->title() }}</option>
-                @endforeach
-            </x-ui.select>
-        </div>
-        <div class="mt-4 flex items-center gap-3">
-            <x-ui.button type="button" wire:click="runCheck">Run check</x-ui.button>
-            @if ($verdict)
-                @if ($verdict['decision'] === 'allowed')
-                    <x-ui.badge variant="success">Allowed</x-ui.badge>
-                    <span class="text-sm text-muted">{{ $verdict['reason'] === 'self_approval_local' ? $this->reasonLabel($verdict['reason']) : 'The user is authorized for this action on this work item.' }}</span>
-                @else
-                    <x-ui.badge variant="danger">Blocked</x-ui.badge>
-                    <span class="text-sm text-muted">Reason: {{ $this->reasonLabel($verdict['reason'] ?? null) }}</span>
+        <div class="mt-6 border-t border-border pt-5">
+            <h4 class="text-sm font-medium text-foreground">Approval check</h4>
+            <p class="mt-1 text-sm text-muted">Verify whether the selected user may approve a work item. Checks are dry-run and do not write audit events.</p>
+            <x-ui.validation-summary title="Approval check requires selection" />
+            <div class="mt-4 grid gap-4 md:grid-cols-2">
+                <x-ui.select id="check-work" label="Approval work" wire:model="workId" required>
+                    <option value="">Select a work item…</option>
+                    @foreach ($this->works as $work)
+                        <option value="{{ $work->id }}">#{{ $work->id }} · {{ str($work->work_type)->headline() }} · {{ $work->owner?->name }}</option>
+                    @endforeach
+                </x-ui.select>
+                <x-ui.select id="check-action" label="Action" wire:model="action" required>
+                    @foreach ($this->availableActions as $availableAction)
+                        <option value="{{ $availableAction }}">{{ str($availableAction)->after(':')->title() }}</option>
+                    @endforeach
+                </x-ui.select>
+            </div>
+            <div class="mt-4 flex flex-wrap items-center gap-3">
+                <x-ui.button type="button" wire:click="runCheck">Run check</x-ui.button>
+                @if ($verdict)
+                    @if ($verdict['decision'] === 'allowed')
+                        <x-ui.badge variant="success">Allowed</x-ui.badge>
+                        <span class="text-sm text-muted">{{ $verdict['reason'] === 'self_approval_local' ? $this->reasonLabel($verdict['reason']) : 'The user is authorized for this action on this work item.' }}</span>
+                    @else
+                        <x-ui.badge variant="danger">Blocked</x-ui.badge>
+                        <span class="text-sm text-muted">Reason: {{ $this->reasonLabel($verdict['reason'] ?? null) }}</span>
+                    @endif
                 @endif
-            @endif
+            </div>
+            @error('*')<p class="mt-3 text-sm text-danger">{{ $message }}</p>@enderror
         </div>
-        @error('*')<p class="mt-3 text-sm text-danger">{{ $message }}</p>@enderror
     </x-ui.panel>
 
     <x-ui.panel title="Audit ledger" description="Authorization events are immutable; this ledger reconstructs role and approval history.">

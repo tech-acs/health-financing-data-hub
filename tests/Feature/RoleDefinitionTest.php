@@ -171,7 +171,14 @@ it('lists application roles and permissions for the catalogue', function () {
         ->get(route('administration.roles'))
         ->assertSuccessful()
         ->assertSee('Application roles')
-        ->assertSee('Permissions')
+        ->assertSee('Permission sections')
         ->assertSee('Administrator')
+        ->assertSee('Approve: 9')
+        ->assertSee('High impact')
+        ->assertDontSee('approve:package');
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.roles.catalogue')
+        ->call('toggleRoleDetails', Role::query()->where('name', 'administrator')->value('id'))
         ->assertSee('approve:package');
 });

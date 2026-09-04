@@ -6,6 +6,7 @@ use App\Models\AuthorizationEvent;
 use App\Models\RoleAssignment;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Validation\ValidationException;
 
 class RoleService
 {
@@ -16,6 +17,12 @@ class RoleService
     {
         $target = User::findOrFail($attributes['target_user_id']);
         abort_unless($target->country_code === config('health_financing.instance.country_code'), 422);
+        $this->ensureNoOverlappingAssignment(
+            (int) $attributes['target_user_id'],
+            (string) $attributes['role'],
+            (string) $attributes['effective_from'],
+            $attributes['effective_until'] ?? null,
+        );
 
         $assignment = RoleAssignment::create([
             'user_id' => $attributes['target_user_id'],
@@ -54,6 +61,12 @@ class RoleService
             422,
             'Only active role assignments can be delegated.',
         );
+        $this->ensureNoOverlappingAssignment(
+            $target->id,
+            $assignment->role,
+            (string) now(),
+            $effectiveUntil,
+        );
 
         $delegatedAssignment = RoleAssignment::create([
             'user_id' => $target->id,
@@ -72,6 +85,31 @@ class RoleService
         $this->recordRoleEvent($delegatedAssignment, $administrator, 'role_delegated', $reason, $target->id);
 
         return $delegatedAssignment;
+    }
+
+    private function ensureNoOverlappingAssignment(int $userId, string $role, string $effectiveFrom, mixed $effectiveUntil): void
+    {
+        $from = CarbonImmutable::parse($effectiveFrom);
+        $until = $effectiveUntil === null ? null : CarbonImmutable::parse((string) $effectiveUntil);
+
+        $query = RoleAssignment::query()
+            ->where('user_id', $userId)
+            ->where('role', $role)
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereNull('revoked_at')
+            ->where(function ($query) use ($from): void {
+                $query->whereNull('effective_until')->orWhere('effective_until', '>=', $from);
+            });
+
+        if ($until !== null) {
+            $query->where('effective_from', '<=', $until);
+        }
+
+        if ($query->exists()) {
+            throw ValidationException::withMessages([
+                'role' => 'This user already has an overlapping assignment for this role.',
+            ]);
+        }
     }
 
     public function expire(User $administrator, RoleAssignment $assignment): RoleAssignment

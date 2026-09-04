@@ -8,6 +8,7 @@ use App\Services\ApprovalService;
 use App\Services\RoleDefinitionService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
 
 test('an administrator can assign a time scoped role whose permissions come from the role', function () {
@@ -35,6 +36,58 @@ test('an administrator can assign a time scoped role whose permissions come from
         ->and($event->event_type)->toBe('role_assigned');
 });
 
+test('an administrator cannot assign the same role over an overlapping window', function () {
+    $administrator = User::factory()->administrator()->create();
+    $target = User::factory()->create();
+
+    RoleAssignment::factory()->create([
+        'user_id' => $target->id,
+        'assigned_by_user_id' => $administrator->id,
+        'role' => 'approver',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addMonth(),
+    ]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.roles.index')
+        ->set('targetUserId', $target->id)
+        ->set('effectiveFrom', now()->toDateString())
+        ->set('effectiveUntil', now()->addWeek()->toDateString())
+        ->set('reason', 'Duplicate assignment attempt')
+        ->call('assignRole')
+        ->assertHasErrors('role');
+
+    expect(RoleAssignment::query()->where('user_id', $target->id)->count())->toBe(1);
+});
+
+test('delegation cannot create an overlapping assignment for the target user', function () {
+    $administrator = User::factory()->administrator()->create();
+    $source = User::factory()->create();
+    $target = User::factory()->create();
+
+    $assignment = RoleAssignment::factory()->create([
+        'user_id' => $source->id,
+        'assigned_by_user_id' => $administrator->id,
+        'role' => 'approver',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addMonth(),
+    ]);
+    RoleAssignment::factory()->create([
+        'user_id' => $target->id,
+        'assigned_by_user_id' => $administrator->id,
+        'role' => 'approver',
+        'effective_from' => now()->subDay(),
+        'effective_until' => now()->addMonth(),
+    ]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.users.index')
+        ->call('delegateRole', $assignment->id, $target->id, 'Duplicate delegation attempt')
+        ->assertHasErrors('role');
+
+    expect(RoleAssignment::query()->where('delegated_from_id', $assignment->id)->exists())->toBeFalse();
+});
+
 test('an administrator can delegate, expire, and revoke a role without rewriting events', function () {
     $administrator = User::factory()->administrator()->create();
     $target = User::factory()->create();
@@ -52,7 +105,10 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
     $target->assignRole('approver');
 
     Livewire::actingAs($administrator)
-        ->test('pages::governance.access.roles.index')
+        ->test('pages::governance.access.users.index')
+        ->assertSee('Delegate')
+        ->assertSee('Expire')
+        ->assertSee('Revoke')
         ->call('delegateRole', $assignment->id, $delegate->id, 'Temporary package review delegation')
         ->call('expireRole', $assignment->id)
         ->call('revokeRole', $assignment->id, 'Delegation withdrawn');
@@ -70,7 +126,7 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
     $expiredAssignment = RoleAssignment::factory()->create(['effective_until' => now()->subMinute()]);
 
     Livewire::actingAs($administrator)
-        ->test('pages::governance.access.roles.index')
+        ->test('pages::governance.access.users.index')
         ->call('delegateRole', $expiredAssignment->id, $delegate->id, 'Should be denied')
         ->assertStatus(422);
 });
@@ -94,7 +150,8 @@ test('role, role assignment, and authorization and audit pages are reserved for 
     $this->actingAs($administrator)
         ->get(route('administration.roles.assign'))
         ->assertSuccessful()
-        ->assertSee('Assign application role');
+        ->assertSee('Assign application role')
+        ->assertDontSee('Current role assignments');
 
     $this->actingAs($administrator)
         ->get(route('administration.authorization'))
@@ -116,13 +173,38 @@ test('role, role assignment, and authorization and audit pages are reserved for 
         ->assertForbidden();
 });
 
+test('an administrator can create a user from the dedicated users page', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get(route('administration.users.create'))
+        ->assertSuccessful()
+        ->assertSee('Create user')
+        ->assertSee('New user');
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.users.index')
+        ->set('newUserName', 'New Analyst')
+        ->set('newUserEmail', 'new.analyst@example.test')
+        ->set('newUserPassword', 'a-secure-password-123')
+        ->set('newUserPasswordConfirmation', 'a-secure-password-123')
+        ->call('createUser')
+        ->assertHasNoErrors()
+        ->assertRedirect(route('administration.users', ['created' => '1']));
+
+    $user = User::query()->where('email', 'new.analyst@example.test')->firstOrFail();
+
+    expect($user->name)->toBe('New Analyst')
+        ->and(Hash::check('a-secure-password-123', $user->password))->toBeTrue();
+});
+
 test('access review starts without a user selected', function () {
     $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
         ->assertSet('reviewUserId', null)
-        ->assertSee('Select a user to review their assignments and approval coverage.')
+        ->assertSee('Select a user to review their assignments and run an approval check.')
         ->assertDontSee('No role assignments');
 });
 
@@ -229,12 +311,18 @@ test('a custom role drives the approval gate and appears in the diagnostics', fu
         ->assertSee('Assign the selected role and its governed permissions');
 });
 
-test('the assignment role select excludes the administrator role while the users index shows administrators', function () {
+test('the assignment role select excludes the administrator role and the users page lists administrators', function () {
     $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.index')
         ->assertSee('Approver')
+        ->assertDontSee('Administrator');
+
+    Livewire::actingAs($administrator)
+        ->test('pages::governance.access.users.index')
+        ->assertSee('Users')
+        ->assertSee($administrator->name)
         ->assertSee('Administrator');
 });
 

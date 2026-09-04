@@ -224,9 +224,13 @@ Route::middleware([
         ->can('manage:roles')
         ->name('administration.roles.assign');
 
-    Route::livewire('/administration/users', 'pages::governance.access.roles.index')
+    Route::livewire('/administration/users', 'pages::governance.access.users.index')
         ->can('manage:roles')
         ->name('administration.users');
+
+    Route::livewire('/administration/users/create', 'pages::governance.access.users.index')
+        ->can('manage:roles')
+        ->name('administration.users.create');
 
     Route::livewire('/administration/authorization', 'pages::governance.access.authorization.index')
         ->can('manage:roles')

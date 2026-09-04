@@ -13,7 +13,7 @@ it('renders the authorization and audit SFC for an administrator', function () {
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
         ->assertStatus(200)
-        ->assertSee('Access review')
+        ->assertSee('Authorization review')
         ->assertSee('Approval check')
         ->assertSee('Audit ledger');
 });
@@ -26,7 +26,7 @@ it('shows a user role assignments and current approval actions in access review'
         'user_id' => $approver->id,
         'assigned_by_user_id' => $administrator->id,
         'role' => 'approver',
-        'actions' => ['approve:package'],
+        'actions' => null,
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addMonth(),
     ]);
@@ -47,7 +47,26 @@ it('shows a user role assignments and current approval actions in access review'
             'approve:report',
         ])
         ->assertSee('Approver')
+        ->assertSee('Approval permissions')
         ->assertSee('approve:package');
+});
+
+it('clears a previous approval verdict when the reviewed user changes', function () {
+    $administrator = User::factory()->administrator()->create();
+    $firstUser = User::factory()->create();
+    $secondUser = User::factory()->create();
+
+    $component = Livewire::actingAs($administrator)
+        ->test('pages::governance.access.authorization.index')
+        ->set('verdict', ['decision' => 'allowed', 'reason' => null])
+        ->set('reviewUserId', $firstUser->id);
+
+    $component
+        ->assertSet('reviewUserId', $firstUser->id)
+        ->assertSet('verdict', null)
+        ->set('verdict', ['decision' => 'blocked', 'reason' => 'role_not_authorized'])
+        ->set('reviewUserId', $secondUser->id)
+        ->assertSet('verdict', null);
 });
 
 it('reports an allowed verdict without recording an audit event', function () {

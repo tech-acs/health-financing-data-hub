@@ -286,12 +286,17 @@ test('parent product menus stay expanded on nested create routes', function () {
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
         ->assertSee('aria-current="page"', false);
 
-    $this->actingAs($administrator)
+    $response = $this->actingAs($administrator)
         ->get('/workspace/indicators/contracts/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'indicators\') expanded = false"', false)
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
         ->assertSee('aria-current="page"', false);
+
+    expect($response->getContent())
+        ->toContain('href="/workspace/indicators/contracts" wire:navigate data-sidebar-link data-sidebar-active-paths')
+        ->toContain('sidebar-submenu-link-active bg-surface-muted font-semibold text-foreground')
+        ->not->toContain('href="/workspace/indicators/catalogue" wire:navigate data-sidebar-link data-sidebar-active-paths="[\"/workspace/indicators\",\"/workspace/indicators/catalogue\"]" aria-current="page"');
 
     $this->actingAs($administrator)
         ->get('/workspace/simulator/runs/create')

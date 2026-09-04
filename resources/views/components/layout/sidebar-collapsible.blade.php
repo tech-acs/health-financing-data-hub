@@ -2,14 +2,21 @@
 
 @php
     $childIsActive = function (array|string $child): bool {
-        if (! is_array($child) || ! isset($child['route']) || ! request()->routeIs(...($child['active_routes'] ?? [$child['route']])) ) {
+        if (! is_array($child) || ! isset($child['route'])) {
             return false;
         }
+        $activeRoute = collect($child['active_routes'] ?? [$child['route']])
+            ->first(fn (string $route): bool => request()->routeIs($route));
+
+        if ($activeRoute === null) {
+            return false;
+        }
+
         $parameter = array_key_first($child['params'] ?? []);
 
         return $parameter === null
-            || request()->route($parameter) === $child['params'][$parameter]
-            || request()->route($parameter) === null;
+            || $activeRoute !== $child['route']
+            || request()->route($parameter) === $child['params'][$parameter];
     };
     $childRouteActive = collect($children)->contains($childIsActive);
     $sectionActive = ($route !== null && request()->routeIs($route)) || $childRouteActive;

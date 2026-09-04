@@ -86,7 +86,7 @@ class Sidebar extends Component
                 'label' => 'Analytics & Publication',
                 'items' => array_filter([
                     $this->item('Indicators', 'workspace.analytics.indicators', 'indicators', 'indicators', [
-                        $this->child('Indicator templates', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create', 'workspace.analytics.indicators.references.create']),
+                        $this->child('Indicator templates', 'workspace.analytics.indicators.view', ['indicatorView' => 'catalogue'], ['workspace.analytics.indicators', 'workspace.analytics.indicators.view']),
                         $this->child('Indicator contracts', 'workspace.analytics.indicators.view', ['indicatorView' => 'contracts'], ['workspace.analytics.indicators.view', 'workspace.analytics.indicators.contracts.create']),
                         $this->child('Indicators', 'workspace.analytics.indicators.view', ['indicatorView' => 'derived-results']),
                         $this->child('Reference data', 'workspace.analytics.indicators.view', ['indicatorView' => 'reference-inputs']),

@@ -23,7 +23,7 @@
     $sectionPaths = collect($children)
         ->filter(fn (array|string $child): bool => is_array($child) && isset($child['route']))
         ->flatMap(fn (array $child): array => array_map(
-            fn (string $activeRoute): string => route($activeRoute, $child['params'] ?? [], false),
+            fn (string $activeRoute): string => route($activeRoute, $activeRoute === $child['route'] ? ($child['params'] ?? []) : [], false),
             $child['active_routes'] ?? [$child['route']],
         ))
         ->when($route !== null, fn ($paths) => $paths->push(route($route, [], false)))
@@ -51,7 +51,7 @@
                 $childRoute = is_array($child) && isset($child['route']) ? route($child['route'], $child['params'] ?? [], false) : '#';
                 $childActivePaths = is_array($child) && isset($child['route'])
                     ? array_values(array_unique(array_map(
-                        fn (string $activeRoute): string => route($activeRoute, $child['params'] ?? [], false),
+                        fn (string $activeRoute): string => route($activeRoute, $activeRoute === $child['route'] ? ($child['params'] ?? []) : [], false),
                         $child['active_routes'] ?? [$child['route']],
                     )))
                     : [];

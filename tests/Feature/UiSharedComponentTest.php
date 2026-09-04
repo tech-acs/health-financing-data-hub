@@ -58,6 +58,12 @@ it('renders compact buttons as non-wrapping controls', function () {
     expect($html)->toContain('whitespace-nowrap')->toContain('min-h-8');
 });
 
+it('renders the shared back-button icon as a left arrow', function () {
+    $html = (string) $this->blade('<x-ui.icon name="arrow-left" size="4" />');
+
+    expect($html)->toContain('<path d="M20 12H4m7 7-7-7 7-7"/>');
+});
+
 it('keeps desktop table actions narrow and avoids wrapping button clusters', function () {
     $files = [
         'administration/authorization-grants/⚡index.blade.php',

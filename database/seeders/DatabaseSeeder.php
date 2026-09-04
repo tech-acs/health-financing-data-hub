@@ -16,7 +16,7 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        if (app()->environment('testing') && ! ApplicationInstance::query()->exists()) {
+        if (app()->environment(['local', 'testing']) && ! ApplicationInstance::query()->exists()) {
             ApplicationInstance::create([
                 'instance_id' => config('health_financing.instance.id'),
                 'country_code' => config('health_financing.instance.country_code'),

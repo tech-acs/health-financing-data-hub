@@ -2,6 +2,7 @@
 
 use App\Enums\NationalReportArtifactStatus;
 use App\Enums\PresentationModule;
+use App\Models\ApplicationInstance;
 use App\Models\DataSource;
 use App\Models\NationalReportArtifact;
 use App\Models\PresentationIndicatorFeature;
@@ -11,6 +12,7 @@ use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\SampleSeeder;
+use Illuminate\Support\Facades\Config;
 
 test('normal database seeding does not create the development administrator', function () {
     User::query()->where('email', 'admin@example.com')->delete();
@@ -30,6 +32,15 @@ test('sample seeding creates the complete local demonstration dataset', function
         ->and(DataSource::query()->count())->toBe(5)
         ->and(StatisticalReleasePackage::query()->where('version', 'demo-release-2024-v1')->exists())->toBeTrue()
         ->and(SimulatorResult::query()->exists())->toBeTrue();
+});
+
+test('sample seeding creates an application instance in the local environment', function () {
+    Config::set('app.env', 'local');
+    ApplicationInstance::query()->delete();
+
+    $this->seed(SampleSeeder::class);
+
+    expect(ApplicationInstance::query()->exists())->toBeTrue();
 });
 
 test('source seeders create the researched Ethiopian catalogue and active executable pipelines', function () {

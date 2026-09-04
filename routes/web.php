@@ -53,12 +53,12 @@ Route::get('/data-explorer/export', fn (IndicatorExplorerService $service) => $s
 Route::get('/reports', function (PresentationModuleService $service, PresentationEvidenceService $evidenceService, NationalReportLifecycleService $lifecycle) {
     $manager = request()->user();
 
-    return view('pages.presentation.reports', ['module' => $service->definitions()[PresentationModule::NationalReports->value], 'evidence' => $evidenceService->resolve($manager, PresentationModule::NationalReports), 'artifacts' => $lifecycle->published(), 'workflow' => $manager?->can('view national report history') ? $lifecycle->workflow($manager) : [], 'history' => $manager?->can('view national report history') ? $lifecycle->history($manager) : []]);
+    return view('pages.presentation.reports', ['module' => $service->definitions()[PresentationModule::NationalReports->value], 'evidence' => $evidenceService->resolve($manager, PresentationModule::NationalReports), 'artifacts' => $lifecycle->published(), 'workflow' => $manager?->can('view:national-report-history') ? $lifecycle->workflow($manager) : [], 'history' => $manager?->can('view:national-report-history') ? $lifecycle->history($manager) : []]);
 })->middleware([EnsureInstanceConfigured::class, 'presentation.module:national-reports'])->name('presentation.reports');
-Route::post('/reports/generate', fn (NationalReportService $service) => redirect()->route('presentation.reports')->with('report', $service->generate(request()->user())))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:generate national reports'])->name('presentation.reports.generate');
-Route::post('/reports/{artifact}/submit-review', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->submitForReview(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:submit national reports for review'])->name('presentation.reports.submit-review');
-Route::post('/reports/{artifact}/publish', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->publish(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:publish national reports'])->name('presentation.reports.publish');
-Route::post('/reports/{artifact}/withdraw', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->withdraw(request()->user(), $artifact, (string) request()->input('reason'))))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:withdraw national reports'])->name('presentation.reports.withdraw');
+Route::post('/reports/generate', fn (NationalReportService $service) => redirect()->route('presentation.reports')->with('report', $service->generate(request()->user())))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:generate:national-reports'])->name('presentation.reports.generate');
+Route::post('/reports/{artifact}/submit-review', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->submitForReview(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:submit:national-reports-for-review'])->name('presentation.reports.submit-review');
+Route::post('/reports/{artifact}/publish', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->publish(request()->user(), $artifact)))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:publish:national-reports'])->name('presentation.reports.publish');
+Route::post('/reports/{artifact}/withdraw', fn (NationalReportLifecycleService $service, NationalReportArtifact $artifact) => redirect()->route('presentation.reports')->with('report', $service->withdraw(request()->user(), $artifact, (string) request()->input('reason'))))->middleware([EnsureInstanceConfigured::class, 'auth:sanctum', 'verified', EnsureCountryScope::class, 'presentation.module:national-reports', 'can:withdraw:national-reports'])->name('presentation.reports.withdraw');
 Route::get('/reports/{artifact}/download', fn (NationalReportLifecycleService $service, int $artifact) => $service->download(request()->user(), $artifact))->middleware([EnsureInstanceConfigured::class, 'presentation.module:national-reports'])->name('presentation.reports.download');
 
 Route::middleware([
@@ -116,7 +116,7 @@ Route::middleware([
         ->name('workspace.sha.accounts');
 
     Route::livewire('/workspace/statistical-accounts/rounds', 'pages::health-accounts.rounds.index')
-        ->can('manage accounting rounds')
+        ->can('manage:accounting-rounds')
         ->name('workspace.sha.rounds');
 
     Route::livewire('/workspace/statistical-accounts/create', 'pages::health-accounts.accounts.index')
@@ -164,11 +164,11 @@ Route::middleware([
 
     Route::livewire('/workspace/governance/approvals/{approvalView?}', 'pages::governance.approvals.index')
         ->where('approvalView', 'awaiting|submitted|completed|cancelled')
-        ->can('view approval inbox')
+        ->can('view:approval-inbox')
         ->name('workspace.governance.approvals');
 
     Route::livewire('/workspace/governance/audit', 'pages::governance.audit.index')
-        ->can('view governance audit')
+        ->can('view:governance-audit')
         ->name('workspace.governance.audit');
 
     Route::livewire('/workspace/release-outputs', 'pages::analytics.releases.outputs.index')->name('workspace.release-outputs.index');
@@ -201,23 +201,23 @@ Route::middleware([
         ->name('administration.roles');
 
     Route::livewire('/administration/presentation-modules', 'pages::administration.presentation-modules.index')
-        ->can('manage presentation modules')
+        ->can('manage:presentation-modules')
         ->name('administration.presentation-modules');
 
     Route::livewire('/administration/report-templates', 'pages::administration.report-templates.index')
-        ->can('manage national report templates')
+        ->can('manage:national-report-templates')
         ->name('administration.report-templates');
     Route::livewire('/administration/ghed-export-profiles', 'pages::administration.ghed-export-profiles.index')
-        ->can('manage ghed export profiles')
+        ->can('manage:ghed-export-profiles')
         ->name('administration.ghed-export-profiles');
-    Route::post('/administration/ghed-submissions/generate', fn (GhedSubmissionPackageService $service) => redirect()->route('administration.ghed-export-profiles')->with('ghed_package', $service->generate(request()->user())))->can('export ghed submissions')->name('administration.ghed-submissions.generate');
-    Route::get('/administration/ghed-submissions/{package}/download', fn (GhedSubmissionPackageService $service, int $package) => $service->download(request()->user(), $package))->can('export ghed submissions')->name('administration.ghed-submissions.download');
+    Route::post('/administration/ghed-submissions/generate', fn (GhedSubmissionPackageService $service) => redirect()->route('administration.ghed-export-profiles')->with('ghed_package', $service->generate(request()->user())))->can('export:ghed-submissions')->name('administration.ghed-submissions.generate');
+    Route::get('/administration/ghed-submissions/{package}/download', fn (GhedSubmissionPackageService $service, int $package) => $service->download(request()->user(), $package))->can('export:ghed-submissions')->name('administration.ghed-submissions.download');
     Route::get('/administration/report-templates/{template}/preview', fn (NationalReportService $service, NationalReportTemplate $template) => $service->preview(request()->user(), $template))
-        ->can('manage national report templates')
+        ->can('manage:national-report-templates')
         ->name('administration.report-templates.preview');
 
     Route::livewire('/administration/sdmx-mapping-profiles', 'pages::administration.sdmx-mapping-profiles.index')
-        ->can('manage sdmx mapping profiles')
+        ->can('manage:sdmx-mapping-profiles')
         ->name('administration.sdmx-mapping-profiles');
 
     Route::livewire('/administration/roles/assign', 'pages::governance.access.roles.index')

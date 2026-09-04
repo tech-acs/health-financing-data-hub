@@ -17,7 +17,7 @@ class SdmxMappingProfileService
     /** @param array<string, mixed> $attributes */
     public function create(User $administrator, array $attributes): SdmxMappingProfile
     {
-        Gate::forUser($administrator)->authorize('manage sdmx mapping profiles');
+        Gate::forUser($administrator)->authorize('manage:sdmx-mapping-profiles');
         $mapping = $attributes['mapping'];
         $codelists = $attributes['codelists'] ?? [];
         $this->validateMapping($mapping, $codelists);
@@ -27,7 +27,7 @@ class SdmxMappingProfileService
 
     public function activate(User $administrator, SdmxMappingProfile $profile): void
     {
-        Gate::forUser($administrator)->authorize('manage sdmx mapping profiles');
+        Gate::forUser($administrator)->authorize('manage:sdmx-mapping-profiles');
         $this->validateMapping($profile->mappingDefinition(), $profile->codelistDefinitions());
 
         DB::transaction(function () use ($profile): void {

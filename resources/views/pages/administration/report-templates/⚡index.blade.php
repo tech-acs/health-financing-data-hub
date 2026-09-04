@@ -19,7 +19,7 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->authorize('manage national report templates');
+        $this->authorize('manage:national-report-templates');
     }
 
     public function save(): void

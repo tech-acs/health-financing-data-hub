@@ -26,7 +26,7 @@ class GhedSubmissionPackageService
     public function generate(User $administrator, ?int $profileId = null, ?int $releaseId = null): GhedSubmissionPackage
     {
         abort_unless($administrator->country_code === config('health_financing.instance.country_code'), 403, 'GHED exports are limited to the configured country.');
-        Gate::forUser($administrator)->authorize('export ghed submissions');
+        Gate::forUser($administrator)->authorize('export:ghed-submissions');
         $profile = $this->activeProfile($profileId);
         $release = $this->eligibleRelease($profile, $releaseId);
         $errors = $this->validationErrors($profile, $release);
@@ -149,7 +149,7 @@ class GhedSubmissionPackageService
     public function download(User $administrator, int $packageId): BinaryFileResponse
     {
         abort_unless($administrator->country_code === config('health_financing.instance.country_code'), 403);
-        Gate::forUser($administrator)->authorize('export ghed submissions');
+        Gate::forUser($administrator)->authorize('export:ghed-submissions');
         $package = GhedSubmissionPackage::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'GENERATED')->findOrFail($packageId);
         $path = Storage::disk('local')->path((string) $package->storage_identity);
         abort_unless(is_file($path) && hash_file('sha256', $path) === $package->checksum, 404);

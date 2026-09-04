@@ -68,7 +68,7 @@ class SourceMappingRulePolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('administrator') && $user->hasPermissionTo('review cross-walks'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review:cross-walks'))
                 || $user->activeApprovalAssignmentFor('approve:mapping') !== null
             );
     }
@@ -76,8 +76,8 @@ class SourceMappingRulePolicy
     private function canView(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && ($user->hasPermissionTo('view crosswalks')
-                || ($user->hasRole('administrator') && $user->hasPermissionTo('review cross-walks'))
+            && ($user->hasPermissionTo('view:crosswalks')
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review:cross-walks'))
                 || $user->activeApprovalAssignmentFor('approve:mapping') !== null);
     }
 }

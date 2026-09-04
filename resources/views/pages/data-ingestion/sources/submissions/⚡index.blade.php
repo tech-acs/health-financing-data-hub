@@ -226,7 +226,7 @@ new class extends Component
     public function submissions()
     {
         $user = auth()->user();
-        $canViewAll = $user->hasRole('administrator') && $user->hasPermissionTo('manage source grants');
+        $canViewAll = $user->hasRole('administrator') && $user->hasPermissionTo('manage:source-grants');
 
         return SourceSubmission::query()
             ->with(['sourceOwner', 'submitter', 'duplicateOf', 'correctedSubmission', 'stagedSource.ingestionPipeline'])

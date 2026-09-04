@@ -87,7 +87,7 @@ new class extends Component
 
     public function save(): void
     {
-        $this->authorize('manage presentation modules');
+        $this->authorize('manage:presentation-modules');
         $this->validate([
             'accessLevels' => ['array'],
             'accessLevels.*' => ['required', 'string', 'in:public,authenticated'],
@@ -147,7 +147,7 @@ new class extends Component
 
     public function render(): mixed
     {
-        $this->authorize('manage presentation modules');
+        $this->authorize('manage:presentation-modules');
 
         return $this->view();
     }

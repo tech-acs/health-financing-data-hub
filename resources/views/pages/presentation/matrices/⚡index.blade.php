@@ -40,7 +40,7 @@ new #[Layout('layouts.public')] class extends Component
     {
         $this->selectedRow = $row;
         $this->selectedColumn = $column;
-        $this->audit = auth()->user()?->can('view matrix audit lineage')
+        $this->audit = auth()->user()?->can('view:matrix-audit-lineage')
             ? $this->matrixService->audit(auth()->user(), $row, $column, $this->selectedMatrix, $this->selectedValuation, $this->selectedRelease ?: null)
             : null;
     }

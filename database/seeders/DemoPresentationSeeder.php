@@ -42,7 +42,7 @@ class DemoPresentationSeeder extends Seeder
             ['email' => 'demo@example.com'],
             ['name' => 'Demo Analyst', 'password' => 'password', 'email_verified_at' => now(), 'country_code' => config('health_financing.instance.country_code')],
         );
-        $demoUser->givePermissionTo(['view simulator', 'create simulator runs', 'view modeled results']);
+        $demoUser->givePermissionTo(['view:simulator', 'create:simulator-runs', 'view:modeled-results']);
         $package = StatisticalReleasePackage::query()->firstOrCreate(
             ['version' => 'demo-release-2024-v1'],
             [

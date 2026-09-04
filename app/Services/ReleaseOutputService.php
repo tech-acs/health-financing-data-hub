@@ -14,7 +14,7 @@ class ReleaseOutputService
 
     public function packageFor(User $user, string $view): ?StatisticalReleasePackage
     {
-        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view release outputs'), 403);
+        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view:release-outputs'), 403);
         $query = StatisticalReleasePackage::query()->with(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows'])->where('country_code', config('health_financing.instance.country_code'));
         if ($view === 'published') {
             $query->where('status', StatisticalReleasePackageStatus::Approved->value)->where('is_current', true);
@@ -38,14 +38,14 @@ class ReleaseOutputService
 
     public function history(User $user): array
     {
-        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view release outputs'), 403);
+        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view:release-outputs'), 403);
 
         return StatisticalReleasePackage::query()->where('country_code', config('health_financing.instance.country_code'))->whereIn('status', [StatisticalReleasePackageStatus::Superseded->value, StatisticalReleasePackageStatus::Withdrawn->value])->latest()->limit(100)->get()->all();
     }
 
     public function export(User $user): StreamedResponse
     {
-        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('export release outputs'), 403);
+        abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('export:release-outputs'), 403);
         $package = $this->packageFor($user, 'published');
         abort_unless($package !== null, 404, 'No current approved statistical release is available.');
         $rows = [['package_version', 'period', 'geography', 'geography_id', 'geography_name', 'geography_level', 'disease_code', 'disease_classification_version', 'output_type', 'output_code', 'output_version', 'value', 'unit', 'data_type', 'quality_status', 'lineage']];

@@ -10,7 +10,7 @@ class SimulatorRunPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('view simulator'));
+        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('view:simulator'));
     }
 
     public function view(User $user, SimulatorRun $run): bool
@@ -22,18 +22,18 @@ class SimulatorRunPolicy
 
     public function create(User $user): bool
     {
-        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('create simulator runs'));
+        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('create:simulator-runs'));
     }
 
     public function viewResults(User $user): bool
     {
-        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('view modeled results'));
+        return $this->inScope($user) && ($this->isAdministrator($user) || $user->hasPermissionTo('view:modeled-results'));
     }
 
     public function cancel(User $user, SimulatorRun $run): bool
     {
         return $this->inScope($user)
-            && ($this->isAdministrator($user) || $user->hasPermissionTo('cancel simulator runs'))
+            && ($this->isAdministrator($user) || $user->hasPermissionTo('cancel:simulator-runs'))
             && $run->country_code === config('health_financing.instance.country_code')
             && in_array($run->getRawOriginal('status'), [SimulatorRunStatus::Queued->value, SimulatorRunStatus::Running->value], true)
             && ($this->isAdministrator($user) || $run->submitted_by_user_id === $user->id);

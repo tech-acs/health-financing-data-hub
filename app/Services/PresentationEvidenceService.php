@@ -37,7 +37,7 @@ class PresentationEvidenceService
     /** @param list<int> $packageIds */
     public function feature(User $administrator, PresentationModule|string $module, array $packageIds): void
     {
-        Gate::forUser($administrator)->authorize('manage presentation modules');
+        Gate::forUser($administrator)->authorize('manage:presentation-modules');
         $moduleValue = $module instanceof PresentationModule ? $module->value : $module;
         $definition = $this->modules->definitions()[$moduleValue] ?? null;
         if ($definition === null || (! $this->modules->setting($moduleValue)->enabled && $packageIds !== [])) {
@@ -67,7 +67,7 @@ class PresentationEvidenceService
     /** @param array<string, array<int, int>> $indicatorSelections */
     public function save(User $administrator, array $changes, array $selections, array $indicatorSelections = []): void
     {
-        Gate::forUser($administrator)->authorize('manage presentation modules');
+        Gate::forUser($administrator)->authorize('manage:presentation-modules');
 
         DB::transaction(function () use ($administrator, $changes, $selections, $indicatorSelections): void {
             $this->modules->update($administrator, $changes);
@@ -82,7 +82,7 @@ class PresentationEvidenceService
     /** @param array<int|string, list<int>> $selections */
     public function featureIndicators(User $administrator, array $selections): void
     {
-        Gate::forUser($administrator)->authorize('manage presentation modules');
+        Gate::forUser($administrator)->authorize('manage:presentation-modules');
         $packageIds = array_unique([...array_map('intval', array_keys($selections)), ...PresentationIndicatorFeature::query()->pluck('statistical_release_package_id')->map(fn (int $id): int => $id)->all()]);
         foreach ($packageIds as $packageId) {
             $indicatorIds = $selections[$packageId] ?? $selections[(string) $packageId] ?? [];
@@ -100,7 +100,7 @@ class PresentationEvidenceService
 
     public function setFeaturedIndicator(User $administrator, ?int $indicatorId): void
     {
-        Gate::forUser($administrator)->authorize('manage presentation modules');
+        Gate::forUser($administrator)->authorize('manage:presentation-modules');
         $setting = $this->modules->setting(PresentationModule::ExecutivePolicyDashboard);
         if ($indicatorId !== null && ! ReleasePackageItem::query()->whereIn('statistical_release_package_id', $this->eligiblePackages()->pluck('id'))->where('output_type', 'derived_indicator')->where('derived_indicator_id', $indicatorId)->exists()) {
             throw ValidationException::withMessages(['featuredIndicatorId' => 'The initial KPI must be included in an approved current release.']);

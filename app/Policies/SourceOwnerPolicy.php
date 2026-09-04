@@ -67,6 +67,6 @@ class SourceOwnerPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && $user->hasRole('administrator')
-            && $user->hasPermissionTo('manage data providers');
+            && $user->hasPermissionTo('manage:data-providers');
     }
 }

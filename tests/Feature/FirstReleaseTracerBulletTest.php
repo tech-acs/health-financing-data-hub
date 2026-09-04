@@ -109,7 +109,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     $analyst = tracerAdmin();
     $mappingReviewer = tracerApprover(['approve:mapping']);
     $approver = tracerApprover(['approve:source', 'approve:review', 'approve:reference', 'approve:indicator', 'approve:package']);
-    $analyst->givePermissionTo(['view release outputs', 'export release outputs']);
+    $analyst->givePermissionTo(['view:release-outputs', 'export:release-outputs']);
 
     $grant = SourceAuthorizationGrant::factory()->create([
         'status' => 'ACTIVE',

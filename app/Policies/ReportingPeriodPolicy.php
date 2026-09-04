@@ -26,6 +26,6 @@ class ReportingPeriodPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && $user->hasRole('administrator')
-            && $user->hasPermissionTo('manage reporting periods');
+            && $user->hasPermissionTo('manage:reporting-periods');
     }
 }

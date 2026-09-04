@@ -28,7 +28,7 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->authorize('manage ghed export profiles');
+        $this->authorize('manage:ghed-export-profiles');
         $this->statisticalReleasePackageId = StatisticalReleasePackage::query()->where('status', 'APPROVED')->where('is_current', true)->latest('decided_at')->value('id');
         $this->shaAccountId = ShaAccount::query()->where('status', 'APPROVED')->latest('decided_at')->value('id');
     }

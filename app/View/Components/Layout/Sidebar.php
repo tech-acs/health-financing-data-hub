@@ -45,9 +45,9 @@ class Sidebar extends Component
     {
         $this->latestPublishedRelease = $currentReleaseService->latestPublishedForInstance();
         $this->canViewReleasePackages = Gate::allows('viewAny', StatisticalReleasePackage::class);
-        $this->canViewApprovalInbox = Gate::allows('view approval inbox');
-        $this->canViewGovernanceAudit = Gate::allows('view governance audit');
-        $this->canManagePresentationModules = Gate::allows('manage presentation modules');
+        $this->canViewApprovalInbox = Gate::allows('view:approval-inbox');
+        $this->canViewGovernanceAudit = Gate::allows('view:governance-audit');
+        $this->canManagePresentationModules = Gate::allows('manage:presentation-modules');
         $this->modules = $this->decorateModules($this->modules());
         $this->systemGroups = $this->decorateGroups($this->systemGroups());
     }
@@ -74,7 +74,7 @@ class Sidebar extends Component
                         $this->child('Mapping history', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history']),
                     ], visible: Gate::allows('viewAny', SourceMappingRule::class)),
                     $this->item('SHA', 'workspace.sha.accounts', 'statistical-accounts', 'accounts', [
-                        $this->child('Accounting rounds', 'workspace.sha.rounds', visible: Gate::allows('manage accounting rounds')),
+                        $this->child('Accounting rounds', 'workspace.sha.rounds', visible: Gate::allows('manage:accounting-rounds')),
                         $this->child('Accounts', 'workspace.sha.accounts.view', ['shaView' => 'sha-accounts'], ['workspace.sha.accounts', 'workspace.sha.accounts.view', 'workspace.sha.accounts.create']),
                         $this->child('Reconciliation checks', 'workspace.sha.accounts.view', ['shaView' => 'reconciliation-checks']),
                         $this->child('Balancing adjustments', 'workspace.sha.accounts.view', ['shaView' => 'balancing-adjustments']),
@@ -134,8 +134,8 @@ class Sidebar extends Component
             ]),
             $this->group('Presentation & dissemination', 'system-presentation', 'releases', [
                 $this->child('Module access', 'administration.presentation-modules', visible: $this->canManagePresentationModules),
-                $this->child('Report templates', 'administration.report-templates', visible: Gate::allows('manage national report templates')),
-                $this->child('WHO GHED profiles', 'administration.ghed-export-profiles', visible: Gate::allows('manage ghed export profiles')),
+                $this->child('Report templates', 'administration.report-templates', visible: Gate::allows('manage:national-report-templates')),
+                $this->child('WHO GHED profiles', 'administration.ghed-export-profiles', visible: Gate::allows('manage:ghed-export-profiles')),
             ]),
         ], fn (array $group): bool => $group['children'] !== []));
     }

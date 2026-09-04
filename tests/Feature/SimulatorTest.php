@@ -19,7 +19,7 @@ use function Pest\Laravel\mock;
 function simulatorUser(): User
 {
     $user = User::factory()->create();
-    $user->givePermissionTo(['view simulator', 'create simulator runs', 'cancel simulator runs', 'view modeled results']);
+    $user->givePermissionTo(['view:simulator', 'create:simulator-runs', 'cancel:simulator-runs', 'view:modeled-results']);
 
     return $user;
 }
@@ -160,7 +160,7 @@ test('the simulator workspace is country and permission scoped', function () {
         ->assertSee('Queuing run...')
         ->assertDontSee('Q U E U E D');
 
-    $user->revokePermissionTo('view simulator');
+    $user->revokePermissionTo('view:simulator');
 
     $this->actingAs($user)->get(route('workspace.simulator.index'))->assertForbidden();
 });

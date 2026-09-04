@@ -28,7 +28,7 @@ function savedQueryExplorerFixture(): DerivedIndicator
 
 test('a permitted user can save and reopen a validated explorer query', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     savedQueryExplorerFixture();
     $filters = ['period' => '2024', 'geography' => 'national', 'indicators' => ['CHE_GDP']];
 
@@ -44,10 +44,10 @@ test('a permitted user can save and reopen a validated explorer query', function
 test('saved queries are owned and scoped to the active country', function () {
     savedQueryExplorerFixture();
     $owner = User::factory()->create();
-    $owner->givePermissionTo('save indicator explorer queries');
+    $owner->givePermissionTo('save:indicator-explorer-queries');
     $query = app(SavedIndicatorExplorerQueryService::class)->save($owner, 'Private view', []);
     $otherUser = User::factory()->create();
-    $otherUser->givePermissionTo('save indicator explorer queries');
+    $otherUser->givePermissionTo('save:indicator-explorer-queries');
 
     expect(app(SavedIndicatorExplorerQueryService::class)->list($otherUser))->toBeEmpty()
         ->and(fn () => app(SavedIndicatorExplorerQueryService::class)->update($otherUser, $query->id, 'Stolen view'))->toThrow(ModelNotFoundException::class)
@@ -57,7 +57,7 @@ test('saved queries are owned and scoped to the active country', function () {
 
 test('saved queries reject unsupported state and invalid names', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     $service = app(SavedIndicatorExplorerQueryService::class);
 
     savedQueryExplorerFixture();
@@ -68,7 +68,7 @@ test('saved queries reject unsupported state and invalid names', function () {
 
 test('restoring a saved query reports indicators that are no longer available', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     $indicator = savedQueryExplorerFixture();
     $query = app(SavedIndicatorExplorerQueryService::class)->save($user, 'Later view', ['indicators' => [$indicator->code]]);
     PresentationIndicatorFeature::query()->delete();
@@ -81,7 +81,7 @@ test('restoring a saved query reports indicators that are no longer available', 
 
 test('a permitted user can manage saved queries from the explorer page', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     savedQueryExplorerFixture();
 
     Livewire::actingAs($user)
@@ -97,7 +97,7 @@ test('a permitted user can manage saved queries from the explorer page', functio
 
 test('the explorer shows feedback when a saved indicator is no longer available', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     $indicator = savedQueryExplorerFixture();
     $query = app(SavedIndicatorExplorerQueryService::class)->save($user, 'Later view', ['indicators' => [$indicator->code]]);
     PresentationIndicatorFeature::query()->delete();
@@ -115,7 +115,7 @@ test('public users cannot persist explorer queries', function () {
 
 test('a permitted user from another country cannot persist explorer queries', function () {
     $user = User::factory()->create(['country_code' => 'KEN']);
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
 
     expect(fn () => app(SavedIndicatorExplorerQueryService::class)->save($user, 'Other country', []))
         ->toThrow(AuthorizationException::class);
@@ -124,7 +124,7 @@ test('a permitted user from another country cannot persist explorer queries', fu
 test('a permitted user can remove an owned saved query', function () {
     savedQueryExplorerFixture();
     $user = User::factory()->create();
-    $user->givePermissionTo('save indicator explorer queries');
+    $user->givePermissionTo('save:indicator-explorer-queries');
     $query = app(SavedIndicatorExplorerQueryService::class)->save($user, 'Remove me', []);
 
     app(SavedIndicatorExplorerQueryService::class)->delete($user, $query->id);

@@ -67,6 +67,6 @@ class DataSourcePolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && $user->hasRole('administrator')
-            && $user->hasPermissionTo('manage data sources');
+            && $user->hasPermissionTo('manage:data-sources');
     }
 }

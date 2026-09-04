@@ -19,7 +19,7 @@ class NationalReportService
     public function generate(User $user, ?int $templateId = null): NationalReportArtifact
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code'), 403, 'This report action is outside the configured country scope.');
-        Gate::forUser($user)->authorize('generate national reports');
+        Gate::forUser($user)->authorize('generate:national-reports');
         $template = $this->template($user, $templateId);
         $composition = $this->compose($user, $template);
         $releaseEvidence = $composition['releaseEvidence'];
@@ -51,7 +51,7 @@ class NationalReportService
 
     public function preview(User $user, NationalReportTemplate $template): View
     {
-        Gate::forUser($user)->authorize('manage national report templates');
+        Gate::forUser($user)->authorize('manage:national-report-templates');
         abort_unless($template->country_code === config('health_financing.instance.country_code'), 404);
         $composition = $this->compose($user, $template);
         $releaseEvidence = $composition['releaseEvidence'];

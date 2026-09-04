@@ -108,7 +108,7 @@ class MatrixTableService
     /** @return array<string, mixed> */
     public function audit(User $user, string $row, string $column, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null): array
     {
-        Gate::forUser($user)->authorize('view matrix audit lineage');
+        Gate::forUser($user)->authorize('view:matrix-audit-lineage');
         $grid = $this->grid($user, $matrix, $valuation, $releaseVersion);
         abort_unless($grid->available, 404, $grid->reason);
         $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');

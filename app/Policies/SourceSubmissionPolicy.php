@@ -67,6 +67,6 @@ class SourceSubmissionPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && $user->hasRole('administrator')
-            && $user->hasPermissionTo('manage source grants');
+            && $user->hasPermissionTo('manage:source-grants');
     }
 }

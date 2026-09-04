@@ -15,7 +15,7 @@ new class extends Component
 
     public function mount(): void
     {
-        Gate::authorize('manage sdmx mapping profiles');
+        Gate::authorize('manage:sdmx-mapping-profiles');
     }
 
     public function save(): void

@@ -86,7 +86,7 @@ new class extends Component
 
     public function render(): mixed
     {
-        abort_unless(auth()->user()?->can('view governance audit'), 403);
+        abort_unless(auth()->user()?->can('view:governance-audit'), 403);
 
         return $this->view();
     }

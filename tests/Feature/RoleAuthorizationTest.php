@@ -275,7 +275,7 @@ test('approval workspaces require a current assignment for the matching action',
 test('read permission does not grant release package mutation access', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     $reader = User::factory()->create();
-    $reader->givePermissionTo('view release packages');
+    $reader->givePermissionTo('view:release-packages');
 
     $this->actingAs($reader)
         ->get('/workspace/releases')

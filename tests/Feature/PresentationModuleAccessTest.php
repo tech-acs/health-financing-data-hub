@@ -34,7 +34,7 @@ test('an administrator can make a module authenticated and audit the change', fu
 
 test('a user with the module permission can access an authenticated module', function () {
     $user = User::factory()->create();
-    $user->givePermissionTo('view executive policy dashboard');
+    $user->givePermissionTo('view:executive-policy-dashboard');
     $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)

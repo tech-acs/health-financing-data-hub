@@ -29,7 +29,7 @@ class GhedExportProfileService
     /** @param array<string, mixed> $attributes */
     public function register(User $administrator, UploadedFile $questionnaire, array $attributes): GhedExportProfile
     {
-        Gate::forUser($administrator)->authorize('manage ghed export profiles');
+        Gate::forUser($administrator)->authorize('manage:ghed-export-profiles');
         $this->validateUpload($questionnaire);
         validator($attributes, ['name' => ['required', 'string', 'max:255'], 'version' => ['required', 'string', 'max:50'], 'source' => ['required', 'string', 'max:255'], 'edition' => ['required', 'string', 'max:50'], 'effective_from' => ['required', 'date'], 'effective_until' => ['required', 'date', 'after_or_equal:effective_from'], 'statistical_release_package_id' => ['required', 'integer', Rule::exists('statistical_release_packages', 'id')->where('country_code', config('health_financing.instance.country_code'))->where('status', StatisticalReleasePackageStatus::Approved->value)->where('is_current', true)], 'sha_account_id' => ['required', 'integer', Rule::exists('sha_accounts', 'id')->where('country_code', config('health_financing.instance.country_code'))->where('status', ShaAccountStatus::Approved->value)], 'required_cells' => ['required', 'array', 'min:1'], 'required_cells.*' => ['required', 'string', 'max:100'], 'mappings' => ['required', 'array']])->validate();
         $identity = 'ghed-questionnaires/'.Str::uuid().'.'.$questionnaire->getClientOriginalExtension();
@@ -40,7 +40,7 @@ class GhedExportProfileService
 
     public function createVersion(User $administrator, GhedExportProfile $profile, UploadedFile $questionnaire, array $attributes = []): GhedExportProfile
     {
-        Gate::forUser($administrator)->authorize('manage ghed export profiles');
+        Gate::forUser($administrator)->authorize('manage:ghed-export-profiles');
         abort_unless($profile->country_code === config('health_financing.instance.country_code'), 404);
 
         return $this->register($administrator, $questionnaire, [...$profile->only(['name', 'source', 'edition', 'effective_from', 'effective_until', 'statistical_release_package_id', 'sha_account_id', 'required_cells', 'mappings']), ...$attributes, 'supersedes_id' => $profile->id]);
@@ -48,7 +48,7 @@ class GhedExportProfileService
 
     public function activate(User $administrator, GhedExportProfile $profile): void
     {
-        Gate::forUser($administrator)->authorize('manage ghed export profiles');
+        Gate::forUser($administrator)->authorize('manage:ghed-export-profiles');
         abort_unless($profile->country_code === config('health_financing.instance.country_code'), 404);
         $errors = $this->validationErrors($profile);
         if ($errors !== []) {

@@ -34,7 +34,7 @@ class IndicatorContractPolicy
     public function registerReferenceInput(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && $user->hasPermissionTo('register reference inputs');
+            && $user->hasPermissionTo('register:reference-inputs');
     }
 
     /**
@@ -81,7 +81,7 @@ class IndicatorContractPolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('administrator') && $user->hasPermissionTo('review indicator contracts'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review:indicator-contracts'))
                 || $user->activeApprovalAssignmentFor('approve:indicator') !== null
                 || $user->activeApprovalAssignmentFor('approve:reference') !== null
             );
@@ -90,8 +90,8 @@ class IndicatorContractPolicy
     private function canView(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && ($user->hasPermissionTo('view indicators')
-                || ($user->hasRole('administrator') && $user->hasPermissionTo('review indicator contracts'))
+            && ($user->hasPermissionTo('view:indicators')
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review:indicator-contracts'))
                 || $user->activeApprovalAssignmentFor('approve:indicator') !== null
                 || $user->activeApprovalAssignmentFor('approve:reference') !== null);
     }

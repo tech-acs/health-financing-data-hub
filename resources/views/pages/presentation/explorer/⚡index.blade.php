@@ -135,7 +135,7 @@ new #[Layout('layouts.public')] class extends Component
 
         return $user !== null
             && $user->country_code === config('health_financing.instance.country_code')
-            && Gate::forUser($user)->allows('save indicator explorer queries');
+            && Gate::forUser($user)->allows('save:indicator-explorer-queries');
     }
 
     #[Computed]

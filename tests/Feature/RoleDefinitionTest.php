@@ -13,7 +13,7 @@ it('lets an administrator create a role with permissions through Livewire', func
         ->test('pages::governance.access.roles.catalogue')
         ->set('roleName', 'package-reviewer')
         ->set('roleDescription', 'Reviews release packages.')
-        ->set('selectedPermissions', ['approve:package', 'review release packages'])
+        ->set('selectedPermissions', ['approve:package', 'review:release-packages'])
         ->call('createRole')
         ->assertHasNoErrors()
         ->assertRedirect(route('administration.roles', ['created' => '1']));
@@ -22,7 +22,7 @@ it('lets an administrator create a role with permissions through Livewire', func
 
     expect($role->guard_name)->toBe('web')
         ->and($role->description)->toBe('Reviews release packages.')
-        ->and($role->permissions->pluck('name')->all())->toEqualCanonicalizing(['approve:package', 'review release packages']);
+        ->and($role->permissions->pluck('name')->all())->toEqualCanonicalizing(['approve:package', 'review:release-packages']);
 });
 
 it('rejects a duplicate role name', function () {
@@ -51,7 +51,7 @@ it('lets an administrator rename a role and sync its permissions and assignments
         ->test('pages::governance.access.roles.catalogue')
         ->set('roleId', $role->id)
         ->set('roleName', 'package-lead')
-        ->set('selectedPermissions', ['approve:package', 'review release packages'])
+        ->set('selectedPermissions', ['approve:package', 'review:release-packages'])
         ->call('updateRole')
         ->assertHasNoErrors()
         ->assertRedirect(route('administration.roles', ['updated' => '1']));
@@ -60,7 +60,7 @@ it('lets an administrator rename a role and sync its permissions and assignments
         ->and(Role::query()->where('name', 'package-reviewer')->exists())->toBeFalse()
         ->and(RoleAssignment::query()->first()->role)->toBe('package-lead')
         ->and(Role::query()->where('name', 'package-lead')->firstOrFail()->permissions->pluck('name')->all())
-        ->toEqualCanonicalizing(['approve:package', 'review release packages']);
+        ->toEqualCanonicalizing(['approve:package', 'review:release-packages']);
 });
 
 it('blocks renaming the administrator role', function () {

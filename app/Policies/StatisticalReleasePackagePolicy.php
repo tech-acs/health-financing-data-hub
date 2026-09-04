@@ -79,7 +79,7 @@ class StatisticalReleasePackagePolicy
     {
         return $this->canView($user)
             && (
-                ($user->hasRole('administrator') && $user->hasPermissionTo('review release packages'))
+                ($user->hasRole('administrator') && $user->hasPermissionTo('review:release-packages'))
                 || $user->activeApprovalAssignmentFor('approve:package') !== null
             );
     }
@@ -87,8 +87,8 @@ class StatisticalReleasePackagePolicy
     private function canView(User $user): bool
     {
         return $user->country_code === config('health_financing.instance.country_code')
-            && ($user->hasPermissionTo('view release packages')
-                || ($user->hasRole('administrator') && $user->hasPermissionTo('review release packages'))
+            && ($user->hasPermissionTo('view:release-packages')
+                || ($user->hasRole('administrator') && $user->hasPermissionTo('review:release-packages'))
                 || $user->activeApprovalAssignmentFor('approve:package') !== null);
     }
 }

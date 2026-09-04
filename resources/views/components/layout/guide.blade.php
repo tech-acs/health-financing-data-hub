@@ -83,7 +83,7 @@
             'tasks' => ['Create an accounting round with its purpose and scope.', 'Declare the reporting periods and methodology metadata.', 'Select approved canonical facts and source decisions.', 'Keep the round open while inputs are being assembled.'],
             'output' => 'A country-scoped accounting round with a governed input set.',
             'gate' => 'Only open rounds may accept inputs, and selected facts must match the round country and declared period.',
-            'links' => [['label' => 'Open accounting rounds', 'url' => route('workspace.sha.rounds'), 'allowed' => Gate::allows('manage accounting rounds')]],
+            'links' => [['label' => 'Open accounting rounds', 'url' => route('workspace.sha.rounds'), 'allowed' => Gate::allows('manage:accounting-rounds')]],
         ],
         [
             'number' => '08',
@@ -143,7 +143,7 @@
             'gate' => 'Material corrections create a superseding package. Serious governance or integrity issues may withdraw a release; neither action erases history.',
             'links' => [
                 ['label' => 'Review release packages', 'url' => route('workspace.releases.view', ['releaseView' => 'catalogue']), 'allowed' => Gate::allows('viewAny', $releasePackage)],
-                ['label' => 'View release outputs', 'url' => route('workspace.release-outputs.view', ['releaseOutputView' => 'published']), 'allowed' => Gate::allows('view release outputs')],
+                ['label' => 'View release outputs', 'url' => route('workspace.release-outputs.view', ['releaseOutputView' => 'published']), 'allowed' => Gate::allows('view:release-outputs')],
             ],
         ],
     ];

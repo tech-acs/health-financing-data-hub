@@ -117,7 +117,7 @@ class SavedIndicatorExplorerQueryService
         if ($user->country_code !== config('health_financing.instance.country_code')) {
             throw new AuthorizationException('You cannot save explorer queries for this country.');
         }
-        Gate::forUser($user)->authorize('save indicator explorer queries');
+        Gate::forUser($user)->authorize('save:indicator-explorer-queries');
     }
 
     private function owned(User $user, int $queryId): SavedIndicatorExplorerQuery

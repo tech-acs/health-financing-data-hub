@@ -26,6 +26,6 @@ class GeographyPolicy
     {
         return $user->country_code === config('health_financing.instance.country_code')
             && $user->hasRole('administrator')
-            && $user->hasPermissionTo('manage geographies');
+            && $user->hasPermissionTo('manage:geographies');
     }
 }

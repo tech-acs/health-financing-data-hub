@@ -23,7 +23,7 @@ class NationalReportTemplateService
     /** @param array<string, mixed> $attributes */
     public function create(User $manager, array $attributes): NationalReportTemplate
     {
-        Gate::forUser($manager)->authorize('manage national report templates');
+        Gate::forUser($manager)->authorize('manage:national-report-templates');
         $chapters = $attributes['chapters'] ?? [];
         $this->validateChapters($chapters);
         $this->validateAnnexConfiguration($attributes['annex_configuration'] ?? null);
@@ -34,7 +34,7 @@ class NationalReportTemplateService
     /** @param list<array<string, mixed>> $chapters @param list<array<string, mixed>>|null $annexConfiguration */
     public function createVersion(User $manager, NationalReportTemplate $template, string $version, array $chapters, ?array $annexConfiguration = null): NationalReportTemplate
     {
-        Gate::forUser($manager)->authorize('manage national report templates');
+        Gate::forUser($manager)->authorize('manage:national-report-templates');
         abort_unless($template->country_code === config('health_financing.instance.country_code'), 404);
         $this->validateChapters($chapters);
 
@@ -43,7 +43,7 @@ class NationalReportTemplateService
 
     public function activate(User $manager, NationalReportTemplate $template): void
     {
-        Gate::forUser($manager)->authorize('manage national report templates');
+        Gate::forUser($manager)->authorize('manage:national-report-templates');
         $this->validateChapters($template->chapters);
         $this->validateAnnexConfiguration($template->annex_configuration);
 
@@ -56,7 +56,7 @@ class NationalReportTemplateService
     /** @param list<array<string, mixed>> $chapters */
     public function updateDraft(User $manager, NationalReportTemplate $template, array $chapters): NationalReportTemplate
     {
-        Gate::forUser($manager)->authorize('manage national report templates');
+        Gate::forUser($manager)->authorize('manage:national-report-templates');
         abort_unless($template->country_code === config('health_financing.instance.country_code'), 404);
         if ($template->status !== 'DRAFT') {
             throw ValidationException::withMessages(['template' => 'Only draft templates can be edited.']);

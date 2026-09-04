@@ -134,6 +134,15 @@ test('the explorer page and export preserve active query state', function () {
 });
 
 test('presentation matrix and explorer pages use the public layout for guests', function () {
-    $this->get('/matrices')->assertSuccessful()->assertSee('SHA Matrices');
-    $this->get('/data-explorer')->assertSuccessful()->assertSee('Indicators');
+    $this->get('/matrices')
+        ->assertSuccessful()
+        ->assertSee('SHA Matrices')
+        ->assertSee('class="mx-auto max-w-7xl space-y-6 px-5 py-12', false)
+        ->assertDontSee('Last Mile / Analytics &amp; Publication', false);
+
+    $this->get('/data-explorer')
+        ->assertSuccessful()
+        ->assertSee('Indicators')
+        ->assertSee('class="mx-auto max-w-7xl space-y-6 px-5 py-12', false)
+        ->assertDontSee('Analytics &amp; Publication', false);
 });

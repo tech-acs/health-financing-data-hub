@@ -108,7 +108,7 @@ class PresentationEvidenceService
         $setting->update(['featured_indicator_id' => $indicatorId, 'updated_by_user_id' => $administrator->id]);
     }
 
-    public function resolve(?User $user, PresentationModule|string $module): PresentationEvidenceResult
+    public function resolve(?User $user, PresentationModule|string $module, ?string $releaseVersion = null): PresentationEvidenceResult
     {
         $setting = $this->modules->setting($module);
         if (! $setting->enabled) {
@@ -142,6 +142,13 @@ class PresentationEvidenceService
                 && $package->getRawOriginal('status') === StatisticalReleasePackageStatus::Approved->value
                 && (bool) $package->getRawOriginal('is_current'))
             ->values();
+        if ($releaseVersion !== null && $releaseVersion !== '') {
+            $selectedPackage = $packages->first(fn (StatisticalReleasePackage $package): bool => $package->version === $releaseVersion);
+            if ($selectedPackage === null) {
+                return new PresentationEvidenceResult(false, 'The selected release is not available for this presentation module.', null, [], [], ['The selected release is not available for this presentation module.']);
+            }
+            $packages = collect([$selectedPackage]);
+        }
         if ($packages->isEmpty()) {
             return new PresentationEvidenceResult(false, 'No featured evidence is available for this module.', null, [], [], ['No featured evidence is available for this module.']);
         }

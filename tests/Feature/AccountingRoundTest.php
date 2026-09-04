@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\AccountingRoundService;
 use App\Services\ShaAccountService;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 function accountingRoundAdmin(): User
 {
@@ -42,6 +43,27 @@ function accountingRoundMetadata(string $name): array
         'preparation_notes' => 'Prepared for the annual health financing review.',
     ];
 }
+
+test('rounds index opens the create form without leaving the active submenu', function () {
+    $administrator = accountingRoundAdmin();
+
+    $this->actingAs($administrator)
+        ->get('/workspace/statistical-accounts/rounds')
+        ->assertSuccessful()
+        ->assertSee('Available rounds')
+        ->assertSee('Open round')
+        ->assertDontSee('Round name');
+
+    Livewire::actingAs($administrator)
+        ->test('pages::health-accounts.rounds.index')
+        ->call('create')
+        ->assertSet('roundView', 'create')
+        ->assertSee('Open a round')
+        ->assertDontSee('Available rounds')
+        ->call('index')
+        ->assertSet('roundView', 'index')
+        ->assertSee('Available rounds');
+});
 
 test('administrators can keep independent rounds open for the same period', function () {
     $administrator = accountingRoundAdmin();

@@ -49,9 +49,12 @@
             </div>
         </div>
 
+        <a href="{{ url('/') }}" class="inline-flex size-10 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Go to public site" title="Go to public site">
+            <x-ui.icon name="external-link" size="5" />
+        </a>
+
         <div class="relative" x-data="{ open: false, selected: 'English' }" @click.away="open = false" @keydown.escape.window="open = false">
             <button type="button" class="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" @click="open = ! open" x-bind:aria-expanded="open.toString()" aria-controls="topbar-language-menu" aria-label="Change language">
-                <x-ui.icon name="language" size="5" />
                 <span class="flex h-5 items-center leading-none" x-text="selected === 'English' ? 'EN' : 'FR'"></span>
             </button>
             <div id="topbar-language-menu" x-cloak x-show="open" x-transition.opacity class="absolute right-0 z-50 mt-2 w-44 rounded-md border border-border bg-surface p-2 shadow-[0_12px_32px_rgba(27,43,39,0.1)]" role="menu">

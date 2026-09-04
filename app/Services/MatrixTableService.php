@@ -39,14 +39,7 @@ class MatrixTableService
         $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
         abort_unless(in_array($valuation, ['local', 'usd', 'che_percent', 'gdp_percent'], true), 404, 'The selected valuation is not supported.');
         $displayPrecision = in_array($valuation, ['local', 'usd'], true) ? (int) config('health_financing.display.currency_decimal_places', 2) : (int) config('health_financing.display.decimal_places', 3);
-        $release = $this->evidence->resolve($user, PresentationModule::MatrixTables);
-        if ($releaseVersion !== null && $releaseVersion !== '') {
-            $selectedPackage = collect($release->packages)->first(fn (StatisticalReleasePackage $package): bool => $package->version === $releaseVersion);
-            if ($selectedPackage === null) {
-                return new MatrixGridResult(false, 'The selected release is not available for this presentation module.', null, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
-            }
-            $release = new PresentationEvidenceResult(true, null, $selectedPackage, $selectedPackage->items->all(), [], [$selectedPackage]);
-        }
+        $release = $this->evidence->resolve($user, PresentationModule::MatrixTables, $releaseVersion);
         if (! $release->available) {
             return new MatrixGridResult(false, $release->reason, $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }

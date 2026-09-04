@@ -8,6 +8,7 @@ use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
 use App\Models\PresentationModuleFeature;
 use App\Models\ReleasePackageItem;
+use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\PresentationEvidenceService;
@@ -53,6 +54,23 @@ test('evidence reports an explicit reason when no featured package is available'
 
     expect($result->available)->toBeFalse()
         ->and($result->reason)->toBe('No featured evidence is available for this module.');
+});
+
+test('evidence resolves a selected featured release through the same audience rules', function () {
+    $administrator = User::factory()->administrator()->create();
+    $first = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true, 'version' => 'release-v1']);
+    $second = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true, 'reference_period' => '2025', 'reference_periods' => ['2025'], 'version' => 'release-v2']);
+    $account = ShaAccount::factory()->create();
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $second->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'derived_indicator_id' => null]);
+    DisclosureClearance::factory()->create(['statistical_release_package_id' => $second->id, 'output_type' => 'sha_account', 'output_id' => $account->id, 'audience' => 'public', 'decision' => DisclosureClearanceDecision::Cleared]);
+
+    app(PresentationEvidenceService::class)->feature($administrator, PresentationModule::MatrixTables, [$first->id, $second->id]);
+
+    $result = app(PresentationEvidenceService::class)->resolve(null, PresentationModule::MatrixTables, 'release-v2');
+
+    expect($result->available)->toBeTrue()
+        ->and($result->package?->version)->toBe('release-v2')
+        ->and($result->packages)->toHaveCount(1);
 });
 
 test('public evidence excludes source-level outputs and uncleared restricted outputs', function () {

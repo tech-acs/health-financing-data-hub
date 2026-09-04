@@ -22,6 +22,7 @@ new class extends Component
     public string $assumptions = '';
     public string $limitations = '';
     public string $preparationNotes = '';
+    public string $roundView = 'index';
     public ?int $editingRoundId = null;
     public ?string $message = null;
 
@@ -35,6 +36,17 @@ new class extends Component
     public function mount(): void
     {
         $this->reportingCurrency = CountryCatalog::currency(config('health_financing.instance.country_code')) ?? '';
+    }
+
+    public function create(): void
+    {
+        $this->roundView = 'create';
+    }
+
+    public function index(): void
+    {
+        $this->roundView = 'index';
+        $this->resetRoundForm();
     }
 
     public function createRound(): void
@@ -83,6 +95,7 @@ new class extends Component
         $this->assumptions = (string) $round->assumptions;
         $this->limitations = (string) $round->limitations;
         $this->preparationNotes = (string) $round->preparation_notes;
+        $this->roundView = 'create';
     }
 
     public function cancelEdit(): void
@@ -125,11 +138,19 @@ new class extends Component
 
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Health Accounts Engine'], ['label' => 'Accounting rounds']]" />
-    <x-layout.page-header title="Accounting rounds" description="Open and manage independent health-accounts workspaces for one or more reporting periods." />
+    <x-layout.page-header title="Accounting rounds" description="Open and manage independent health-accounts workspaces for one or more reporting periods.">
+        <x-slot name="actions">
+            @if ($roundView === 'create')
+                <x-ui.button type="button" wire:click="index" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to rounds</x-ui.button>
+            @else
+                <x-ui.button type="button" wire:click="create"><x-ui.icon name="plus" size="4" /> Open round</x-ui.button>
+            @endif
+        </x-slot>
+    </x-layout.page-header>
 
     @if ($message)<x-ui.alert class="mb-6" variant="success">{{ $message }}</x-ui.alert>@endif
 
-    <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    @if ($roundView === 'create')
         <x-ui.panel :title="$editingRoundId ? 'Edit round metadata' : 'Open a round'" :description="$editingRoundId ? 'Metadata is editable until the round is closed or its first SHA account is assembled.' : 'Multiple rounds may stay open for the same reporting period.'">
             <form wire:submit="createRound" class="space-y-4">
                 <x-ui.input wire:model="name" label="Round name" required placeholder="Official FY 2024/25 estimate" />
@@ -170,7 +191,7 @@ new class extends Component
                 @endif
             </form>
         </x-ui.panel>
-
+    @else
         <x-ui.panel title="Available rounds" description="Select a round from workspace URLs to keep parallel work independent.">
             <div class="space-y-3">
                 @forelse ($this->rounds as $round)
@@ -210,5 +231,5 @@ new class extends Component
                 @endforelse
             </div>
         </x-ui.panel>
-    </div>
+    @endif
 </div>

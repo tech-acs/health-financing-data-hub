@@ -11,22 +11,22 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Symfony\Component\Process\Process;
 
 class NationalReportService
 {
-    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PolicyDashboardService $dashboard, private readonly MatrixTableService $matrix, private readonly NationalReportTemplateService $templates) {}
+    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PolicyDashboardService $dashboard, private readonly MatrixTableService $matrix, private readonly NationalReportTemplateService $templates, private readonly NationalReportRenderer $renderer) {}
 
     public function generate(User $user, ?int $templateId = null): NationalReportArtifact
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code'), 403, 'This report action is outside the configured country scope.');
         Gate::forUser($user)->authorize('generate national reports');
         $template = $this->template($user, $templateId);
-        $releaseEvidence = $this->evidence->resolve($user, PresentationModule::NationalReports);
-        $dashboard = $this->dashboard->dashboard($user);
-        $annexes = collect($template->annexConfiguration())->sortBy('order')->map(fn (array $annex): array => ['configuration' => $annex, 'grid' => $this->matrix->grid($user, $annex['matrix'], $annex['valuation'], $releaseEvidence->package?->version)])->values()->all();
-        $matrix = $annexes[0]['grid'] ?? $this->matrix->grid($user);
-        $release = $releaseEvidence->package ?? $dashboard->release;
+        $composition = $this->compose($user, $template);
+        $releaseEvidence = $composition['releaseEvidence'];
+        $dashboard = $composition['dashboard'];
+        $annexes = $composition['annexes'];
+        $matrix = $composition['matrix'];
+        $release = $composition['release'];
         $reportId = (string) Str::uuid();
         $storageIdentity = 'reports/'.$reportId.'.pdf';
         $artifactAttributes = ['report_id' => $reportId, 'country_code' => config('health_financing.instance.country_code'), 'statistical_release_package_id' => $release?->id, 'national_report_template_id' => $template->id, 'release_manifest' => $release?->getAttribute('dependency_manifest') ?? [], 'template_version' => $template->version, 'template_snapshot' => ['chapters' => $template->chapters, 'annex_configuration' => $template->annexConfiguration()], 'checksum' => null, 'created_by_user_id' => $user->id, 'status' => 'GENERATING', 'storage_identity' => $storageIdentity, 'failure_reason' => null, 'generated_at' => null];
@@ -36,24 +36,10 @@ class NationalReportService
                 throw new \RuntimeException('The selected release does not contain all required report outputs.');
             }
             $html = view('pages.presentation.national-report', compact('dashboard', 'matrix', 'annexes', 'release', 'template'))->render();
-            $htmlPath = storage_path('app/'.$reportId.'.html');
-            file_put_contents($htmlPath, $html);
-            $pdfPath = Storage::disk('local')->path($storageIdentity);
-            Storage::disk('local')->makeDirectory('reports');
-            $process = new Process([config('health_financing.report.chromium_binary', 'google-chrome'), '--headless', '--disable-gpu', '--no-pdf-header-footer', '--print-to-pdf='.$pdfPath, 'file://'.$htmlPath]);
-            $process->setTimeout(120);
-            $process->run();
-            @unlink($htmlPath);
-            if (! $process->isSuccessful() || ! is_file($pdfPath)) {
-                throw new \RuntimeException('The browser renderer did not produce a PDF.');
-            }
-            $artifactAttributes['checksum'] = hash_file('sha256', $pdfPath);
+            $artifactAttributes['checksum'] = $this->renderer->render($html, $reportId, $storageIdentity);
             $artifactAttributes['status'] = 'DRAFT';
             $artifactAttributes['generated_at'] = now();
         } catch (\Throwable $exception) {
-            if (isset($htmlPath)) {
-                @unlink($htmlPath);
-            }
             $artifactAttributes['status'] = 'FAILED';
             $artifactAttributes['failure_reason'] = 'Report generation failed safely.';
             Log::error('National report generation failed.', ['report_id' => $reportId, 'exception' => $exception->getMessage()]);
@@ -67,13 +53,14 @@ class NationalReportService
     {
         Gate::forUser($user)->authorize('manage national report templates');
         abort_unless($template->country_code === config('health_financing.instance.country_code'), 404);
-        $releaseEvidence = $this->evidence->resolve($user, PresentationModule::NationalReports);
+        $composition = $this->compose($user, $template);
+        $releaseEvidence = $composition['releaseEvidence'];
         abort_unless($releaseEvidence->available && $releaseEvidence->package !== null, 404, $releaseEvidence->reason);
-        $dashboard = $this->dashboard->dashboard($user);
-        $annexes = collect($template->annexConfiguration())->sortBy('order')->map(fn (array $annex): array => ['configuration' => $annex, 'grid' => $this->matrix->grid($user, $annex['matrix'], $annex['valuation'], $releaseEvidence->package->version)])->values()->all();
-        $matrix = $annexes[0]['grid'] ?? $this->matrix->grid($user);
+        $dashboard = $composition['dashboard'];
+        $annexes = $composition['annexes'];
+        $matrix = $composition['matrix'];
         abort_unless($dashboard->available && $matrix->available, 404);
-        $release = $releaseEvidence->package;
+        $release = $composition['release'];
 
         return view('pages.presentation.national-report', compact('dashboard', 'matrix', 'annexes', 'release', 'template'))->with('preview', true);
     }
@@ -98,5 +85,16 @@ class NationalReportService
         $this->templates->activate($user, $template);
 
         return $template->fresh();
+    }
+
+    /** @return array<string, mixed> */
+    private function compose(User $user, NationalReportTemplate $template): array
+    {
+        $releaseEvidence = $this->evidence->resolve($user, PresentationModule::NationalReports);
+        $dashboard = $this->dashboard->dashboard($user);
+        $annexes = collect($template->annexConfiguration())->sortBy('order')->map(fn (array $annex): array => ['configuration' => $annex, 'grid' => $this->matrix->grid($user, $annex['matrix'], $annex['valuation'], $releaseEvidence->package?->version)])->values()->all();
+        $matrix = $annexes[0]['grid'] ?? $this->matrix->grid($user);
+
+        return compact('releaseEvidence', 'dashboard', 'annexes', 'matrix') + ['release' => $releaseEvidence->package ?? $dashboard->release];
     }
 }

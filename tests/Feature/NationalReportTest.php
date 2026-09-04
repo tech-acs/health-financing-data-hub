@@ -34,6 +34,15 @@ function nationalReportFixture(): array
     return [$administrator, $package];
 }
 
+test('authorized administrators can open the report templates page', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/administration/report-templates')
+        ->assertSuccessful()
+        ->assertSee('Versioned report templates');
+});
+
 test('an authorized report manager generates an immutable national PDF artifact', function () {
     [$administrator, $package] = nationalReportFixture();
     PresentationModuleFeature::factory()->create(['module' => PresentationModule::MatrixTables, 'statistical_release_package_id' => $package->id]);

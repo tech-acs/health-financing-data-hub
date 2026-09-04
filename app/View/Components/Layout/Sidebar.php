@@ -48,8 +48,8 @@ class Sidebar extends Component
         $this->canViewApprovalInbox = Gate::allows('view approval inbox');
         $this->canViewGovernanceAudit = Gate::allows('view governance audit');
         $this->canManagePresentationModules = Gate::allows('manage presentation modules');
-        $this->modules = $this->modules();
-        $this->systemGroups = $this->systemGroups();
+        $this->modules = $this->decorateModules($this->modules());
+        $this->systemGroups = $this->decorateGroups($this->systemGroups());
     }
 
     /** @return array<int, array{label: string, items: array<int, array<string, mixed>>}> */
@@ -163,6 +163,77 @@ class Sidebar extends Component
     private function visibleItem(array $item): bool
     {
         return ($item['visible'] ?? true) && (! isset($item['children']) || $item['children'] !== []);
+    }
+
+    /** @param array<int, array{label: string, items: array<int, array<string, mixed>>}> $modules @return array<int, array{label: string, items: array<int, array<string, mixed>>}> */
+    private function decorateModules(array $modules): array
+    {
+        return array_map(function (array $module): array {
+            $module['items'] = array_map(fn (array $item): array => $this->decorateItem($item), $module['items']);
+
+            return $module;
+        }, $modules);
+    }
+
+    /** @param array<int, array{label: string, section: string, icon: string, children: array<int, array<string, mixed>>}> $groups @return array<int, array<string, mixed>> */
+    private function decorateGroups(array $groups): array
+    {
+        return array_map(function (array $group): array {
+            $group['children'] = array_map(fn (array $child): array => $this->decorateChild($child), $group['children']);
+            $group['active'] = collect($group['children'])->contains('active', true);
+            $group['active_paths'] = collect($group['children'])
+                ->flatMap(fn (array $child): array => $child['active_paths'])
+                ->unique()
+                ->values()
+                ->all();
+
+            return $group;
+        }, $groups);
+    }
+
+    /** @param array<string, mixed> $item @return array<string, mixed> */
+    private function decorateItem(array $item): array
+    {
+        if (! isset($item['children'])) {
+            return $item;
+        }
+
+        $item['children'] = array_map(fn (array $child): array => $this->decorateChild($child), $item['children']);
+        $item['active'] = ($item['route'] !== null && request()->routeIs($item['route']))
+            || collect($item['children'])->contains('active', true);
+        $item['active_paths'] = collect($item['children'])
+            ->flatMap(fn (array $child): array => $child['active_paths'])
+            ->when($item['route'] !== null, fn ($paths) => $paths->push(route($item['route'], [], false)))
+            ->unique()
+            ->values()
+            ->all();
+
+        return $item;
+    }
+
+    /** @param array<string, mixed> $child @return array<string, mixed> */
+    private function decorateChild(array $child): array
+    {
+        $activeRoutes = $child['active_routes'] ?? [$child['route']];
+        $params = $child['params'] ?? [];
+        $activeRoute = collect($activeRoutes)->first(fn (string $route): bool => request()->routeIs($route));
+        $child['active'] = $activeRoute !== null
+            && ($activeRoute !== $child['route'] || $this->routeParametersMatch($params));
+        $child['url'] = route($child['route'], $params, false);
+        $child['active_paths'] = array_values(array_unique(array_map(
+            fn (string $route): string => route($route, $route === $child['route'] ? $params : [], false),
+            $activeRoutes,
+        )));
+
+        return $child;
+    }
+
+    /** @param array<string, string> $params */
+    private function routeParametersMatch(array $params): bool
+    {
+        $parameter = array_key_first($params);
+
+        return $parameter === null || request()->route($parameter) === $params[$parameter];
     }
 
     public function render(): View

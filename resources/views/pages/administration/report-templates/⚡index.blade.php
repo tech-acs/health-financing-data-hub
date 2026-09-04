@@ -5,7 +5,6 @@ use App\Models\User;
 use App\Services\NationalReportTemplateService;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
-use JsonException;
 
 new class extends Component
 {
@@ -43,7 +42,7 @@ new class extends Component
         $service = app(NationalReportTemplateService::class);
         try {
             $annexConfiguration = json_decode($this->annexConfiguration, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
+        } catch (\JsonException) {
             $this->addError('annexConfiguration', 'Annex configuration must be valid JSON.');
 
             return;
@@ -62,9 +61,7 @@ new class extends Component
 };
 ?>
 
-<x-app-layout>
-    <x-slot name="header"><h2 class="font-semibold text-xl text-foreground">Report Templates</h2></x-slot>
-    <div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
+<div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
         <x-layout.breadcrumbs :items="[['label' => 'Administration'], ['label' => 'Report templates']]" />
         <x-layout.page-header eyebrow="Analytics & Publication" title="Versioned report templates" description="Create immutable chapter versions from approved publication queries." />
         <x-ui.panel title="Create template version" description="Narrative is plain text. Data blocks remain governed query references.">
@@ -83,5 +80,4 @@ new class extends Component
         <x-ui.panel title="Template history" description="Activated versions are retained for artifact reproducibility.">
             <div class="divide-y divide-border">@forelse (NationalReportTemplate::query()->latest()->get() as $template)<div class="flex flex-wrap items-center justify-between gap-4 py-4"><div><p class="font-medium text-foreground">{{ $template->name }} {{ $template->version }}</p><p class="text-sm text-muted">{{ $template->status }} · {{ $template->activated_at?->toDateTimeString() }}</p></div><div class="flex gap-4">@if ($template->status === 'DRAFT')<x-ui.button wire:click="activate({{ $template->id }})" variant="secondary">Activate</x-ui.button>@endif<a class="text-sm font-semibold text-primary" href="{{ route('administration.report-templates.preview', $template) }}">Preview</a></div></div>@empty<x-ui.empty-state title="No template versions" description="Create the first report template version." icon="file" />@endforelse</div>
         </x-ui.panel>
-    </div></div>
-</x-app-layout>
+</div></div>

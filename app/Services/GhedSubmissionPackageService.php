@@ -13,7 +13,6 @@ use App\Models\ShaAccountRow;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Brick\Math\BigDecimal;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -22,7 +21,7 @@ use ZipArchive;
 
 class GhedSubmissionPackageService
 {
-    public function __construct(private readonly GhedExportProfileService $profiles) {}
+    public function __construct(private readonly GhedExportProfileService $profiles, private readonly GhedQuestionnaireAdapter $questionnaire) {}
 
     public function generate(User $administrator, ?int $profileId = null, ?int $releaseId = null): GhedSubmissionPackage
     {
@@ -220,7 +219,7 @@ class GhedSubmissionPackageService
         $sourceContents = Storage::disk('local')->get($profile->questionnaire_identity);
         $extension = strtolower(pathinfo($profile->questionnaire_identity, PATHINFO_EXTENSION));
         $populatedName = $extension === 'xlsx' ? 'ghed-questionnaire.xlsx' : 'ghed-questionnaire.csv';
-        $populatedContents = $extension === 'xlsx' ? $this->populateXlsx($sourceContents, $values, $profile->requiredCellDefinitions()) : $this->populateCsv($sourceContents, $values, $profile->requiredCellDefinitions());
+        $populatedContents = $this->questionnaire->populate($sourceContents, $values, $profile->requiredCellDefinitions(), $extension);
         $manifest = ['release' => ['id' => $release->id, 'version' => $release->version, 'manifest' => $release->dependency_manifest], 'profile' => ['id' => $profile->id, 'version' => $profile->version], 'files' => [$populatedName, $sourceName, 'mapping-report.json', 'release-metadata.json', 'profile-metadata.json', 'manifest.json'], 'limitations' => $release->limitations ?? []];
         $files = [$populatedName => $populatedContents, $sourceName => $sourceContents, 'mapping-report.json' => json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'release-metadata.json' => json_encode($release->only(['id', 'package_id', 'version', 'reference_period', 'reference_periods', 'scope', 'dependency_manifest', 'quality_assessment', 'limitations']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), 'profile-metadata.json' => json_encode($profile->only(['profile_id', 'name', 'version', 'source', 'edition', 'effective_from', 'effective_until']), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)];
         $manifest['checksums'] = array_map(fn (string $contents): string => hash('sha256', $contents), $files);
@@ -228,103 +227,5 @@ class GhedSubmissionPackageService
         $files['manifest.json'] = json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
 
         return $files;
-    }
-
-    /** @param array<string, string|null> $values @param list<string> $requiredCells */
-    private function populateCsv(string $contents, array $values, array $requiredCells): string
-    {
-        $lines = preg_split('/\r?\n/', trim($contents));
-        if ($lines === false || $lines === []) {
-            throw new \RuntimeException('The GHED questionnaire CSV is empty.');
-        }
-        $found = [];
-        foreach ($lines as $index => $line) {
-            $columns = str_getcsv($line);
-            $cell = trim((string) ($columns[0] ?? ''));
-            if (isset($values[$cell])) {
-                if (isset($found[$cell])) {
-                    throw new \RuntimeException("The GHED questionnaire contains duplicate cell {$cell}.");
-                }
-                $columns[1] = (string) $values[$cell];
-                $lines[$index] = implode(',', array_map(fn (string $column): string => str_contains($column, ',') ? '"'.str_replace('"', '""', $column).'"' : $column, $columns));
-                $found[$cell] = true;
-            }
-        }
-        $missing = array_values(array_diff($requiredCells, array_keys($found)));
-        if ($missing !== []) {
-            throw new \RuntimeException('The GHED questionnaire is missing required CSV cells: '.implode(', ', $missing).'.');
-        }
-
-        return implode("\n", $lines)."\n";
-    }
-
-    /** @param array<string, string|null> $values @param list<string> $requiredCells */
-    private function populateXlsx(string $contents, array $values, array $requiredCells): string
-    {
-        $source = tempnam(sys_get_temp_dir(), 'ghed-source-');
-        $output = sys_get_temp_dir().'/ghed-output-'.str()->uuid();
-        if ($source === false || ! mkdir($output)) {
-            throw new \RuntimeException('Temporary GHED workbook storage could not be created.');
-        }
-        file_put_contents($source, $contents);
-        $zip = new ZipArchive;
-        if ($zip->open($source) !== true || $zip->extractTo($output) !== true) {
-            throw new \RuntimeException('The GHED questionnaire workbook is not a valid XLSX file.');
-        }
-        foreach ($requiredCells as $cell) {
-            $sheet = null;
-            $document = null;
-            foreach (glob($output.'/xl/worksheets/sheet*.xml') ?: [] as $candidate) {
-                $candidateDocument = new \DOMDocument;
-                if (! $candidateDocument->load($candidate)) {
-                    continue;
-                }
-                $candidateXPath = new \DOMXPath($candidateDocument);
-                $candidateXPath->registerNamespace('x', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-                $nodes = $candidateXPath->query("//x:c[@r='{$cell}']");
-                if ($nodes !== false && $nodes->length > 0) {
-                    $sheet = $candidate;
-                    $document = $candidateDocument;
-                    break;
-                }
-            }
-            if ($sheet === null || ! $document instanceof \DOMDocument) {
-                throw new \RuntimeException("The GHED questionnaire is missing required cell {$cell}.");
-            }
-            $xpath = new \DOMXPath($document);
-            $xpath->registerNamespace('x', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-            $nodes = $xpath->query("//x:c[@r='{$cell}']");
-            $node = $nodes->item(0);
-            if (! $node instanceof \DOMElement) {
-                throw new \RuntimeException("The GHED questionnaire cell {$cell} is malformed.");
-            }
-            $node->setAttribute('t', 'inlineStr');
-            while ($node->firstChild !== null) {
-                $node->removeChild($node->firstChild);
-            }
-            $inline = $document->createElement('is');
-            $inline->appendChild($document->createElement('t', (string) ($values[$cell] ?? '')));
-            $node->appendChild($inline);
-            $document->save($sheet);
-        }
-        $zip->close();
-        $result = tempnam(sys_get_temp_dir(), 'ghed-result-');
-        $resultZip = new ZipArchive;
-        if ($result === false || $resultZip->open($result, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            throw new \RuntimeException('The populated GHED workbook could not be created.');
-        }
-        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($output, \FilesystemIterator::SKIP_DOTS));
-        foreach ($iterator as $file) {
-            $name = ltrim(str_replace($output, '', $file->getPathname()), '/');
-            $resultZip->addFile($file->getPathname(), $name);
-            $resultZip->setMtimeName($name, 0);
-        }
-        $resultZip->close();
-        $populated = file_get_contents($result);
-        unlink($source);
-        unlink($result);
-        File::deleteDirectory($output);
-
-        return $populated;
     }
 }

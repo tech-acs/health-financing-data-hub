@@ -22,7 +22,7 @@
                         <x-ui.icon :name="$item['icon']" size="4.5" />{{ $item['label'] }}
                     </a>
                 @else
-                    <x-layout.sidebar-collapsible :label="$item['label']" :section="$item['section']" :icon="$item['icon'] ?? null" :children="$item['children']" :route="$item['route'] ?? null" />
+                    <x-layout.sidebar-collapsible :label="$item['label']" :section="$item['section']" :icon="$item['icon'] ?? null" :children="$item['children']" :route="$item['route'] ?? null" :active="$item['active'] ?? false" :active-paths="$item['active_paths'] ?? []" />
                 @endif
                     @endforeach
                     </div>
@@ -38,7 +38,7 @@
             <div class="my-5 border-t border-border"></div>
             <p class="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-muted">System</p>
             @foreach ($systemGroups as $group)
-                <x-layout.sidebar-collapsible :label="$group['label']" :section="$group['section']" :icon="$group['icon']" :children="$group['children']" />
+                <x-layout.sidebar-collapsible :label="$group['label']" :section="$group['section']" :icon="$group['icon']" :children="$group['children']" :active="$group['active'] ?? false" :active-paths="$group['active_paths'] ?? []" />
             @endforeach
         @endif
     </div>

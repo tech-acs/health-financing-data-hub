@@ -35,6 +35,15 @@ function registerGhedProfile(User $administrator, array $overrides = []): GhedEx
     ], $overrides));
 }
 
+test('authorized administrators can open the GHED export profiles page', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/administration/ghed-export-profiles')
+        ->assertSuccessful()
+        ->assertSee('Versioned GHED profiles');
+});
+
 test('an administrator can register a safe questionnaire and retain its checksum', function () {
     Storage::fake('local');
     $administrator = User::factory()->administrator()->create();

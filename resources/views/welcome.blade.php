@@ -3,8 +3,8 @@
                     <div class="mx-auto grid max-w-7xl gap-12 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(420px,0.86fr)] lg:items-center lg:gap-16 lg:px-10 lg:py-28">
                         <div class="max-w-2xl">
                             <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">A governed data workspace</p>
-                            <h1 class="mt-5 max-w-2xl text-4xl font-semibold leading-[1.08] tracking-[-0.04em] text-foreground sm:text-6xl">Turn health financing data into evidence you can trust.</h1>
-                            <p class="mt-6 max-w-xl text-base leading-7 text-muted sm:text-lg">Connect existing financial and health systems to produce timely, granular, comparable SHA 2011 evidence without rebuilding the evidence base through ad hoc studies every few years.</p>
+                            <h1 class="mt-5 max-w-2xl text-3xl font-semibold leading-[1.08] tracking-[-0.04em] text-foreground sm:text-4xl">Turn health financing data into evidence you can trust.</h1>
+                            <p class="mt-6 max-w-xl text-sm leading-6 text-muted sm:text-base">Connect existing financial and health systems to produce timely, granular, comparable SHA 2011 evidence without rebuilding the evidence base through ad hoc studies every few years.</p>
                             <div class="mt-8 flex flex-wrap items-center gap-3">
                                 @auth
                                     <x-ui.button href="{{ route('dashboard') }}">Open the workspace <x-ui.icon name="arrow-right" size="4" /></x-ui.button>

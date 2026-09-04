@@ -94,17 +94,10 @@ new #[Layout('layouts.public')] class extends Component
             @page { margin: 1.25cm; }
         }
     </style>
-    <section class="mx-auto max-w-7xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
-        <div>
-            <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Last Mile / Analytics &amp; Publication</p>
-            <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 class="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">SHA Matrices</h1>
-                    <p class="mt-4 max-w-2xl text-lg leading-8 text-muted">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }} expenditure using the selected valuation basis from the governed release package.</p>
-                </div>
-                <div class="matrix-print-hidden flex flex-wrap gap-2"><x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth])" variant="secondary"><x-ui.icon name="download" size="4" /> Export Excel</x-ui.button><x-ui.button type="button" variant="secondary" x-on:click="window.print()"><x-ui.icon name="printer" size="4" /> Print</x-ui.button></div>
-            </div>
-        </div>
+    <section class="mx-auto max-w-7xl space-y-6 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
+        <x-layout.page-header title="SHA Matrices" :description="$this->grid->rowLabel.' by '.$this->grid->columnLabel.' expenditure using the selected valuation basis from the governed release package.'">
+            <x-slot name="actions"><div class="matrix-print-hidden flex flex-wrap gap-2"><x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth])" variant="secondary"><x-ui.icon name="download" size="4" /> Export Excel</x-ui.button><x-ui.button type="button" variant="secondary" x-on:click="window.print()"><x-ui.icon name="printer" size="4" /> Print</x-ui.button></div></x-slot>
+        </x-layout.page-header>
         <nav aria-label="Matrix views" class="flex flex-wrap gap-2 border-b border-border pb-4">
             @foreach (['hc_hp' => 'HC by HP', 'hp_hf' => 'HP by HF', 'hc_hf' => 'HC by HF', 'fs_hf' => 'FS by HF (scheme revenue)'] as $matrix => $label)
                 @if (app(\App\Services\PresentationModuleService::class)->matrixViews()[$matrix] ?? false)

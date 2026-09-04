@@ -1,7 +1,8 @@
 ## Important resources
 - The source of truth from which all the specs and plans was derived is the OKF: /home/nahom/Documents/Health-Financing-Wiki
 - The specs are here: /home/nahom/Documents/Health-Financing-Specs
-- The issues/tickets from which this app was developed are here: https://github.com/amestsantim/health-financing-wiki/issues
+- Historical issues/tickets from which the app was developed are here: https://github.com/amestsantim/health-financing-wiki/issues
+- Current work is tracked in this repository's GitHub Issues: https://github.com/tech-acs/health-financing-data-hub/issues
 
 ## Agent skills
 

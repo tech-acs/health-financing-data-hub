@@ -41,11 +41,11 @@ php artisan boost:install
 
 Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
 
-## Ethiopia Application Boundary
+## Application Boundary
 
-This repository currently exposes one country-scoped application instance:
+This repository currently exposes one generic country-scoped application instance:
 
-- Country scope: Ethiopia (`ETH`), instance `ethiopia`.
+- Current configuration: Ethiopia (`ETH`), instance `ethiopia`.
 - Operational health check: `GET /up`.
 - Product contract: `GET /api/v1/product-contract?country=ETH`.
 - Requests without a country scope or with a different country scope are rejected with `422 Unprocessable Entity`.
@@ -54,7 +54,7 @@ This repository currently exposes one country-scoped application instance:
 - Ethiopia administrators manage scoped roles through the Livewire Access control workspace; role changes and approval decisions are retained in `authorization_events`.
 - Approval workflows call the server-side approval service directly and block self-approval for source, mapping, review, and package work.
 
-The product contract reserves explicit seams for identity and governance, source ingestion and staging, canonical SHA 2011 data, analytics and publication, and scenario storage. These seams identify future ownership boundaries; they do not yet implement statistical processing, publication workflows, or simulator behavior.
+The application includes governed source ingestion, the Health Accounts Engine, analytics and publication workflows, and explicit future seams for external modeling. See `CONTEXT.md` for the domain language and boundaries.
 
 ## Contributing
 

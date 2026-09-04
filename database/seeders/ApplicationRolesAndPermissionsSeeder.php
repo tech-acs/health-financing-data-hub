@@ -2,9 +2,9 @@
 
 namespace Database\Seeders;
 
+use App\Models\Role;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 class ApplicationRolesAndPermissionsSeeder extends Seeder
@@ -16,6 +16,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
     {
         $administratorPermissions = [
             'manage roles',
+            'manage:roles',
             'view approval inbox',
             'view governance audit',
             'approve:source',
@@ -112,7 +113,12 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        Role::findOrCreate('administrator', 'web')->syncPermissions($administratorPermissions);
-        Role::findOrCreate('approver', 'web')->syncPermissions($approverPermissions);
+        $administrator = Role::findOrCreate('administrator', 'web');
+        $administrator->update(['description' => 'Full system administration and governed access management.']);
+        $administrator->syncPermissions($administratorPermissions);
+
+        $approver = Role::findOrCreate('approver', 'web');
+        $approver->update(['description' => 'Reviews and approves governed work using the permissions assigned to this role.']);
+        $approver->syncPermissions($approverPermissions);
     }
 }

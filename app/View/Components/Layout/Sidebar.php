@@ -128,9 +128,9 @@ class Sidebar extends Component
                 $this->child('Ingestion pipelines', 'administration.ingestion-pipelines', activeRoutes: ['administration.ingestion-pipelines', 'administration.ingestion-pipelines.create'], visible: Gate::allows('viewAny', SourceIngestionPipeline::class)),
             ]),
             $this->group('Access control', 'system-access', 'governance', [
-                $this->child('Roles', 'administration.roles', visible: Gate::allows('manage roles')),
-                $this->child('Role assignment', 'administration.roles.assign', visible: Gate::allows('manage roles')),
-                $this->child('Authorization & audit', 'administration.authorization', visible: Gate::allows('manage roles')),
+                $this->child('Roles', 'administration.roles', visible: Gate::allows('manage:roles')),
+                $this->child('Users', 'administration.users', visible: Gate::allows('manage:roles')),
+                $this->child('Authorization & audit', 'administration.authorization', visible: Gate::allows('manage:roles')),
             ]),
             $this->group('Presentation & dissemination', 'system-presentation', 'releases', [
                 $this->child('Module access', 'administration.presentation-modules', visible: $this->canManagePresentationModules),

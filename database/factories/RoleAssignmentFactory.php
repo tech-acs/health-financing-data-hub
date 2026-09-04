@@ -11,6 +11,13 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class RoleAssignmentFactory extends Factory
 {
+    public function configure(): static
+    {
+        return $this->afterCreating(function (RoleAssignment $assignment): void {
+            $assignment->user->assignRole($assignment->role);
+        });
+    }
+
     /**
      * Define the model's default state.
      *

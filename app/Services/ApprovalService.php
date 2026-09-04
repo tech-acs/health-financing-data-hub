@@ -142,7 +142,7 @@ class ApprovalService
             'approval_work_id' => $work->id,
             'country_code' => config('health_financing.instance.country_code'),
             'role' => $assignment?->role,
-            'actions' => $assignment?->actions,
+            'actions' => null,
             'effective_from' => $assignment?->effective_from,
             'effective_until' => $assignment?->effective_until,
             'reason' => $reason,

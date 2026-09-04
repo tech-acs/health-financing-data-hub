@@ -15,6 +15,7 @@ use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\CrossWalkAccumulatorService;
 use App\Services\CrossWalkService;
+use App\Services\RoleDefinitionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 
@@ -173,11 +174,16 @@ test('local mapping approvers may approve their own draft rule when explicitly e
 test('a package scoped approver cannot approve a mapping rule', function () {
     $reviewer = crossWalkReviewer();
     $packageApprover = User::factory()->create();
+    app(RoleDefinitionService::class)->create([
+        'name' => 'package-only-reviewer',
+        'permissions' => ['approve:package'],
+    ]);
     RoleAssignment::factory()->create([
         'user_id' => $packageApprover->id,
-        'actions' => ['approve:package'],
+        'role' => 'package-only-reviewer',
+        'actions' => [],
     ]);
-    $packageApprover->assignRole('approver');
+    $packageApprover->assignRole('package-only-reviewer');
     $rule = SourceMappingRule::factory()->create([
         'created_by_user_id' => $reviewer->id,
         'status' => SourceMappingRuleStatus::Draft,

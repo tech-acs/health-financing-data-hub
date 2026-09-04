@@ -246,7 +246,7 @@ test('source data and system submenus follow the ingestion lifecycle', function 
             'Source authorization grants',
             'Ingestion pipelines',
             'Access control',
-            'Role assignment',
+            'Users',
             'Authorization & audit',
         ])
         ->assertSee('aria-label="Toggle Sources submenu"', false)

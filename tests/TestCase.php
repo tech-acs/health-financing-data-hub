@@ -2,11 +2,11 @@
 
 namespace Tests;
 
-use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\TestSeeder;
 use Illuminate\Foundation\Testing\Attributes\Seeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
-#[Seeder(DatabaseSeeder::class)]
+#[Seeder(TestSeeder::class)]
 abstract class TestCase extends BaseTestCase
 {
     //

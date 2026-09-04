@@ -35,7 +35,17 @@ it('shows a user role assignments and current approval actions in access review'
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.authorization.index')
         ->set('reviewUserId', $approver->id)
-        ->assertSet('currentApproveActions', ['approve:package'])
+        ->assertSet('currentApproveActions', [
+            'approve:source',
+            'approve:grant',
+            'approve:mapping',
+            'approve:review',
+            'approve:package',
+            'approve:indicator',
+            'approve:reference',
+            'approve:disclosure',
+            'approve:report',
+        ])
         ->assertSee('Approver')
         ->assertSee('approve:package');
 });

@@ -27,7 +27,7 @@ class ReferenceInputSeeder extends Seeder
         }
 
         foreach ($this->referenceData() as $referenceData) {
-            ReferenceInput::query()->updateOrCreate(
+            ReferenceInput::query()->firstOrCreate(
                 [
                     'country_code' => $countryCode,
                     'series_key' => $referenceData['series_key'],

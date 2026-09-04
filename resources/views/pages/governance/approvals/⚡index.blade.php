@@ -143,7 +143,7 @@ new class extends Component
     <x-layout.page-header eyebrow="Governance" title="Approval inbox" description="Review governed work that is awaiting your action or track decisions connected to your work." />
 
     <div class="max-w-md"><x-data.search-input id="approval-search" wire:model.live.debounce.300ms="search" placeholder="Domain, action, or submitter" /></div>
-    <x-ui.panel title="Governance work" description="Approval authority comes from active, action-scoped assignments. Administrative access does not grant approval authority.">
+    <x-ui.panel title="Governance work" description="Approval authority comes from permissions carried by active roles. Administrative access does not grant approval authority unless the role permission is present.">
         <x-ui.tabs aria-label="Approval inbox views">
                 @foreach ([['awaiting', 'Awaiting my approval'], ['submitted', 'Submitted by me'], ['completed', 'Completed'], ['cancelled', 'Cancelled']] as [$key, $label])
                     <x-ui.tab :href="route('workspace.governance.approvals', ['approvalView' => $key, 'q' => $this->search])" wire:navigate :active="$view === $key">{{ $label }} <span class="text-xs font-normal text-muted">({{ $this->counts[$key] }})</span></x-ui.tab>

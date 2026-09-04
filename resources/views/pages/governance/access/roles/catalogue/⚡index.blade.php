@@ -1,11 +1,11 @@
 <?php
 
 use App\Services\RoleDefinitionService;
+use App\Models\Role;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 
 new class extends Component
 {
@@ -14,6 +14,8 @@ new class extends Component
     public ?int $roleId = null;
 
     public string $roleName = '';
+
+    public string $roleDescription = '';
 
     public array $selectedPermissions = [];
 
@@ -26,23 +28,35 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->modal = request()->query('modal');
+        $this->modal = match (request()->route()?->getName()) {
+            'administration.roles.create' => 'create',
+            'administration.roles.edit' => 'edit',
+            default => request()->query('modal'),
+        };
 
-        if ($this->modal === 'edit' && $role = Role::query()->find(request()->query('role'))) {
+        $routeRole = request()->route('role');
+        $roleId = $routeRole instanceof Role ? $routeRole->id : ($routeRole ?? request()->query('role'));
+
+        if ($this->modal === 'edit' && $roleId !== null && ($role = Role::query()->find($roleId)) === null) {
+            abort(404);
+        }
+
+        if ($this->modal === 'edit' && $role = Role::query()->find($roleId)) {
             $this->roleId = $role->id;
             $this->roleName = $role->name;
+            $this->roleDescription = $role->description ?? '';
             $this->selectedPermissions = $role->permissions->pluck('name')->all();
         }
     }
 
     public function openCreate(): void
     {
-        $this->redirectRoute('administration.roles', ['modal' => 'create']);
+        $this->redirectRoute('administration.roles.create');
     }
 
     public function openEdit(int $roleId): void
     {
-        $this->redirectRoute('administration.roles', ['modal' => 'edit', 'role' => $roleId]);
+        $this->redirectRoute('administration.roles.edit', ['role' => $roleId]);
     }
 
     public function createRole(): void
@@ -51,12 +65,14 @@ new class extends Component
 
         $validated = $this->validate([
             'roleName' => ['required', 'string', 'max:255', Rule::unique('roles', 'name')->where('guard_name', 'web')],
+            'roleDescription' => ['nullable', 'string', 'max:2000'],
             'selectedPermissions' => ['array'],
             'selectedPermissions.*' => ['string', Rule::exists('permissions', 'name')],
         ]);
 
         $this->roleDefinitionService->create([
             'name' => $validated['roleName'],
+            'description' => $validated['roleDescription'],
             'permissions' => $validated['selectedPermissions'],
         ]);
 
@@ -71,12 +87,14 @@ new class extends Component
 
         $validated = $this->validate([
             'roleName' => ['required', 'string', 'max:255', Rule::unique('roles', 'name')->ignore($role->id)->where('guard_name', 'web')],
+            'roleDescription' => ['nullable', 'string', 'max:2000'],
             'selectedPermissions' => ['array'],
             'selectedPermissions.*' => ['string', Rule::exists('permissions', 'name')],
         ]);
 
         $this->roleDefinitionService->update($role, [
             'name' => $validated['roleName'],
+            'description' => $validated['roleDescription'],
             'permissions' => $validated['selectedPermissions'],
         ]);
 
@@ -113,7 +131,18 @@ new class extends Component
     #[Computed]
     public function allPermissions()
     {
-        return Permission::query()->orderBy('name')->get();
+        return Permission::query()->with('roles')->orderBy('name')->get();
+    }
+
+    #[Computed]
+    public function permissionGroups()
+    {
+        return $this->allPermissions->groupBy(fn (Permission $permission): string => str($permission->name)->before(':')->headline());
+    }
+
+    public function permissionRisk(string $permission): string
+    {
+        return str_starts_with($permission, 'approve:') ? 'High impact' : 'Standard';
     }
 
     #[Computed]
@@ -143,7 +172,7 @@ new class extends Component
         $user = auth()->user();
 
         return $user?->hasRole('administrator') === true
-            && $user->hasPermissionTo('manage roles');
+            && $user->hasPermissionTo('manage:roles');
     }
 }
 
@@ -152,7 +181,7 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Access control']]" />
         <x-layout.page-header eyebrow="System" title="Access control" description="Manage application roles and the permissions they carry within this instance.">
-        <x-slot name="actions"><x-ui.button href="{{ route('administration.roles', ['modal' => 'create']) }}"><x-ui.icon name="plus" size="4" /> Add role</x-ui.button></x-slot>
+        <x-slot name="actions"><x-ui.button :href="route('administration.roles.create')"><x-ui.icon name="plus" size="4" /> Add role</x-ui.button></x-slot>
     </x-layout.page-header>
 
     @if (request()->query('created'))<x-ui.alert variant="success" title="Role created">The role is now available for assignment.</x-ui.alert>@endif
@@ -174,7 +203,7 @@ new class extends Component
                 <tbody class="divide-y divide-border">
                     @forelse ($this->roles as $role)
                         <tr wire:key="role-{{ $role->id }}">
-                            <td class="px-5 py-4 text-sm font-medium text-foreground">{{ str($role->name)->headline() }}</td>
+                            <td class="px-5 py-4"><div class="text-sm font-medium text-foreground">{{ str($role->name)->headline() }}</div><div class="mt-1 text-xs text-muted">{{ $role->description ?: 'No description provided' }}</div></td>
                             <td class="px-5 py-4">
                                 <div class="flex flex-wrap gap-1.5">
                                     @forelse ($role->permissions->sortBy('name') as $permission)
@@ -189,7 +218,7 @@ new class extends Component
                                     @if ($role->name !== 'administrator')
                                         <x-ui.button type="button" size="compact" variant="secondary" wire:click="openEdit({{ $role->id }})">Edit</x-ui.button>
                                     @endif
-                                    @if (! in_array($role->name, ['administrator', 'approver'], true))
+                                    @if ($role->name !== 'administrator')
                                         <x-ui.action-menu label="More actions for {{ $role->name }}">
                                             <button type="button" role="menuitem" wire:click="requestDelete({{ $role->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Delete</button>
                                         </x-ui.action-menu>
@@ -232,14 +261,22 @@ new class extends Component
         <x-ui.modal title="New role" description="Define an application role and the permissions it carries." :close-url="route('administration.roles')">
             <form wire:submit="createRole" class="space-y-4">
                 <x-ui.input id="new-role-name" label="Role name" wire:model="roleName" required />
+                <x-ui.textarea id="new-role-description" label="Description" wire:model="roleDescription" />
                 <fieldset>
                     <legend class="text-sm font-medium text-foreground">Permissions</legend>
                     <div class="mt-2 grid gap-1.5">
-                        @foreach ($this->allPermissions as $permission)
-                            <label class="inline-flex items-center gap-2 text-sm text-muted">
-                                <input type="checkbox" wire:model="selectedPermissions" value="{{ $permission->name }}" class="rounded border-border text-primary focus:ring-primary" />
-                                {{ $permission->name }}
-                            </label>
+                        @foreach ($this->permissionGroups as $group => $permissions)
+                            <div class="border-b border-border py-3 last:border-0">
+                                <h3 class="text-sm font-semibold text-foreground">{{ $group }}</h3>
+                                <div class="mt-2 grid gap-2 sm:grid-cols-2">
+                                    @foreach ($permissions as $permission)
+                                        <label class="inline-flex items-start gap-2 text-sm text-muted">
+                                            <input type="checkbox" wire:model="selectedPermissions" value="{{ $permission->name }}" class="mt-0.5 rounded border-border text-primary focus:ring-primary" />
+                                            <span><span class="block">{{ $permission->name }}</span><span class="text-xs text-muted">{{ $this->permissionRisk($permission->name) }}</span></span>
+                                        </label>
+                                    @endforeach
+                                </div>
+                            </div>
                         @endforeach
                     </div>
                 </fieldset>
@@ -255,14 +292,22 @@ new class extends Component
         <x-ui.modal title="Edit role" description="Update the role name and the permissions it carries." :close-url="route('administration.roles')">
             <form wire:submit="updateRole" class="space-y-4">
                 <x-ui.input id="edit-role-name" label="Role name" wire:model="roleName" required />
+                <x-ui.textarea id="edit-role-description" label="Description" wire:model="roleDescription" />
                 <fieldset>
                     <legend class="text-sm font-medium text-foreground">Permissions</legend>
                     <div class="mt-2 grid gap-1.5">
-                        @foreach ($this->allPermissions as $permission)
-                            <label class="inline-flex items-center gap-2 text-sm text-muted">
-                                <input type="checkbox" wire:model="selectedPermissions" value="{{ $permission->name }}" class="rounded border-border text-primary focus:ring-primary" />
-                                {{ $permission->name }}
-                            </label>
+                        @foreach ($this->permissionGroups as $group => $permissions)
+                            <div class="border-b border-border py-3 last:border-0">
+                                <h3 class="text-sm font-semibold text-foreground">{{ $group }}</h3>
+                                <div class="mt-2 grid gap-2 sm:grid-cols-2">
+                                    @foreach ($permissions as $permission)
+                                        <label class="inline-flex items-start gap-2 text-sm text-muted">
+                                            <input type="checkbox" wire:model="selectedPermissions" value="{{ $permission->name }}" class="mt-0.5 rounded border-border text-primary focus:ring-primary" />
+                                            <span><span class="block">{{ $permission->name }}</span><span class="text-xs text-muted">{{ $this->permissionRisk($permission->name) }}</span></span>
+                                        </label>
+                                    @endforeach
+                                </div>
+                            </div>
                         @endforeach
                     </div>
                 </fieldset>

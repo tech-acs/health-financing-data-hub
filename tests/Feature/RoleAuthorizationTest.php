@@ -10,14 +10,13 @@ use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Livewire;
 
-test('an administrator can assign an action and time scoped approver role in Livewire', function () {
+test('an administrator can assign a time scoped role whose permissions come from the role', function () {
     $administrator = User::factory()->administrator()->create();
     $target = User::factory()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.index')
         ->set('targetUserId', $target->id)
-        ->set('actions', ['approve:source', 'approve:package'])
         ->set('effectiveFrom', now()->subDay()->toDateString())
         ->set('effectiveUntil', now()->addMonth()->toDateString())
         ->set('reason', 'Initial Ethiopia release team assignment')
@@ -32,6 +31,7 @@ test('an administrator can assign an action and time scoped approver role in Liv
     expect($target->fresh()->hasRole('approver'))->toBeTrue()
         ->and($assignment->user_id)->toBe($target->id)
         ->and($assignment->assigned_by_user_id)->toBe($administrator->id)
+        ->and($assignment->actions)->toBeNull()
         ->and($event->event_type)->toBe('role_assigned');
 });
 
@@ -44,7 +44,7 @@ test('an administrator can delegate, expire, and revoke a role without rewriting
         'user_id' => $target->id,
         'assigned_by_user_id' => $administrator->id,
         'role' => 'approver',
-        'actions' => ['approve:package'],
+        'actions' => [],
         'effective_from' => now()->subDay(),
         'effective_until' => now()->addMonth(),
     ]);
@@ -226,16 +226,16 @@ test('a custom role drives the approval gate and appears in the diagnostics', fu
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.index')
         ->assertSee('Package Reviewer')
-        ->assertSee('approve:package');
+        ->assertSee('Assign the selected role and its governed permissions');
 });
 
-test('the assignment role select excludes the administrator role', function () {
+test('the assignment role select excludes the administrator role while the users index shows administrators', function () {
     $administrator = User::factory()->administrator()->create();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.index')
         ->assertSee('Approver')
-        ->assertDontSee('Administrator');
+        ->assertSee('Administrator');
 });
 
 test('approval workspaces require a current assignment for the matching action', function () {

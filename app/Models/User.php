@@ -95,9 +95,8 @@ class User extends Authenticatable
             })
             ->get()
             ->first(function (RoleAssignment $assignment) use ($action): bool {
-                $actions = $assignment->getAttribute('actions');
-
-                return is_array($actions) && in_array($action, $actions, true);
+                return $this->hasRole($assignment->role)
+                    && Role::findByName($assignment->role, 'web')->hasPermissionTo($action);
             });
     }
 }

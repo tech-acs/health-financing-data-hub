@@ -147,7 +147,7 @@ new class extends Component
             'country_owner_mismatch' => 'The work item owner is outside the configured country scope.',
             'action_work_mismatch' => 'The action does not match the work item type.',
             'self_approval' => 'The user cannot approve their own work item.',
-            'role_not_authorized' => 'The user has no active assignment covering this action.',
+            'role_not_authorized' => 'The user has no active role carrying this permission.',
             'self_approval_local' => 'Self-approval is enabled for this local gate.',
             default => 'No reason recorded.',
         };
@@ -179,7 +179,7 @@ new class extends Component
         $user = auth()->user();
 
         return $user?->hasRole('administrator') === true
-            && $user->hasPermissionTo('manage roles');
+            && $user->hasPermissionTo('manage:roles');
     }
 };
 ?>
@@ -188,7 +188,7 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Access control', 'url' => route('administration.roles')], ['label' => 'Authorization & audit']]" />
     <x-layout.page-header eyebrow="System" title="Authorization & audit" description="Review application roles, approval assignments, and authorization history." />
 
-    <x-ui.panel title="Access review" description="Inspect a user's role assignments and the approval actions they currently hold.">
+    <x-ui.panel title="Access review" description="Inspect a user's role assignments and the approval permissions currently carried by those roles.">
         <div class="max-w-sm">
             <x-ui.select id="review-user" label="User" wire:model.live="reviewUserId" required>
                 <option value="">Select a user…</option>
@@ -233,7 +233,7 @@ new class extends Component
                     @forelse ($this->currentApproveActions as $currentAction)
                         <x-ui.badge variant="success">{{ $currentAction }}</x-ui.badge>
                     @empty
-                        <span class="text-sm text-muted">No current approval actions.</span>
+                        <span class="text-sm text-muted">No current approval permissions.</span>
                     @endforelse
                 </div>
             </div>
@@ -304,7 +304,7 @@ new class extends Component
                             <td class="px-5 py-4 text-sm text-muted">{{ $this->eventReasonLabel($event) }}</td>
                         </tr>
                     @empty
-<x-data.empty-row :colspan="8" title="No authorization events recorded yet" description="Role and approval actions will appear here as immutable audit events." icon="governance" />
+<x-data.empty-row :colspan="8" title="No authorization events recorded yet" description="Role and approval decisions will appear here as immutable audit events." icon="governance" />
                     @endforelse
                 </tbody>
             </table>

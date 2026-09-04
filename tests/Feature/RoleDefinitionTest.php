@@ -1,10 +1,10 @@
 <?php
 
+use App\Models\Role;
 use App\Models\RoleAssignment;
 use App\Models\User;
 use App\Services\RoleDefinitionService;
 use Livewire\Livewire;
-use Spatie\Permission\Models\Role;
 
 it('lets an administrator create a role with permissions through Livewire', function () {
     $administrator = User::factory()->administrator()->create();
@@ -12,6 +12,7 @@ it('lets an administrator create a role with permissions through Livewire', func
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.catalogue')
         ->set('roleName', 'package-reviewer')
+        ->set('roleDescription', 'Reviews release packages.')
         ->set('selectedPermissions', ['approve:package', 'review release packages'])
         ->call('createRole')
         ->assertHasNoErrors()
@@ -20,6 +21,7 @@ it('lets an administrator create a role with permissions through Livewire', func
     $role = Role::query()->where('name', 'package-reviewer')->firstOrFail();
 
     expect($role->guard_name)->toBe('web')
+        ->and($role->description)->toBe('Reviews release packages.')
         ->and($role->permissions->pluck('name')->all())->toEqualCanonicalizing(['approve:package', 'review release packages']);
 });
 
@@ -73,17 +75,17 @@ it('blocks renaming the administrator role', function () {
         ->assertHasErrors('role');
 });
 
-it('blocks deleting system roles', function () {
+it('blocks deleting only the administrator role', function () {
     $administrator = User::factory()->administrator()->create();
-    $approver = Role::query()->where('name', 'approver')->firstOrFail();
+    $administratorRole = Role::query()->where('name', 'administrator')->firstOrFail();
 
     Livewire::actingAs($administrator)
         ->test('pages::governance.access.roles.catalogue')
-        ->set('deleteRoleId', $approver->id)
+        ->set('deleteRoleId', $administratorRole->id)
         ->call('deleteRole')
         ->assertHasErrors('role');
 
-    expect(Role::query()->where('name', 'approver')->exists())->toBeTrue();
+    expect(Role::query()->where('name', 'administrator')->exists())->toBeTrue();
 });
 
 it('blocks deleting a role that has role assignments', function () {

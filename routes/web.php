@@ -188,8 +188,16 @@ Route::middleware([
         ->can('viewAny', SimulatorRun::class)
         ->name('workspace.simulator.view');
 
+    Route::livewire('/administration/roles/create', 'pages::governance.access.roles.catalogue')
+        ->can('manage:roles')
+        ->name('administration.roles.create');
+
+    Route::livewire('/administration/roles/{role}/edit', 'pages::governance.access.roles.catalogue')
+        ->can('manage:roles')
+        ->name('administration.roles.edit');
+
     Route::livewire('/administration/roles', 'pages::governance.access.roles.catalogue')
-        ->can('manage roles')
+        ->can('manage:roles')
         ->name('administration.roles');
 
     Route::livewire('/administration/presentation-modules', 'pages::administration.presentation-modules.index')
@@ -213,11 +221,15 @@ Route::middleware([
         ->name('administration.sdmx-mapping-profiles');
 
     Route::livewire('/administration/roles/assign', 'pages::governance.access.roles.index')
-        ->can('manage roles')
+        ->can('manage:roles')
         ->name('administration.roles.assign');
 
+    Route::livewire('/administration/users', 'pages::governance.access.roles.index')
+        ->can('manage:roles')
+        ->name('administration.users');
+
     Route::livewire('/administration/authorization', 'pages::governance.access.authorization.index')
-        ->can('manage roles')
+        ->can('manage:roles')
         ->name('administration.authorization');
 
     Route::livewire('/administration/data-providers', 'pages::administration.data-providers.index')

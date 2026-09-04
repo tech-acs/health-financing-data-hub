@@ -10,10 +10,11 @@ use App\Models\SimulatorResult;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
-use Database\Seeders\DemoPresentationSeeder;
-use Database\Seeders\SourceIngestionPipelineSeeder;
+use Database\Seeders\SampleSeeder;
 
 test('normal database seeding does not create the development administrator', function () {
+    User::query()->where('email', 'admin@example.com')->delete();
+
     expect(User::query()->where('email', 'admin@example.com')->exists())->toBeFalse();
 
     $this->seed(DatabaseSeeder::class);
@@ -21,11 +22,19 @@ test('normal database seeding does not create the development administrator', fu
     expect(User::query()->where('email', 'admin@example.com')->exists())->toBeFalse();
 });
 
-test('source seeders create the researched Ethiopian catalogue and active executable pipelines', function () {
-    $administrator = User::factory()->administrator()->create();
+test('sample seeding creates the complete local demonstration dataset', function () {
+    $this->seed(SampleSeeder::class);
+    $this->seed(SampleSeeder::class);
 
-    $this->seed(SourceIngestionPipelineSeeder::class);
-    $this->seed(SourceIngestionPipelineSeeder::class);
+    expect(User::query()->where('email', 'admin@example.com')->exists())->toBeTrue()
+        ->and(DataSource::query()->count())->toBe(5)
+        ->and(StatisticalReleasePackage::query()->where('version', 'demo-release-2024-v1')->exists())->toBeTrue()
+        ->and(SimulatorResult::query()->exists())->toBeTrue();
+});
+
+test('source seeders create the researched Ethiopian catalogue and active executable pipelines', function () {
+    $this->seed(SampleSeeder::class);
+    $administrator = User::query()->where('email', 'admin@example.com')->firstOrFail();
 
     expect(DataSource::query()->pluck('code')->sort()->values()->all())
         ->toBe(['DHIS2', 'ESS', 'ETH_NHA', 'IBEX', 'IFMIS']);
@@ -38,8 +47,8 @@ test('source seeders create the researched Ethiopian catalogue and active execut
 });
 
 test('local seed data makes every presentation module and simulator feature viewable', function () {
-    $this->seed(DemoPresentationSeeder::class);
-    $this->seed(DemoPresentationSeeder::class);
+    $this->seed(SampleSeeder::class);
+    $this->seed(SampleSeeder::class);
 
     $packageId = StatisticalReleasePackage::query()->where('version', 'demo-release-2024-v1')->value('id');
 

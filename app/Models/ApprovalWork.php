@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Spatie\Permission\Models\Permission;
 
 class ApprovalWork extends Model
 {
@@ -42,21 +43,22 @@ class ApprovalWork extends Model
 
     public function scopeAwaitingFor(Builder $query, User $user): Builder
     {
-        $actions = $user->roleAssignments()
+        $roleNames = $user->roleAssignments()
             ->whereNull('revoked_at')
             ->where('effective_from', '<=', now())
             ->where(function (Builder $query): void {
                 $query->whereNull('effective_until')->orWhere('effective_until', '>=', now());
             })
-            ->get()
-            ->flatMap(function (RoleAssignment $assignment): array {
-                $actions = $assignment->getAttribute('actions');
-
-                return is_array($actions) ? $actions : [];
-            })
-            ->filter(fn (mixed $action): bool => is_string($action) && str_starts_with($action, 'approve:'))
+            ->pluck('role')
             ->unique()
-            ->values()
+            ->values();
+
+        $roleNames = $roleNames->intersect($user->getRoleNames())->values();
+
+        $actions = Permission::query()
+            ->whereHas('roles', fn ($query) => $query->whereIn('roles.name', $roleNames))
+            ->where('name', 'like', 'approve:%')
+            ->pluck('name')
             ->all();
 
         return $query

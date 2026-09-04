@@ -18,7 +18,7 @@ it('renders the governance approval inbox for an authorized approver', function 
         ->assertSee('Awaiting my approval');
 });
 
-it('shows only approval work matching the users active approval actions', function () {
+it('shows approval work matching permissions carried by the users active role', function () {
     $approver = User::factory()->create();
     $approver->assignRole('approver');
     RoleAssignment::factory()->create(['user_id' => $approver->id, 'actions' => ['approve:package']]);
@@ -45,7 +45,7 @@ it('shows only approval work matching the users active approval actions', functi
     Livewire::actingAs($approver)
         ->test('pages::governance.approvals.index')
         ->assertSee('release-awaiting')
-        ->assertDontSee('release-other-action');
+        ->assertSee('release-other-action');
 });
 
 it('does not expose the approval inbox to users without its permission', function () {

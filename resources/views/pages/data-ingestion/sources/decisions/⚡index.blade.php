@@ -236,7 +236,7 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'Data Ingestion'], ['label' => 'Sources', 'url' => route('workspace.sources.index')], ['label' => $view === 'index' ? 'Source-of-record decisions' : 'New source-of-record decision']]" />
     @if ($view === 'index')
         <x-layout.page-header eyebrow="Data Ingestion" title="Source-of-record decisions" description="Compare candidate sources by concept and period, select a source of record, and retain corroborating evidence.">
-            <x-slot name="actions"><x-ui.button href="{{ route('workspace.sources.decisions.create') }}"><x-ui.icon name="plus" size="4" /> Add decision</x-ui.button></x-slot>
+            <x-slot name="actions"><x-ui.button :href="route('workspace.sources.decisions.create')"><x-ui.icon name="plus" size="4" /> Add decision</x-ui.button></x-slot>
         </x-layout.page-header>
         @if ($message)<x-ui.alert variant="info" title="Decision workspace">{{ $message }}</x-ui.alert>@endif
         <x-ui.validation-summary />

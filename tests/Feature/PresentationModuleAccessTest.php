@@ -9,8 +9,8 @@ use Livewire\Livewire;
 test('presentation modules are enabled for guests by default', function () {
     $this->get('/policy-dashboard')
         ->assertSuccessful()
-        ->assertSee('Executive Policy Dashboard')
-        ->assertSee('Indicator Data Explorer');
+        ->assertSee('Policy Dashboard')
+        ->assertSee('Indicators');
 });
 
 test('an administrator can make a module authenticated and audit the change', function () {
@@ -25,7 +25,7 @@ test('an administrator can make a module authenticated and audit the change', fu
     expect(PresentationModuleSetting::query()->where('module', 'executive-policy-dashboard')->value('access_level'))->toBe(PresentationAccessLevel::Authenticated);
 
     auth()->logout();
-    $this->get('/')->assertDontSee('Executive Policy Dashboard');
+    $this->get('/')->assertDontSee('Policy Dashboard');
     $this->get('/policy-dashboard')->assertRedirectToRoute('login');
     $this->actingAs($administrator)->get('/policy-dashboard')->assertSuccessful();
 
@@ -68,6 +68,6 @@ test('disabled modules are hidden from the public navigation and return not foun
 
     expect(PresentationModuleSetting::query()->where('module', 'executive-policy-dashboard')->value('enabled'))->toBeFalse();
     auth()->logout();
-    $this->get('/')->assertDontSee('Executive Policy Dashboard');
+    $this->get('/')->assertDontSee('Policy Dashboard');
     $this->get('/policy-dashboard')->assertNotFound();
 });

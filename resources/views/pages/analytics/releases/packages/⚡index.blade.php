@@ -393,7 +393,7 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Publication'], ['label' => $view === 'create' ? 'Create release package' : 'Release packages']]" />
     <x-layout.page-header eyebrow="Analytics & Publication" title="Statistical release packages" description="Assemble immutable country-period packages from approved accounts, derived indicators, quality findings, and release governance.">
-        <x-slot name="actions"><x-ui.button href="{{ route('workspace.releases.create') }}"><x-ui.icon name="plus" size="4" /> Add package</x-ui.button></x-slot>
+        <x-slot name="actions">@if ($view === 'create')<x-ui.button :href="route('workspace.releases.view', ['releaseView' => 'catalogue'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to packages</x-ui.button>@else<x-ui.button :href="route('workspace.releases.create')"><x-ui.icon name="plus" size="4" /> Add package</x-ui.button>@endif</x-slot>
     </x-layout.page-header>
 
     @if ($message)

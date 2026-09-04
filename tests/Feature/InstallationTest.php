@@ -11,7 +11,10 @@ beforeEach(function (): void {
 });
 
 test('an uninstalled application exposes only the setup page', function () {
-    $this->get('/setup')->assertSuccessful()->assertSee('Set up this Data Hub');
+    $this->get('/setup')
+        ->assertSuccessful()
+        ->assertSee('Set up this Data Hub')
+        ->assertSee('class="flex justify-end border-t border-border pt-6"', false);
     $this->get('/dashboard')->assertRedirectToRoute('installation.create');
     $this->getJson('/api/v1/product-contract?country=ETH')->assertServiceUnavailable();
 });

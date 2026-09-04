@@ -151,12 +151,6 @@ new class extends Component
         <x-ui.alert variant="success" title="Simulator update">{{ $message }}</x-ui.alert>
     @endif
 
-    <div class="flex flex-wrap gap-2 border-b border-border pb-3" role="tablist" aria-label="Simulator views">
-        @foreach ([['baselines', 'Approved baselines'], ['runs', 'Scenario runs'], ['status', 'Run status'], ['results', 'Modeled results']] as [$key, $label])
-            <a href="{{ route('workspace.simulator.view', ['simulatorView' => $key]) }}" wire:navigate @class(['rounded-md px-3 py-2 text-sm font-medium', 'bg-primary-soft text-primary-strong' => $view === $key, 'text-muted hover:bg-surface-muted hover:text-foreground' => $view !== $key]) aria-current="{{ $view === $key ? 'page' : 'false' }}">{{ $label }}</a>
-        @endforeach
-    </div>
-
     @if ($view === 'baselines')
         <div class="grid gap-6 xl:grid-cols-[1fr_1.1fr]">
             <x-ui.panel title="Approved baselines" description="Only explicitly current approved packages can be used for new runs.">

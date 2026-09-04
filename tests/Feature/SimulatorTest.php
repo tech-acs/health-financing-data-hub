@@ -64,6 +64,16 @@ test('an authorized user queues a run with an immutable release baseline', funct
     Queue::assertPushed(ProcessSimulatorRun::class, fn (ProcessSimulatorRun $job): bool => $job->runId === $run->id);
 });
 
+test('simulator navigation is provided by the sidebar while status filters remain available', function () {
+    $user = simulatorUser();
+
+    $this->actingAs($user)
+        ->get('/workspace/simulator/runs')
+        ->assertSuccessful()
+        ->assertDontSee('aria-label="Simulator views"', false)
+        ->assertSee('aria-label="Simulator run status tabs"', false);
+});
+
 test('only an approved current Ethiopia package can be selected as a baseline', function () {
     $user = simulatorUser();
     $package = currentSimulatorBaseline(['status' => 'REVIEW', 'is_current' => false]);

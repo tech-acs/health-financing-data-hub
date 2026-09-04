@@ -102,7 +102,7 @@ class Sidebar extends Component
                 'label' => 'Simulator',
                 'items' => array_filter([
                     $this->item('Scenarios', 'workspace.simulator.index', 'simulator', 'simulator', [
-                        $this->child('Approved baselines', 'workspace.simulator.view', ['simulatorView' => 'baselines']),
+                        $this->child('Approved baselines', 'workspace.simulator.view', ['simulatorView' => 'baselines'], ['workspace.simulator.index', 'workspace.simulator.view']),
                         $this->child('Scenario runs', 'workspace.simulator.view', ['simulatorView' => 'runs'], ['workspace.simulator.view', 'workspace.simulator.runs.create']),
                         $this->child('Modeled results', 'workspace.simulator.view', ['simulatorView' => 'results']),
                     ], visible: Gate::allows('viewAny', SimulatorRun::class)),
@@ -125,7 +125,7 @@ class Sidebar extends Component
                 $this->child('Domain concepts', 'administration.domain-concepts', visible: Gate::allows('viewAny', DomainConcept::class)),
                 $this->child('Geographies', 'administration.geographies', visible: Gate::allows('viewAny', Geography::class)),
                 $this->child('Reporting periods', 'administration.reporting-periods', visible: Gate::allows('viewAny', ReportingPeriod::class)),
-                $this->child('Ingestion pipelines', 'administration.ingestion-pipelines', visible: Gate::allows('viewAny', SourceIngestionPipeline::class)),
+                $this->child('Ingestion pipelines', 'administration.ingestion-pipelines', activeRoutes: ['administration.ingestion-pipelines', 'administration.ingestion-pipelines.create'], visible: Gate::allows('viewAny', SourceIngestionPipeline::class)),
             ]),
             $this->group('Access control', 'system-access', 'governance', [
                 $this->child('Roles', 'administration.roles', visible: Gate::allows('manage roles')),

@@ -1,7 +1,7 @@
 <x-public-layout>
     <section class="mx-auto max-w-5xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
-        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'National Reports']]" />
-        <x-layout.page-header eyebrow="Analytics & Publication" title="National Reports" description="Immutable, release-stamped PDF reports generated from governed publication outputs.">
+        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Reports']]" />
+        <x-layout.page-header eyebrow="Analytics & Publication" title="Reports" description="Immutable, release-stamped PDF reports generated from governed publication outputs.">
             <x-slot name="actions">@can('generate national reports')<form method="POST" action="{{ route('presentation.reports.generate') }}">@csrf<x-ui.button type="submit"><x-ui.icon name="file" size="4" /> Generate report</x-ui.button></form>@endcan</x-slot>
         </x-layout.page-header>
         @php($reportReason = $evidence->reason ?? 'No eligible release is available.')

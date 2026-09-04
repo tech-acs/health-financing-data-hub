@@ -99,7 +99,7 @@ new #[Layout('layouts.public')] class extends Component
             <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Last Mile / Analytics &amp; Publication</p>
             <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <h1 class="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">Interactive Matrix Tables</h1>
+                    <h1 class="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">SHA Matrices</h1>
                     <p class="mt-4 max-w-2xl text-lg leading-8 text-muted">{{ $this->grid->rowLabel }} by {{ $this->grid->columnLabel }} expenditure using the selected valuation basis from the governed release package.</p>
                 </div>
                 <div class="matrix-print-hidden flex flex-wrap gap-2"><x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth])" variant="secondary"><x-ui.icon name="download" size="4" /> Export Excel</x-ui.button><x-ui.button type="button" variant="secondary" x-on:click="window.print()"><x-ui.icon name="printer" size="4" /> Print</x-ui.button></div>

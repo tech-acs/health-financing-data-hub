@@ -153,8 +153,8 @@ new #[Layout('layouts.public')] class extends Component
 
 <div>
     <section class="mx-auto max-w-7xl space-y-8 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
-        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Indicator Data Explorer']]" />
-        <x-layout.page-header eyebrow="Analytics & Publication" title="Indicator Data Explorer" description="Compare governed indicators across the periods and geographies available in the current release.">
+        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Indicators']]" />
+        <x-layout.page-header eyebrow="Analytics & Publication" title="Indicators" description="Compare governed indicators across the periods and geographies available in the current release.">
             <x-slot name="actions">@if ($this->result->available)<div class="flex flex-wrap gap-2"><x-ui.button variant="secondary" :href="route('presentation.explorer.export', array_merge(['format' => 'xlsx'], array_filter(['period' => $period, 'geography' => $geography, 'domain' => $domain, 'disease' => $disease, 'indicators' => $indicators])))"><x-ui.icon name="download" size="4" /> Excel</x-ui.button><x-ui.button variant="secondary" :href="route('presentation.explorer.export', array_filter(['period' => $period, 'geography' => $geography, 'domain' => $domain, 'disease' => $disease, 'indicators' => $indicators]))">CSV</x-ui.button><x-ui.button variant="secondary" :href="route('presentation.explorer.export', array_merge(['format' => 'json'], array_filter(['period' => $period, 'geography' => $geography, 'domain' => $domain, 'disease' => $disease, 'indicators' => $indicators])))">JSON</x-ui.button></div>@endif</x-slot>
         </x-layout.page-header>
         @php($explorerReason = $this->result->reason ?? 'No discoverable indicators are available for this audience.')

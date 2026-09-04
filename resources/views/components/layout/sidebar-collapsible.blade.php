@@ -52,7 +52,7 @@
                     ? $childIsActive($child)
                     : request()->routeIs($route ?? '') && request()->query('view', 'mapping-workspace') === str()->slug($childLabel);
             @endphp
-            <a href="{{ $childRoute }}" wire:navigate data-sidebar-link data-sidebar-active-paths="{{ json_encode($childActivePaths) }}" aria-current="false" class="sidebar-submenu-link block rounded px-3 py-1.5 text-xs transition-colors text-muted hover:bg-surface-muted hover:text-foreground">{{ $childLabel }}</a>
+            <a href="{{ $childRoute }}" wire:navigate data-sidebar-link data-sidebar-active-paths="{{ json_encode($childActivePaths) }}" aria-current="{{ $childActive ? 'page' : 'false' }}" @class(['sidebar-submenu-link block rounded px-3 py-1.5 text-xs transition-colors', 'sidebar-submenu-link-active bg-surface-muted font-semibold text-foreground' => $childActive, 'text-muted hover:bg-surface-muted hover:text-foreground' => ! $childActive])>{{ $childLabel }}</a>
         @endforeach
     </div>
 </div>

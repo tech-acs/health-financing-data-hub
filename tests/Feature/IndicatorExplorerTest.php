@@ -134,6 +134,6 @@ test('the explorer page and export preserve active query state', function () {
 });
 
 test('presentation matrix and explorer pages use the public layout for guests', function () {
-    $this->get('/matrices')->assertSuccessful()->assertSee('Interactive Matrix Tables');
-    $this->get('/data-explorer')->assertSuccessful()->assertSee('Indicator Data Explorer');
+    $this->get('/matrices')->assertSuccessful()->assertSee('SHA Matrices');
+    $this->get('/data-explorer')->assertSuccessful()->assertSee('Indicators');
 });

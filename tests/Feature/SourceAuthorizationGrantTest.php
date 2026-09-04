@@ -284,21 +284,33 @@ test('parent product menus stay expanded on nested create routes', function () {
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'statistical-accounts\') expanded = false"', false)
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
-        ->assertSee('aria-current="false"', false);
+        ->assertSee('aria-current="page"', false);
 
     $this->actingAs($administrator)
         ->get('/workspace/indicators/contracts/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'indicators\') expanded = false"', false)
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
-        ->assertSee('aria-current="false"', false);
+        ->assertSee('aria-current="page"', false);
 
     $this->actingAs($administrator)
         ->get('/workspace/simulator/runs/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'simulator\') expanded = false"', false)
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
-        ->assertSee('aria-current="false"', false);
+        ->assertSee('aria-current="page"', false);
+});
+
+test('base product routes highlight their default sidebar children', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/workspace/sources/cross-walks')
+        ->assertSee('aria-current="page"', false);
+
+    $this->actingAs($administrator)
+        ->get('/workspace/simulator')
+        ->assertSee('aria-current="page"', false);
 });
 
 test('data provider management is limited to its permission', function () {

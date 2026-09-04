@@ -68,7 +68,7 @@
                 </section>
             </div>
 
-            <div class="border-t border-border pt-6">
+            <div class="flex justify-end border-t border-border pt-6">
                 <x-ui.button class="w-full sm:w-auto sm:min-w-48" type="submit">
                     <span>Install Data Hub</span>
                     <x-ui.icon name="arrow-right" size="4" />

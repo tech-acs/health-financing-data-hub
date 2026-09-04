@@ -1,7 +1,7 @@
 <x-public-layout>
     <section class="mx-auto max-w-7xl space-y-6 px-5 py-12 sm:px-8 lg:px-10 lg:py-16">
-        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Executive Policy Dashboard']]" />
-        <x-layout.page-header eyebrow="Analytics & Publication" title="Executive Policy Dashboard" description="Release-stamped decision support for health financing policy conversations.">
+        <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Policy Dashboard']]" />
+        <x-layout.page-header eyebrow="Analytics & Publication" title="Policy Dashboard" description="Release-stamped decision support for health financing policy conversations.">
             <x-slot name="actions"><x-ui.button :href="route('presentation.policy-comparison')" variant="secondary">Compare periods and geographies</x-ui.button></x-slot>
         </x-layout.page-header>
         @php($dashboardReason = $dashboard->reason ?? 'The required governed outputs are unavailable.')

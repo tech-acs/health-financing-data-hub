@@ -23,10 +23,10 @@ class PresentationModuleService
     public function definitions(): array
     {
         return [
-            PresentationModule::ExecutivePolicyDashboard->value => ['label' => 'Executive Policy Dashboard', 'description' => 'A visual summary of released health financing evidence for policy decisions.', 'route' => 'presentation.dashboard', 'permission' => 'view executive policy dashboard'],
-            PresentationModule::MatrixTables->value => ['label' => 'Interactive Matrix Tables', 'description' => 'Auditable SHA 2011 cross-tabulations for technical review.', 'route' => 'presentation.matrices', 'permission' => 'view matrix tables'],
-            PresentationModule::IndicatorExplorer->value => ['label' => 'Indicator Data Explorer', 'description' => 'Explore released indicators across available periods and geographies.', 'route' => 'presentation.explorer', 'permission' => 'view indicator explorer'],
-            PresentationModule::NationalReports->value => ['label' => 'National Reports', 'description' => 'Publication-ready reports assembled from governed release evidence.', 'route' => 'presentation.reports', 'permission' => 'view national reports'],
+            PresentationModule::ExecutivePolicyDashboard->value => ['label' => 'Policy Dashboard', 'description' => 'A visual summary of released health financing evidence for policy decisions.', 'route' => 'presentation.dashboard', 'permission' => 'view executive policy dashboard'],
+            PresentationModule::MatrixTables->value => ['label' => 'SHA Matrices', 'description' => 'Auditable SHA 2011 cross-tabulations for technical review.', 'route' => 'presentation.matrices', 'permission' => 'view matrix tables'],
+            PresentationModule::IndicatorExplorer->value => ['label' => 'Indicators', 'description' => 'Explore released indicators across available periods and geographies.', 'route' => 'presentation.explorer', 'permission' => 'view indicator explorer'],
+            PresentationModule::NationalReports->value => ['label' => 'Reports', 'description' => 'Publication-ready reports assembled from governed release evidence.', 'route' => 'presentation.reports', 'permission' => 'view national reports'],
         ];
     }
 

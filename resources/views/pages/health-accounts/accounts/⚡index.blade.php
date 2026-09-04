@@ -312,7 +312,7 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'Health Accounts Engine'], ['label' => 'SHA'], ['label' => $breadcrumbLabels[$view] ?? 'Accounts']]" />
     @if ($view === 'create')
         <x-layout.page-header eyebrow="Health Accounts Engine" title="Assemble SHA account" description="Create a versioned national-by-default account from approved canonical SHA facts.">
-            <x-slot name="actions"><x-ui.button type="button" variant="secondary" wire:click="index">Back to accounts</x-ui.button></x-slot>
+            <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
         @if (empty($this->availablePeriods))
@@ -347,7 +347,7 @@ new class extends Component
         @endphp
         <x-layout.page-header eyebrow="Health Accounts Engine" :title="$page[0]" :description="$page[1]">
             @if ($view === 'sha-accounts')
-                <x-slot name="actions"><x-ui.button href="{{ route('workspace.sha.accounts.create') }}"><x-ui.icon name="plus" size="4" /> Add account</x-ui.button></x-slot>
+                <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.create')"><x-ui.icon name="plus" size="4" /> Add account</x-ui.button></x-slot>
             @endif
         </x-layout.page-header>
 
@@ -375,7 +375,6 @@ new class extends Component
             </x-ui.panel>
         @elseif ($view === 'account-releases')
             <x-ui.panel title="Release-ready SHA accounts" description="Approved accounts are eligible for selection in a statistical release package; package governance remains in Analytics & Publication.">
-                <div class="mb-4 flex justify-end"><x-ui.button :href="route('workspace.releases.create')" variant="secondary" size="sm">Prepare release package</x-ui.button></div>
                 <div class="space-y-3">@forelse ($this->releaseAccounts as $account)<article wire:key="release-account-{{ $account->id }}" class="rounded-md border border-border p-4"><div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="text-sm font-semibold text-foreground">{{ $account->period }} · {{ $account->geography }} · {{ $account->version }}</h2><p class="mt-1 text-xs text-muted">{{ $account->account_id }} · Method {{ $account->method_version }}</p></div><x-ui.badge variant="success">APPROVED</x-ui.badge></div><div class="mt-3 grid gap-3 text-xs sm:grid-cols-3"><div><dt class="text-muted">Rows</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->rows->count() }}</dd></div><div><dt class="text-muted">Reconciliation</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->reconciliationChecks->last()?->status->value ?? 'Not run' }}</dd></div><div><dt class="text-muted">Adjustments</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->balancingAdjustments->count() }}</dd></div></div></article>@empty<x-ui.empty-state title="No approved accounts ready for release" description="Approve a SHA account before selecting it in a statistical release package." icon="accounts" />@endforelse</div>
             </x-ui.panel>
         @else

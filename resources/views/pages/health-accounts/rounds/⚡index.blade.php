@@ -129,7 +129,7 @@ new class extends Component
 
     @if ($message)<x-ui.alert class="mb-6" variant="success">{{ $message }}</x-ui.alert>@endif
 
-    <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+    <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <x-ui.panel :title="$editingRoundId ? 'Edit round metadata' : 'Open a round'" :description="$editingRoundId ? 'Metadata is editable until the round is closed or its first SHA account is assembled.' : 'Multiple rounds may stay open for the same reporting period.'">
             <form wire:submit="createRound" class="space-y-4">
                 <x-ui.input wire:model="name" label="Round name" required placeholder="Official FY 2024/25 estimate" />

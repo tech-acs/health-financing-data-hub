@@ -499,7 +499,7 @@ test('new cross-walk rule page keeps Rules highlighted', function () {
         ->assertSee('Rules workspace')
         ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], false).'" wire:navigate', false)
         ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
-        ->assertSee('aria-current="false"', false);
+        ->assertSee('aria-current="page"', false);
 });
 
 test('the accumulator derives source context from the selected staged dataset', function () {

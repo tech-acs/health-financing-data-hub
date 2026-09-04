@@ -553,7 +553,7 @@ new class extends Component
             $currencyPlaces = config('health_financing.display.currency_decimal_places', 2);
             $decimalPlaces = config('health_financing.display.decimal_places', 3);
         @endphp
-        <x-layout.page-header eyebrow="Health Accounts Engine" title="Map a staged dataset" description="Work through each source line and allocate it to verified ICHA categories."><x-slot name="actions"><x-ui.button :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-right" size="4" class="rotate-180" /> Rules workspace</x-ui.button></x-slot></x-layout.page-header>
+        <x-layout.page-header eyebrow="Health Accounts Engine" title="Map a staged dataset" description="Work through each source line and allocate it to verified ICHA categories."><x-slot name="actions"><x-ui.button :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Rules workspace</x-ui.button></x-slot></x-layout.page-header>
 
         <x-ui.panel title="Choose a staged dataset" description="Progress is tracked against one immutable dataset. Existing draft and approved rules are included when they apply to its reporting period.">
             <x-ui.select id="accumulator-source" label="Staged dataset" wire:model.live="stagedSourceId">
@@ -714,7 +714,7 @@ new class extends Component
         @endphp
         <x-layout.page-header eyebrow="Health Accounts Engine" :title="$page[0]" :description="$page[1]">
             @if ($view === 'rules')
-                <x-slot name="actions"><x-ui.button href="{{ route('workspace.sources.crosswalks.create') }}"><x-ui.icon name="plus" size="4" /> Add cross-walk rule</x-ui.button></x-slot>
+                <x-slot name="actions"><x-ui.button :href="route('workspace.sources.crosswalks.create')"><x-ui.icon name="plus" size="4" /> Add cross-walk rule</x-ui.button></x-slot>
             @endif
         </x-layout.page-header>
         @if ($message)<x-ui.alert variant="info" title="Cross-walk workspace">{{ $message }}@if (str_contains($message, 'Canonical SHA fact'))<span class="mt-2 block"><a href="{{ route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'mapped']) }}" wire:navigate class="font-semibold underline">View mapping history</a></span>@endif</x-ui.alert>@endif

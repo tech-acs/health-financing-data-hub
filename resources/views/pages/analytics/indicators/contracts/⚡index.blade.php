@@ -426,10 +426,12 @@ new class extends Component
     <x-layout.breadcrumbs :items="[['label' => 'Analytics & Publication'], ['label' => 'Indicators'], ['label' => $header[0]]]" />
     <x-layout.page-header eyebrow="Analytics & Publication" :title="$header[0]" :description="$header[1]">
         <x-slot name="actions">
-            @if ($view === 'contracts')
-                <x-ui.button href="{{ route('workspace.analytics.indicators.contracts.create') }}"><x-ui.icon name="plus" size="4" /> Add contract</x-ui.button>
+            @if (in_array($view, ['create-contract', 'create-reference'], true))
+                <x-ui.button :href="route('workspace.analytics.indicators.view', ['indicatorView' => 'contracts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to indicators</x-ui.button>
+            @elseif ($view === 'contracts')
+                <x-ui.button :href="route('workspace.analytics.indicators.contracts.create')"><x-ui.icon name="plus" size="4" /> Add contract</x-ui.button>
             @elseif ($view === 'reference-inputs')
-                <x-ui.button href="{{ route('workspace.analytics.indicators.references.create') }}"><x-ui.icon name="plus" size="4" /> Add reference</x-ui.button>
+                <x-ui.button :href="route('workspace.analytics.indicators.references.create')"><x-ui.icon name="plus" size="4" /> Add reference</x-ui.button>
             @endif
         </x-slot>
     </x-layout.page-header>

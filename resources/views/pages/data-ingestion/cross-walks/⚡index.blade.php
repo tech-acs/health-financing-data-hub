@@ -6,7 +6,6 @@ use App\Enums\SourceMappingRuleStatus;
 use App\Enums\SourceRowStatus;
 use App\Enums\ExpenditureType;
 use App\Models\CanonicalShaFact;
-use App\Models\AccountingRound;
 use App\Models\IchaClassification;
 use App\Models\IchaCode;
 use App\Models\SourceMappingRule;
@@ -14,7 +13,6 @@ use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Services\CrossWalkService;
 use App\Services\CrossWalkAccumulatorService;
-use App\Services\AccountingRoundService;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
@@ -30,9 +28,6 @@ new class extends Component
     #[Url(as: 'tab', except: 'mapped')]
     public string $mappingsTab = 'mapped';
 
-    #[Url(as: 'round', except: '')]
-    public string $round = '';
-
     public string $sourceSystem = '';
 
     public string $sourceLabel = '';
@@ -42,6 +37,9 @@ new class extends Component
     public string $ichaDimensionKey = '';
 
     public string $ichaDimensionValue = '';
+
+    /** @var array<string, string> */
+    public array $ichaDimensions = ['HC' => '', 'HP' => '', 'HF' => '', 'FS' => ''];
 
     public string $expenditureType = 'CURRENT';
 
@@ -65,13 +63,13 @@ new class extends Component
 
     public ?int $selectedRuleId = null;
 
+    public ?int $editingRuleId = null;
+
     public string $ruleSearch = '';
 
     private CrossWalkService $crossWalkService;
 
     private CrossWalkAccumulatorService $accumulatorService;
-
-    private AccountingRoundService $roundService;
 
     public function mount(): void
     {
@@ -84,22 +82,10 @@ new class extends Component
         $this->view = in_array($requestedView, ['mapping-workspace', 'rules', 'mapping-history'], true) ? $requestedView : 'mapping-workspace';
     }
 
-    public function boot(CrossWalkService $crossWalkService, CrossWalkAccumulatorService $accumulatorService, AccountingRoundService $roundService): void
+    public function boot(CrossWalkService $crossWalkService, CrossWalkAccumulatorService $accumulatorService): void
     {
         $this->crossWalkService = $crossWalkService;
         $this->accumulatorService = $accumulatorService;
-        $this->roundService = $roundService;
-    }
-
-    public function selectFactForRound(int $factId): void
-    {
-        if ($this->round === '') {
-            throw ValidationException::withMessages(['round' => 'Select an accounting round before selecting facts.']);
-        }
-        $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round);
-        $fact = CanonicalShaFact::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($factId);
-        $this->roundService->selectFact(auth()->user(), $round, $fact);
-        $this->message = 'Canonical fact selected for the accounting round.';
     }
 
     public function create(): void
@@ -141,7 +127,7 @@ new class extends Component
                 'source_system' => (string) ($source->dataSource?->code ?? $source->submission?->source_system),
                 'source_label' => $item['source_label'],
                 'source_code' => $item['source_code'],
-                'icha_dimensions' => [$this->ichaDimensionKey => $this->ichaDimensionValue],
+                'icha_dimensions' => collect($this->ichaDimensions)->filter()->all() ?: [$this->ichaDimensionKey => $this->ichaDimensionValue],
                 'expenditure_type' => $this->expenditureType,
                 'split_ratio' => $this->splitRatio,
                 'split_basis' => $this->splitBasis,
@@ -197,6 +183,11 @@ new class extends Component
         $this->ichaDimensionValue = '';
     }
 
+    public function updatedIchaDimensions(): void
+    {
+        $this->resetValidation('ichaDimensions');
+    }
+
     public function updatedSourceSystem(): void
     {
         $this->sourceLabel = '';
@@ -213,6 +204,51 @@ new class extends Component
         $rule = SourceMappingRule::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($ruleId);
         $this->crossWalkService->approveRule($rule, auth()->user());
         $this->message = 'Cross-walk rule approved.';
+    }
+
+    public function editRule(int $ruleId): void
+    {
+        $rule = SourceMappingRule::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->findOrFail($ruleId);
+        $this->authorize('update', $rule);
+        abort_unless($rule->getRawOriginal('status') === SourceMappingRuleStatus::Draft->value, 422, 'Only draft mapping rules can be edited.');
+
+        $this->editingRuleId = $rule->id;
+        $this->ichaDimensions = array_replace(['HC' => '', 'HP' => '', 'HF' => '', 'FS' => ''], $rule->icha_dimensions ?? []);
+        $this->expenditureType = $rule->expenditure_type->value;
+        $this->splitRatio = (string) $rule->split_ratio;
+        $this->splitBasis = (string) ($rule->split_basis ?? '');
+        $this->effectiveFrom = $rule->effective_from?->toDateString();
+        $this->effectiveUntil = $rule->effective_until?->toDateString();
+        $this->message = null;
+        $this->resetValidation();
+    }
+
+    public function saveRule(): void
+    {
+        $rule = SourceMappingRule::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->findOrFail($this->editingRuleId);
+
+        $this->crossWalkService->updateDraftRule($rule, auth()->user(), [
+            'icha_dimensions' => $this->ichaDimensions,
+            'expenditure_type' => $this->expenditureType,
+            'split_ratio' => $this->splitRatio,
+            'split_basis' => $this->splitBasis,
+            'effective_from' => $this->effectiveFrom,
+            'effective_until' => $this->effectiveUntil,
+        ]);
+
+        $this->editingRuleId = null;
+        $this->resetValidation();
+        $this->message = 'Draft cross-walk rule updated.';
+    }
+
+    public function cancelEditRule(): void
+    {
+        $this->editingRuleId = null;
+        $this->resetValidation();
     }
 
     public function retireRule(int $ruleId): void
@@ -441,6 +477,18 @@ new class extends Component
     }
 
     #[Computed]
+    public function ichaCodesByDimension(): array
+    {
+        return collect(['HC', 'HP', 'HF', 'FS'])->mapWithKeys(fn (string $dimension): array => [
+            $dimension => IchaCode::query()
+                ->whereHas('classification', fn ($query) => $query->where('dimension', $dimension)->where('version', 'SHA-2011'))
+                ->select(['code', 'title'])
+                ->orderBy('code')
+                ->get(),
+        ])->all();
+    }
+
+    #[Computed]
     public function ichaCodeTitles(): array
     {
         return IchaCode::query()
@@ -469,7 +517,7 @@ new class extends Component
 
     private function resetForm(): void
     {
-        $this->reset('sourceSystem', 'sourceLabel', 'sourceCode', 'ichaDimensionKey', 'ichaDimensionValue', 'expenditureType', 'splitRatio', 'splitBasis', 'effectiveFrom', 'effectiveUntil', 'selectedRowId', 'selectedRuleId', 'ruleSearch', 'stagedSourceId', 'currentItemIndex');
+        $this->reset('sourceSystem', 'sourceLabel', 'sourceCode', 'ichaDimensionKey', 'ichaDimensionValue', 'ichaDimensions', 'expenditureType', 'splitRatio', 'splitBasis', 'effectiveFrom', 'effectiveUntil', 'selectedRowId', 'selectedRuleId', 'editingRuleId', 'ruleSearch', 'stagedSourceId', 'currentItemIndex');
         $this->expenditureType = ExpenditureType::Current->value;
         $this->splitRatio = '1';
         $this->allocationError = null;
@@ -516,6 +564,7 @@ new class extends Component
     {
         $this->ichaDimensionKey = '';
         $this->ichaDimensionValue = '';
+        $this->ichaDimensions = ['HC' => '', 'HP' => '', 'HF' => '', 'FS' => ''];
         $this->splitRatio = '1';
         $this->splitBasis = '';
         $this->effectiveFrom = null;
@@ -559,7 +608,7 @@ new class extends Component
             <x-ui.select id="accumulator-source" label="Staged dataset" wire:model.live="stagedSourceId">
                 <option value="">Select a staged dataset</option>
                 @foreach ($this->mappingDatasets as $dataset)
-                        <option value="{{ $dataset->id }}">{{ $dataset->dataSource?->name ?? 'Unlinked source system' }} · {{ $dataset->submission?->source_name ?? $dataset->original_filename ?? 'Staged dataset' }} · {{ $dataset->submission?->period }}</option>
+                        <option value="{{ $dataset->id }}">{{ $dataset->displayLabel() }} · {{ $dataset->submission?->period }} · {{ str($dataset->submission?->geography ?? '')->headline() }}</option>
                 @endforeach
             </x-ui.select>
         </x-ui.panel>
@@ -653,13 +702,14 @@ new class extends Component
                                             <option value="{{ $type->value }}">{{ str($type->value)->lower()->headline() }}</option>
                                         @endforeach
                                     </x-ui.select>
-                                    <x-ui.select label="ICHA dimension" wire:model.live="ichaDimensionKey" required>
-                                        <option value="">Select an ICHA dimension</option>
-                                        @foreach ($this->ichaClassifications as $classification)
-                                            <option value="{{ $classification->dimension }}">{{ $classification->dimension }} · {{ $classification->title }}{{ $classification->isVerified() ? '' : ' · provisional' }}</option>
-                                        @endforeach
-                                    </x-ui.select>
-                                    <x-data.icha-code-select wire:key="accumulator-icha-code-{{ $currentItemIndex }}-{{ $ichaDimensionKey }}" label="ICHA code" model="ichaDimensionValue" :codes="$this->ichaCodes" :value="$ichaDimensionValue" :disabled="($this->ichaClassifications->firstWhere('dimension', $ichaDimensionKey)?->isVerified() ?? false) === false" />
+                                    @foreach (['HC' => 'Health care function', 'HP' => 'Health care provider', 'HF' => 'Financing scheme', 'FS' => 'Source of funding'] as $dimension => $label)
+                                        <x-ui.select wire:key="accumulator-icha-{{ $currentItemIndex }}-{{ $dimension }}" label="{{ $dimension }}: {{ $label }}" wire:model="ichaDimensions.{{ $dimension }}" required>
+                                            <option value="">Select code</option>
+                                            @foreach ($this->ichaCodesByDimension[$dimension] as $code)
+                                                <option value="{{ $code->code }}">{{ $code->code }} · {{ $code->title }}</option>
+                                            @endforeach
+                                        </x-ui.select>
+                                    @endforeach
                                 </div>
                                 <div class="grid gap-4 md:grid-cols-3">
                                     <x-ui.input label="Split ratio" hint="Share of this source line assigned to the selected category." type="number" min="0.0001" max="{{ $currentItem['remaining'] }}" step="0.0001" wire:model="splitRatio" required />
@@ -739,6 +789,47 @@ new class extends Component
         @endif
 
         @if ($view === 'rules')
+            @if ($editingRuleId)
+                <x-ui.modal size="3xl" title="Edit draft cross-walk rule" description="Correct the ICHA allocation before approval. Source system, source code, and source label remain tied to the staged source line." close-action="cancelEditRule">
+                    @php($editingRule = $this->rules->firstWhere('id', $editingRuleId))
+                    @if ($editingRule)
+                        <div class="grid gap-4 rounded-md border border-border bg-surface-muted p-4 text-sm sm:grid-cols-3">
+                            <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Source system</p><p class="mt-1 font-semibold text-foreground">{{ $editingRule->source_system }}</p></div>
+                            <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Source code</p><p class="mt-1 font-mono font-semibold text-foreground">{{ $editingRule->source_code ?? 'All codes' }}</p></div>
+                            <div><p class="text-xs font-semibold uppercase tracking-wider text-muted">Source label</p><p class="mt-1 font-semibold text-foreground">{{ $editingRule->source_label }}</p></div>
+                        </div>
+                        <form wire:submit="saveRule" class="mt-5 space-y-5">
+                            <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                                @foreach (['HC' => 'Health care function', 'HP' => 'Health care provider', 'HF' => 'Financing scheme', 'FS' => 'Source of funding'] as $dimension => $label)
+                                    <x-ui.select wire:key="edit-rule-{{ $editingRuleId }}-{{ $dimension }}" label="{{ $dimension }}: {{ $label }}" wire:model="ichaDimensions.{{ $dimension }}" required>
+                                        <option value="">Select code</option>
+                                        @foreach ($this->ichaCodesByDimension[$dimension] as $code)
+                                            <option value="{{ $code->code }}">{{ $code->code }} · {{ $code->title }}</option>
+                                        @endforeach
+                                    </x-ui.select>
+                                @endforeach
+                            </div>
+                            <div class="grid gap-4 md:grid-cols-3">
+                                <x-ui.select label="Expenditure type" wire:model="expenditureType" required>
+                                    @foreach (ExpenditureType::cases() as $type)
+                                        <option value="{{ $type->value }}">{{ str($type->value)->lower()->headline() }}</option>
+                                    @endforeach
+                                </x-ui.select>
+                                <x-ui.input label="Split ratio" type="number" min="0.0001" max="1" step="0.0001" wire:model="splitRatio" required />
+                                <x-ui.input label="Split basis" wire:model="splitBasis" />
+                            </div>
+                            <div class="grid gap-4 md:grid-cols-2">
+                                <x-ui.input label="Effective from" type="date" wire:model="effectiveFrom" />
+                                <x-ui.input label="Effective until" type="date" wire:model="effectiveUntil" />
+                            </div>
+                            <div class="flex flex-wrap justify-end gap-3 border-t border-border pt-5">
+                                <x-ui.button type="button" variant="secondary" wire:click="cancelEditRule">Cancel</x-ui.button>
+                                <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveRule"><span wire:loading.remove wire:target="saveRule">Save draft rule</span><span wire:loading wire:target="saveRule">Saving...</span></x-ui.button>
+                            </div>
+                        </form>
+                    @endif
+                </x-ui.modal>
+            @endif
             <x-ui.panel title="Cross-walk rules" description="Approve, retire, and time-bound source-to-ICHA mapping rules.">
                 @php($ruleTabs = [['DRAFT', 'Draft', $this->summary['draft_rules']], ['APPROVED', 'Approved', $this->summary['approved_rules']], ['RETIRED', 'Retired', $this->summary['retired_rules']]])
                 <x-ui.tabs aria-label="Rule status tabs">
@@ -746,7 +837,7 @@ new class extends Component
                         <x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules', 'status' => $status])" wire:navigate :active="$this->ruleStatusFilter === $status" id="rules-tab-{{ strtolower($status) }}" aria-controls="rules-panel-{{ strtolower($status) }}">{{ $label }} <span class="text-xs font-normal text-muted">({{ $count }})</span></x-ui.tab>
                     @endforeach
                 </x-ui.tabs>
-                <div id="rules-panel-{{ strtolower($this->ruleStatusFilter) }}" role="tabpanel" aria-labelledby="rules-tab-{{ strtolower($this->ruleStatusFilter) }}" class="mt-4 space-y-3">@forelse ($this->rules->filter(fn ($rule): bool => $rule->status->value === $this->ruleStatusFilter) as $rule)<article wire:key="rule-{{ $rule->id }}" class="rounded-md border border-border p-4"><div class="flex justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wider text-primary">{{ $rule->dataSource?->name ?? 'Unlinked data source' }}</p><p class="mt-1 text-sm font-semibold text-foreground">{{ $rule->source_system }}{{ $rule->source_code ? ' · '.$rule->source_code : '' }} · {{ $rule->source_label }}</p><p class="mt-1 text-xs text-muted">{{ $rule->dataSource?->provider?->name ?? 'Provider not recorded' }} · {{ $this->formatDimensions($rule->icha_dimensions) }} · v{{ $rule->version }}</p></div><x-ui.badge variant="info">{{ $rule->status->value }}</x-ui.badge></div><p class="mt-2 text-xs text-muted">Split ratio {{ Number::format((float) $rule->split_ratio, precision: $decimalPlaces) }}{{ $rule->split_basis ? ' · '.$rule->split_basis : '' }} · {{ $rule->canonical_facts_count }} fact(s)</p><div class="mt-3">@if ($rule->status->value === 'DRAFT')<x-ui.button type="button" size="sm" variant="primary" wire:click="approveRule({{ $rule->id }})" wire:loading.attr="disabled" wire:target="approveRule({{ $rule->id }})"><span wire:loading.remove wire:target="approveRule({{ $rule->id }})">Approve</span><span wire:loading wire:target="approveRule({{ $rule->id }})">Approving...</span></x-ui.button>@elseif ($rule->status->value === 'APPROVED')<x-ui.button type="button" size="sm" variant="danger" wire:click="retireRule({{ $rule->id }})" wire:loading.attr="disabled" wire:target="retireRule({{ $rule->id }})"><span wire:loading.remove wire:target="retireRule({{ $rule->id }})">Retire</span><span wire:loading wire:target="retireRule({{ $rule->id }})">Retiring...</span></x-ui.button>@endif</div></article>@empty<x-ui.empty-state title="No {{ str($this->ruleStatusFilter)->lower() }} cross-walk rules" description="No rules match the selected status." icon="crosswalks" />@endforelse</div>
+                <div id="rules-panel-{{ strtolower($this->ruleStatusFilter) }}" role="tabpanel" aria-labelledby="rules-tab-{{ strtolower($this->ruleStatusFilter) }}" class="mt-4 space-y-3">@forelse ($this->rules->filter(fn ($rule): bool => $rule->status->value === $this->ruleStatusFilter) as $rule)<article wire:key="rule-{{ $rule->id }}" class="rounded-md border border-border p-4"><div class="flex justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wider text-primary">{{ $rule->dataSource?->name ?? 'Unlinked data source' }}</p><p class="mt-1 text-sm font-semibold text-foreground">{{ $rule->source_system }}{{ $rule->source_code ? ' · '.$rule->source_code : '' }} · {{ $rule->source_label }}</p><p class="mt-1 text-xs text-muted">{{ $rule->dataSource?->provider?->name ?? 'Provider not recorded' }} · {{ $this->formatDimensions($rule->icha_dimensions) }} · v{{ $rule->version }}</p></div><div class="shrink-0"><x-ui.badge variant="info" class="min-w-20 justify-center">{{ str($rule->status->value)->lower()->headline() }}</x-ui.badge></div></div><p class="mt-2 text-xs text-muted">Split ratio {{ Number::format((float) $rule->split_ratio, precision: $decimalPlaces) }}{{ $rule->split_basis ? ' · '.$rule->split_basis : '' }} · {{ $rule->canonical_facts_count }} fact(s)</p><div class="mt-3 flex flex-wrap gap-2">@if ($rule->status->value === 'DRAFT')<x-ui.button type="button" size="sm" variant="info" wire:click="editRule({{ $rule->id }})">Edit</x-ui.button><x-ui.button type="button" size="sm" variant="primary" wire:click="approveRule({{ $rule->id }})" wire:loading.attr="disabled" wire:target="approveRule({{ $rule->id }})"><span wire:loading.remove wire:target="approveRule({{ $rule->id }})">Approve</span><span wire:loading wire:target="approveRule({{ $rule->id }})">Approving...</span></x-ui.button>@elseif ($rule->status->value === 'APPROVED')<x-ui.button type="button" size="sm" variant="danger" wire:click="retireRule({{ $rule->id }})" wire:loading.attr="disabled" wire:target="retireRule({{ $rule->id }})"><span wire:loading.remove wire:target="retireRule({{ $rule->id }})">Retire</span><span wire:loading wire:target="retireRule({{ $rule->id }})">Retiring...</span></x-ui.button>@endif</div></article>@empty<x-ui.empty-state title="No {{ str($this->ruleStatusFilter)->lower() }} cross-walk rules" description="No rules match the selected status." icon="crosswalks" />@endforelse</div>
             </x-ui.panel>
         @endif
 
@@ -764,20 +855,6 @@ new class extends Component
         @endif
 
         @if ($view === 'mapping-history' && $this->mappingsTab === 'mapped')
-            @if ($round !== '')
-                <x-ui.panel class="mb-4" title="Round inputs" description="Select the canonical facts that this accounting round will use when assembling an account.">
-                    <div class="space-y-2">
-                        @forelse ($this->facts as $fact)
-                            <div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
-                                <div><p class="text-sm font-medium text-foreground">{{ $fact->sourceRow?->source_label ?? 'Source record' }}</p><p class="mt-1 text-xs text-muted">{{ $fact->period }} · {{ $fact->geography }} ·  · {{ $fact->value }} {{ $fact->unit }}</p></div>
-                                <x-ui.button type="button" size="sm" variant="secondary" wire:click="selectFactForRound({{ $fact->id }})">Select fact</x-ui.button>
-                            </div>
-                        @empty
-                            <p class="text-sm text-muted">No canonical facts are available for this round.</p>
-                        @endforelse
-                    </div>
-                </x-ui.panel>
-            @endif
             <div id="mappings-panel-mapped" role="tabpanel" aria-labelledby="mappings-tab-mapped" class="mt-4">
             <x-ui.panel title="Canonical SHA cells" description="Cells preserve source-data record, staged source dataset, cross-walk version, split, and source-of-record decision lineage.">
                 <x-ui.tabs aria-label="Mapping status tabs"><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'mapped'])" wire:navigate :active="true" id="mappings-tab-mapped" aria-controls="mappings-panel-mapped">Mapped <span class="text-xs font-normal text-muted">({{ $this->summary['canonical_facts'] }})</span></x-ui.tab><x-ui.tab :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'unmapped'])" wire:navigate :active="false" id="mappings-tab-unmapped" aria-controls="mappings-panel-unmapped">Unmapped <span class="text-xs font-normal text-muted">({{ $this->summary['review_rows'] }})</span></x-ui.tab></x-ui.tabs>

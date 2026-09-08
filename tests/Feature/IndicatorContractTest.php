@@ -33,7 +33,7 @@ function referenceAttributes(): array
     return [
         'series_key' => 'GDP_CURRENT_ETB', 'label' => 'Gross domestic product', 'source_name' => 'Ethiopian Statistics Service',
         'source_path' => 'https://example.test/ess/gdp', 'vintage' => '2026-01', 'period' => '2024', 'value' => 1000000,
-        'unit' => 'ETB', 'currency_basis' => 'current prices', 'data_type' => 'REPORTED', 'checksum' => hash('sha256', 'gdp'),
+        'unit' => 'ETB', 'currency_basis' => 'current prices', 'data_type' => 'REPORTED',
         'lineage' => ['document' => 'ess-gdp-2024'], 'approval_context' => ['review_notes' => 'Approved source document for the release.'], 'version' => 'reference-v1',
     ];
 }
@@ -118,8 +118,8 @@ test('indicator workspace is country scoped and exposes the contract registry', 
         ->assertSuccessful()
         ->assertSee('Indicator templates')
         ->assertDontSee('Evidence gated')
-        ->assertSee('Reference data')
-        ->assertSee('Indicators')
+        ->assertSee('Reference inputs')
+        ->assertSee('Derived indicators')
         ->assertDontSee('Approved indicator contracts')
         ->assertDontSee('Domain gaps and limitations');
 

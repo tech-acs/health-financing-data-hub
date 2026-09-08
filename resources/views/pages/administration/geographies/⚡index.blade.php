@@ -292,7 +292,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Ingestion controls'], ['label' => 'Geographies']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Reference catalogues'], ['label' => 'Geographies']]" />
 
     <x-layout.page-header eyebrow="System" title="Geographies" description="Maintain the places available for source authorization and data ingestion.">
         <x-slot name="actions">

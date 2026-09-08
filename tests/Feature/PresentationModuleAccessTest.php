@@ -9,8 +9,42 @@ use Livewire\Livewire;
 test('presentation modules are enabled for guests by default', function () {
     $this->get('/policy-dashboard')
         ->assertSuccessful()
+        ->assertSee('>Home</a>', false)
+        ->assertSee('wire:current.exact="font-semibold underline underline-offset-4"', false)
         ->assertSee('Policy Dashboard')
         ->assertSee('Indicators');
+});
+
+test('presentation administration settings are split into dedicated pages', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get(route('administration.presentation-modules'))
+        ->assertSuccessful()
+        ->assertSee('Module access')
+        ->assertSee('Last Mile modules')
+        ->assertSee('Save access settings')
+        ->assertSee('flex justify-end pt-5', false)
+        ->assertDontSee('Save featured packages')
+        ->assertDontSee('Save dashboard KPIs');
+
+    $this->actingAs($administrator)
+        ->get(route('administration.presentation-modules.featured-packages'))
+        ->assertSuccessful()
+        ->assertSee('Featured release packages')
+        ->assertSee('Save featured packages')
+        ->assertSee('flex justify-end pt-5', false)
+        ->assertDontSee('Save access settings')
+        ->assertDontSee('Save dashboard KPIs');
+
+    $this->actingAs($administrator)
+        ->get(route('administration.presentation-modules.dashboard-kpis'))
+        ->assertSuccessful()
+        ->assertSee('Executive dashboard KPIs')
+        ->assertSee('Save dashboard KPIs')
+        ->assertSee('flex justify-end pt-5', false)
+        ->assertDontSee('Save access settings')
+        ->assertDontSee('Save featured packages');
 });
 
 test('an administrator can make a module authenticated and audit the change', function () {

@@ -1,0 +1,13 @@
+concept,source_code,source_label,value,unit,period,geography,grain
+donor_expenditure,NHA_DONOR_HOSPITAL,Donor financing - hospital care,20000000000,ETB,2019/20,national,national
+donor_expenditure,NHA_DONOR_PREVENTIVE,Donor financing - preventive care,10000000000,ETB,2019/20,national,national
+donor_expenditure,NHA_DONOR_GOODS,Donor financing - medical goods,13210000000,ETB,2019/20,national,national
+government_health_expenditure,NHA_GOV_HOSPITAL,Government financing - hospital care,24000000000,ETB,2019/20,national,national
+government_health_expenditure,NHA_GOV_AMBULATORY,Government financing - ambulatory care,10000000000,ETB,2019/20,national,national
+government_health_expenditure,NHA_GOV_PREVENTIVE,Government financing - preventive care,7040000000,ETB,2019/20,national,national
+out-of-pocket_expenditure,NHA_OOP_HOSPITAL,Household out-of-pocket - hospital care,20000000000,ETB,2019/20,national,national
+out-of-pocket_expenditure,NHA_OOP_GOODS,Household out-of-pocket - medicines,18920000000,ETB,2019/20,national,national
+prepaid_health_expenditure,NHA_CBHI_AMBULATORY,CBHI prepayment - ambulatory care,730000000,ETB,2019/20,national,national
+prepaid_health_expenditure,NHA_CBHI_HOSPITAL,CBHI prepayment - hospital care,400000000,ETB,2019/20,national,national
+private_health_expenditure,NHA_PRIVATE_HOSPITAL,Private employers - hospital care,1500000000,ETB,2019/20,national,national
+private_health_expenditure,NHA_PRIVATE_AMBULATORY,Private employers - ambulatory care,1670000000,ETB,2019/20,national,national

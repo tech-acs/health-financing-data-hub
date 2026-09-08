@@ -3,9 +3,14 @@
 namespace App\Services;
 
 use App\Enums\DisclosureClearanceDecision;
+use App\Enums\ShaAccountStatus;
+use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
+use App\Models\ReleasePackageItem;
+use App\Models\ShaAccount;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -14,6 +19,58 @@ use Illuminate\Validation\ValidationException;
 class DisclosureClearanceService
 {
     private const ASSESSMENTS = ['re_identification', 'small_cell', 'geography', 'uniqueness', 'sensitive_group', 'differencing', 'package_combination', 'audience', 'source_terms'];
+
+    /** @return Collection<int, array{output_type: string, output_id: int, artifact_type: string, artifact_id: int, code: string, version: string, period: string, geography: string, package_id: ?int, package_version: ?string}> */
+    public function reviewableOutputs(): Collection
+    {
+        $shaAccounts = ReleasePackageItem::query()
+            ->with(['package', 'shaAccount'])
+            ->where('output_type', 'sha_account')
+            ->whereNotNull('sha_account_id')
+            ->whereHas('package', function ($query): void {
+                $query->where('country_code', config('health_financing.instance.country_code'))
+                    ->where('status', StatisticalReleasePackageStatus::Approved)
+                    ->where('is_current', true);
+            })
+            ->whereHas('shaAccount', fn ($query) => $query
+                ->where('country_code', config('health_financing.instance.country_code'))
+                ->where('status', ShaAccountStatus::Approved))
+            ->get()
+            ->filter(fn (ReleasePackageItem $item): bool => $item->shaAccount instanceof ShaAccount)
+            ->map(fn (ReleasePackageItem $item): array => [
+                'output_type' => 'sha_account',
+                'output_id' => $item->sha_account_id,
+                'artifact_type' => 'sha_account',
+                'artifact_id' => $item->sha_account_id,
+                'code' => $item->shaAccount->account_id,
+                'version' => $item->shaAccount->version,
+                'period' => $item->shaAccount->period,
+                'geography' => $item->shaAccount->geography,
+                'package_id' => $item->statistical_release_package_id,
+                'package_version' => $item->package?->version,
+            ]);
+
+        $indicators = DerivedIndicator::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('is_restricted', true)
+            ->latest()
+            ->limit(100)
+            ->get()
+            ->map(fn (DerivedIndicator $indicator): array => [
+                'output_type' => 'derived_indicator',
+                'output_id' => $indicator->id,
+                'artifact_type' => $indicator->restricted_artifact_type ?? 'derived_indicator',
+                'artifact_id' => $indicator->restricted_artifact_id ?? $indicator->id,
+                'code' => $indicator->code,
+                'version' => $indicator->result_version,
+                'period' => $indicator->period,
+                'geography' => $indicator->geography,
+                'package_id' => null,
+                'package_version' => null,
+            ]);
+
+        return $shaAccounts->concat($indicators)->values();
+    }
 
     /** @param array<string, mixed> $attributes */
     public function create(User $reviewer, array $attributes): DisclosureClearance
@@ -31,9 +88,29 @@ class DisclosureClearanceService
                 throw ValidationException::withMessages(['assessment' => 'Every disclosure risk dimension must be assessed.']);
             }
         }
-        $indicator = $validated['output_type'] === 'derived_indicator' ? DerivedIndicator::query()->whereKey($validated['output_id'])->where('country_code', config('health_financing.instance.country_code'))->first() : null;
-        if ($indicator === null || ! $indicator->is_restricted || ($indicator->restricted_artifact_type === null && $indicator->restricted_artifact_id === null && $validated['artifact_type'] !== 'derived_indicator')) {
-            throw ValidationException::withMessages(['output_id' => 'Disclosure clearance is only required for a restricted Ethiopia-derived output.']);
+        if ($validated['output_type'] === 'sha_account') {
+            $packageId = $validated['statistical_release_package_id'] ?? null;
+            $validAccount = $packageId !== null && ReleasePackageItem::query()
+                ->where('statistical_release_package_id', $packageId)
+                ->where('output_type', 'sha_account')
+                ->where('sha_account_id', $validated['output_id'])
+                ->whereHas('package', fn ($query) => $query
+                    ->where('country_code', config('health_financing.instance.country_code'))
+                    ->where('status', StatisticalReleasePackageStatus::Approved)
+                    ->where('is_current', true))
+                ->whereHas('shaAccount', fn ($query) => $query
+                    ->where('country_code', config('health_financing.instance.country_code'))
+                    ->where('status', ShaAccountStatus::Approved))
+                ->exists();
+
+            if (! $validAccount || $validated['artifact_type'] !== 'sha_account' || $validated['artifact_id'] !== $validated['output_id']) {
+                throw ValidationException::withMessages(['output_id' => 'The SHA account must be included in an approved current release package.']);
+            }
+        } else {
+            $indicator = DerivedIndicator::query()->whereKey($validated['output_id'])->where('country_code', config('health_financing.instance.country_code'))->first();
+            if ($indicator === null || ! $indicator->is_restricted || ($indicator->restricted_artifact_type === null && $indicator->restricted_artifact_id === null && $validated['artifact_type'] !== 'derived_indicator')) {
+                throw ValidationException::withMessages(['output_id' => 'Disclosure clearance is only available for a restricted derived output or a released SHA account.']);
+            }
         }
 
         return DisclosureClearance::create([...$validated, 'clearance_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'decision' => DisclosureClearanceDecision::Pending, 'reviewer_user_id' => $reviewer->id]);

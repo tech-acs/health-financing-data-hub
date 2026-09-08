@@ -115,7 +115,15 @@ const sidebarInactiveClasses = ['text-muted'];
 const sidebarParentActiveClasses = ['bg-surface-muted', 'font-semibold', 'text-foreground'];
 const sidebarParentInactiveClasses = ['text-muted'];
 
-const sidebarPathMatches = (paths, currentPath) => paths.includes(currentPath);
+const sidebarPathMatches = (paths, currentPath) => paths.some((path) => {
+    if (! path.includes('*')) {
+        return path === currentPath;
+    }
+
+    const pattern = new RegExp(`^${path.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`);
+
+    return pattern.test(currentPath);
+});
 
 const syncSidebarActiveState = () => {
     const currentPath = new URL(window.location.href).pathname;

@@ -10,7 +10,7 @@ it('renders the disclosure clearances page SFC for an authorized reviewer', func
         ->test('pages::governance.disclosure-clearances.index')
         ->assertStatus(200)
         ->assertSee('Disclosure clearances')
-        ->assertSee('Restricted outputs awaiting review')
+        ->assertSee('Outputs awaiting review')
         ->assertSee('Clearance history');
 });
 

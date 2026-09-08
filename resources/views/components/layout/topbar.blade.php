@@ -1,10 +1,4 @@
 @php
-    $openAccountingRounds = \App\Models\AccountingRound::query()
-        ->where('country_code', config('health_financing.instance.country_code'))
-        ->where('status', 'OPEN')
-        ->with('periods')
-        ->orderBy('name')
-        ->get();
     $module = match (true) {
         request()->routeIs('dashboard') => 'Overview',
         request()->routeIs('help.*') => 'Guidance & Reference',
@@ -64,15 +58,6 @@
                 <p class="px-3 pt-2 text-[11px] leading-4 text-muted">Translation support will be added in a future update.</p>
             </div>
         </div>
-
-        @if ($openAccountingRounds->isNotEmpty())
-            <x-ui.select class="hidden max-w-52 sm:block" text-size="xs" aria-label="Accounting round" onchange="window.location = this.value">
-                    <option value="{{ request()->fullUrlWithQuery(['round' => '']) }}">Accounting round</option>
-                    @foreach ($openAccountingRounds as $accountingRound)
-                        <option value="{{ request()->fullUrlWithQuery(['round' => $accountingRound->id]) }}" @selected((string) request()->query('round') === (string) $accountingRound->id)>{{ $accountingRound->name }}</option>
-                    @endforeach
-            </x-ui.select>
-        @endif
 
         <div class="hidden h-6 w-px bg-border sm:block"></div>
         <x-dropdown align="right" width="48">

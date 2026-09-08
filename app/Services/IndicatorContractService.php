@@ -138,12 +138,12 @@ class IndicatorContractService
     {
         Gate::forUser($steward)->authorize('registerReferenceInput', IndicatorContract::class);
         $validated = validator($attributes, [
-            'series_key' => ['required', 'string', 'max:150'], 'label' => ['required', 'string', 'max:255'],
-            'source_name' => ['required', 'string', 'max:255'], 'source_path' => ['required', 'string', 'max:500'],
+            'series_key' => ['required', Rule::in(config('health_financing.indicators.reference_series_keys', []))], 'label' => ['required', 'string', 'max:255'],
+            'source_name' => ['required', 'string', 'max:255'], 'source_path' => ['required', 'url', 'max:500'],
             'vintage' => ['required', 'string', 'max:100'], 'period' => ['required', 'string', 'max:100'],
-            'value' => ['required', 'numeric'], 'unit' => ['required', 'string', 'max:100'],
+            'value' => ['required', 'numeric'], 'unit' => ['required', Rule::in(config('health_financing.indicators.reference_units', []))],
             'currency_basis' => ['nullable', 'string', 'max:100'], 'data_type' => ['required', 'string'],
-            'checksum' => ['required', 'string', 'max:128'], 'lineage' => ['required', 'array', 'min:1'],
+            'lineage' => ['required', 'array', 'min:1'],
             'approval_context' => ['required', 'array', 'min:1'], 'version' => ['required', 'string', 'max:50'],
         ])->validate();
         ReferenceInputDataType::from($validated['data_type']);
@@ -190,7 +190,7 @@ class IndicatorContractService
         $validated = validator($attributes, [
             'code' => ['required', 'string', Rule::in(array_keys($this->candidateDefinitions()))], 'version' => ['required', 'string', 'max:50'], 'title' => ['required', 'string', 'max:255'],
             'domain' => ['required', 'string', 'max:100'], 'definition' => ['required', 'string', 'max:5000'], 'numerator' => ['required', 'string', 'max:5000'],
-            'denominator' => ['required', 'string', 'max:5000'], 'unit' => ['required', 'string', 'max:100'], 'period' => ['required', 'string', 'max:100'],
+            'denominator' => ['required', 'string', 'max:5000'], 'unit' => ['required', Rule::in(config('health_financing.indicators.units', []))], 'period' => ['required', 'string', 'max:100'],
             'source_path' => ['required', 'string', 'max:500'], 'calculation_method' => ['required', 'string', 'max:5000'],
             'quality_rules' => ['required', 'array', 'min:1'], 'limitations' => ['nullable', 'array'], 'supersedes_id' => ['nullable', 'integer'],
             'disease_applicability' => ['nullable', Rule::in(['none', 'specific'])],
@@ -201,6 +201,14 @@ class IndicatorContractService
             'geography_levels' => ['nullable', 'array'], 'geography_levels.*' => [Rule::in(['region', 'zone', 'woreda', 'kebele'])],
             'geography_aggregation' => ['nullable', Rule::in(['sum', 'average', 'non_additive'])],
         ])->validate();
+        $preset = IndicatorContractPreset::query()
+            ->where('code', $validated['code'])
+            ->where('is_active', true)
+            ->firstOrFail();
+        $validated = [
+            ...$validated,
+            ...$preset->only(['title', 'domain', 'definition', 'numerator', 'denominator', 'unit', 'period', 'source_path', 'calculation_method', 'quality_rules']),
+        ];
         $validated = [...$validated, ...$this->validatedDiseaseScope($validated)];
         $validated = [...$validated, ...$this->validatedGeographyScope($validated)];
         $this->assertDependenciesBelongToEthiopia($dependencies);

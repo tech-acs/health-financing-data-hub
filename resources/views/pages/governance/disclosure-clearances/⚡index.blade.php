@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Enums\DisclosureClearanceDecision;
-use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
 use App\Services\DisclosureClearanceService;
 use Illuminate\Validation\ValidationException;
@@ -28,7 +27,11 @@ new class extends Component
 
     public ?string $message = null;
 
-    public ?int $selectedIndicatorId = null;
+    public ?string $selectedOutputType = null;
+
+    public ?int $selectedOutputId = null;
+
+    public ?int $selectedPackageId = null;
 
     public ?int $reviewClearanceId = null;
 
@@ -55,14 +58,16 @@ new class extends Component
         $this->resetPage();
     }
 
-    public function selectIndicator(int $indicatorId): void
+    public function selectOutput(string $outputType, int $outputId, ?int $packageId = null): void
     {
-        DerivedIndicator::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('is_restricted', true)
-            ->findOrFail($indicatorId);
+        $output = $this->reviewableOutputs()->first(fn (array $candidate): bool => $candidate['output_type'] === $outputType
+            && $candidate['output_id'] === $outputId
+            && $candidate['package_id'] === $packageId);
+        abort_unless($output !== null, 404);
 
-        $this->selectedIndicatorId = $indicatorId;
+        $this->selectedOutputType = $outputType;
+        $this->selectedOutputId = $outputId;
+        $this->selectedPackageId = $packageId;
         $this->resetValidation();
         $this->message = null;
         $this->assessment = array_fill_keys(array_keys($this->assessment), '');
@@ -70,14 +75,16 @@ new class extends Component
 
     public function create(): void
     {
-        if ($this->selectedIndicatorId === null) {
-            throw ValidationException::withMessages(['selectedIndicatorId' => 'Select a restricted output before starting a review.']);
+        if ($this->selectedOutputType === null || $this->selectedOutputId === null) {
+            throw ValidationException::withMessages(['selectedOutputId' => 'Select an output before starting a review.']);
         }
 
-        $indicatorId = $this->selectedIndicatorId;
-        $indicator = DerivedIndicator::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($indicatorId);
-        $this->clearanceService->create(auth()->user(), ['artifact_type' => $indicator->restricted_artifact_type ?? 'derived_indicator', 'artifact_id' => $indicator->restricted_artifact_id ?? $indicator->id, 'output_type' => 'derived_indicator', 'output_id' => $indicator->id, 'audience' => $this->audience, 'assessment' => $this->assessment, 'source_terms' => ['publication_allowed' => $this->sourceTermsAllowed], 'manifest_linkage' => ['derived_indicator_id' => $indicator->derived_indicator_id, 'version' => $indicator->result_version]]);
-        $this->selectedIndicatorId = null;
+        $output = $this->selectedOutput();
+        abort_unless($output !== null, 404);
+        $this->clearanceService->create(auth()->user(), ['artifact_type' => $output['artifact_type'], 'artifact_id' => $output['artifact_id'], 'output_type' => $output['output_type'], 'output_id' => $output['output_id'], 'statistical_release_package_id' => $output['package_id'], 'audience' => $this->audience, 'assessment' => $this->assessment, 'source_terms' => ['publication_allowed' => $this->sourceTermsAllowed], 'manifest_linkage' => ['output' => $output['code'], 'version' => $output['version']]]);
+        $this->selectedOutputType = null;
+        $this->selectedOutputId = null;
+        $this->selectedPackageId = null;
         $this->assessment = array_fill_keys(array_keys($this->assessment), '');
         $this->message = 'Disclosure clearance review created.';
     }
@@ -159,14 +166,17 @@ new class extends Component
     }
 
     #[Computed]
-    public function restrictedIndicators()
+    public function reviewableOutputs()
     {
-        return DerivedIndicator::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('is_restricted', true)
-            ->latest()
-            ->limit(100)
-            ->get();
+        return $this->clearanceService->reviewableOutputs();
+    }
+
+    /** @return array{output_type: string, output_id: int, artifact_type: string, artifact_id: int, code: string, version: string, period: string, geography: string, package_id: ?int, package_version: ?string}|null */
+    private function selectedOutput(): ?array
+    {
+        return $this->reviewableOutputs()->first(fn (array $output): bool => $output['output_type'] === $this->selectedOutputType
+            && $output['output_id'] === $this->selectedOutputId
+            && $output['package_id'] === $this->selectedPackageId);
     }
 
     public function render(): mixed
@@ -185,15 +195,15 @@ new class extends Component
     </x-layout.page-header>
     @if ($message)<x-ui.alert variant="success">{{ $message }}</x-ui.alert>@endif
     <x-ui.validation-summary />
-    <x-ui.panel title="Restricted outputs awaiting review" description="Source terms override statistical risk. Public audience clearance requires low risk across every dimension.">
-        @if ($selectedIndicatorId)
-            @php($selectedIndicator = $this->restrictedIndicators->firstWhere('id', $selectedIndicatorId))
-            <div class="rounded-md border border-primary/40 bg-primary-soft p-4"><p class="text-xs font-bold uppercase tracking-wider text-primary">Selected output</p><p class="mt-1 font-semibold text-foreground">{{ $selectedIndicator?->code }} · {{ $selectedIndicator?->result_version }}</p><p class="mt-1 text-xs text-muted">The assessment below applies only to this output.</p></div>
+    <x-ui.panel title="Outputs awaiting review" description="Source terms override statistical risk. Public audience clearance requires low risk across every dimension.">
+        @if ($selectedOutputId)
+            @php($selectedOutput = $this->selectedOutput())
+            <div class="rounded-md border border-primary/40 bg-primary-soft p-4"><p class="text-xs font-bold uppercase tracking-wider text-primary">Selected output</p><p class="mt-1 font-semibold text-foreground">{{ $selectedOutput['code'] ?? 'Unknown output' }} · {{ $selectedOutput['version'] ?? 'Unknown version' }}</p><p class="mt-1 text-xs text-muted">The assessment below applies to this entire {{ $selectedOutputType === 'sha_account' ? 'SHA account' : 'derived indicator' }} for the selected audience.</p></div>
             <div class="mt-4 grid gap-4 md:grid-cols-2"><x-ui.select wire:model="audience" label="Audience"><option value="private">Private</option><option value="public">Public</option></x-ui.select><x-ui.checkbox wire:model="sourceTermsAllowed" label="Source terms permit this audience" /></div>
             <div class="mt-4 grid gap-3 md:grid-cols-3">@foreach (['re_identification' => 'Re-identification', 'small_cell' => 'Small-cell', 'geography' => 'Geography', 'uniqueness' => 'Uniqueness', 'sensitive_group' => 'Sensitive group', 'differencing' => 'Differencing / mosaic', 'package_combination' => 'Package combination', 'audience' => 'Audience risk', 'source_terms' => 'Source terms'] as $dimension => $label)<x-ui.select wire:model="assessment.{{ $dimension }}" :label="$label" required><option value="">Assess</option><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option></x-ui.select>@endforeach</div>
-            <div class="mt-4 flex justify-end gap-2"><x-ui.button type="button" variant="quiet" wire:click="$set('selectedIndicatorId', null)">Cancel</x-ui.button><x-ui.button type="button" wire:click="create" wire:loading.attr="disabled" wire:target="create"><span wire:loading.remove wire:target="create">Create clearance review</span><span wire:loading wire:target="create">Creating review...</span></x-ui.button></div>
+            <div class="mt-4 flex justify-end gap-2"><x-ui.button type="button" variant="quiet" wire:click="$set('selectedOutputId', null)">Cancel</x-ui.button><x-ui.button type="button" wire:click="create" wire:loading.attr="disabled" wire:target="create"><span wire:loading.remove wire:target="create">Create clearance review</span><span wire:loading wire:target="create">Creating review...</span></x-ui.button></div>
         @endif
-        <x-data.table><table class="mt-5 min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Output</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Period</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Action</th></tr></thead><tbody class="divide-y divide-border">@if ($this->restrictedIndicators->isEmpty())<x-data.empty-row :colspan="3" title="No restricted outputs require review" description="Restricted derived outputs will appear here when a new disclosure decision is needed." icon="review" />@else @foreach ($this->restrictedIndicators as $indicator)<tr><td class="px-5 py-4"><span class="font-medium text-foreground">{{ $indicator->code }}</span><span class="block text-xs text-muted">{{ $indicator->result_version }}</span></td><td class="px-5 py-4 text-muted">{{ $indicator->period }} / {{ $indicator->geography }}</td><td class="whitespace-nowrap px-5 py-4 text-right"><x-ui.button wire:click="selectIndicator({{ $indicator->id }})" wire:loading.attr="disabled" wire:target="selectIndicator({{ $indicator->id }})" variant="primary" size="compact"><span wire:loading.remove wire:target="selectIndicator({{ $indicator->id }})">Select output</span><span wire:loading wire:target="selectIndicator({{ $indicator->id }})">Loading...</span></x-ui.button></td></tr>@endforeach @endif</tbody></table></x-data.table>
+        <x-data.table><table class="mt-5 min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Output</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Type</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Release / scope</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Action</th></tr></thead><tbody class="divide-y divide-border">@if ($this->reviewableOutputs->isEmpty())<x-data.empty-row :colspan="4" title="No outputs require review" description="Restricted indicators and released SHA accounts will appear here when a disclosure decision is needed." icon="review" />@else @foreach ($this->reviewableOutputs as $output)<tr wire:key="reviewable-output-{{ $output['output_type'] }}-{{ $output['output_id'] }}-{{ $output['package_id'] ?? 'none' }}"><td class="px-5 py-4"><span class="font-medium text-foreground">{{ $output['code'] }}</span><span class="block text-xs text-muted">{{ $output['version'] }}</span></td><td class="px-5 py-4 text-muted">{{ $output['output_type'] === 'sha_account' ? 'SHA account' : 'Derived indicator' }}</td><td class="px-5 py-4 text-muted">{{ $output['package_version'] ?? 'Not package-linked' }} · {{ $output['period'] }} / {{ $output['geography'] }}</td><td class="whitespace-nowrap px-5 py-4 text-right"><x-ui.button wire:click="selectOutput('{{ $output['output_type'] }}', {{ $output['output_id'] }}, {{ $output['package_id'] ?? 'null' }})" wire:loading.attr="disabled" wire:target="selectOutput('{{ $output['output_type'] }}', {{ $output['output_id'] }}, {{ $output['package_id'] ?? 'null' }})" variant="primary" size="compact"><span wire:loading.remove wire:target="selectOutput('{{ $output['output_type'] }}', {{ $output['output_id'] }}, {{ $output['package_id'] ?? 'null' }})">Select output</span><span wire:loading wire:target="selectOutput('{{ $output['output_type'] }}', {{ $output['output_id'] }}, {{ $output['package_id'] ?? 'null' }})">Loading...</span></x-ui.button></td></tr>@endforeach @endif</tbody></table></x-data.table>
     </x-ui.panel>
     <div class="max-w-md"><x-data.search-input id="clearance-search" wire:model.live.debounce.300ms="search" placeholder="Output type, ID, or audience" /></div>
     <x-ui.panel title="Clearance history" description="Final decisions remain immutable and linked to their output manifest."><div class="px-5 pt-5 sm:px-6"><x-ui.tabs aria-label="Disclosure clearance decision tabs"><x-ui.tab :href="route('workspace.governance.disclosure-clearances', ['decision' => 'all'])" wire:navigate :active="$this->decisionFilter === 'all'">All <span class="text-xs font-normal text-muted">({{ $this->decisionCounts['all'] }})</span></x-ui.tab>@foreach (DisclosureClearanceDecision::cases() as $decision)<x-ui.tab :href="route('workspace.governance.disclosure-clearances', ['decision' => $decision->value])" wire:navigate :active="$this->decisionFilter === $decision->value">{{ str($decision->value)->lower()->headline() }} <span class="text-xs font-normal text-muted">({{ $this->decisionCounts[$decision->value] }})</span></x-ui.tab>@endforeach</x-ui.tabs></div><x-data.table><table class="min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Output</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Audience</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Decision</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Reviewer</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Action</th></tr></thead><tbody class="divide-y divide-border">@if ($this->clearances->isEmpty())<x-data.empty-row :colspan="5" title="No disclosure clearance records match these filters" description="Broaden the decision filter to see other clearance records." icon="review" />@else @foreach ($this->clearances as $clearance)<tr wire:key="clearance-{{ $clearance->id }}"><td class="px-5 py-4 font-medium text-foreground">{{ $clearance->output_type }} #{{ $clearance->output_id }}</td><td class="px-5 py-4 text-muted">{{ $clearance->audience }}</td><td class="px-5 py-4"><x-ui.badge :variant="$clearance->decision->value === 'CLEARED' || $clearance->decision->value === 'GENERALIZED' ? 'success' : ($clearance->decision->value === 'PENDING' ? 'warning' : 'danger')">{{ $clearance->decision->value }}</x-ui.badge></td><td class="px-5 py-4 text-muted">{{ $clearance->reviewer?->name ?? 'N/A' }}</td><td class="whitespace-nowrap px-5 py-4 text-right">@if ($clearance->decision->value === 'PENDING')<x-ui.button wire:click="openReview({{ $clearance->id }})" variant="primary" size="compact">Review</x-ui.button>@else<span class="text-xs text-muted">No action</span>@endif</td></tr>@endforeach @endif</tbody></table></x-data.table>@if ($this->clearances->hasPages())<nav aria-label="Disclosure clearance pagination" class="mt-4 flex items-center justify-between gap-4 border-t border-border pt-4 text-sm"><p class="text-muted">Showing {{ $this->clearances->firstItem() }}–{{ $this->clearances->lastItem() }} of {{ $this->clearances->total() }} clearances</p><div class="flex items-center gap-2"><x-ui.button type="button" size="sm" variant="secondary" wire:click="previousPage" wire:loading.attr="disabled" :disabled="$this->clearances->onFirstPage()">Previous</x-ui.button><span class="text-xs text-muted" aria-current="page">Page {{ $this->clearances->currentPage() }} of {{ $this->clearances->lastPage() }}</span><x-ui.button type="button" size="sm" variant="secondary" wire:click="nextPage" wire:loading.attr="disabled" :disabled="! $this->clearances->hasMorePages()">Next</x-ui.button></div></nav>@endif</x-ui.panel>

@@ -23,8 +23,6 @@ class SourceOwnerFactory extends Factory
             'source_owner_type_id' => SourceOwnerType::factory(),
             'name' => 'Ministry of Health',
             'contact' => 'health-financing@example.test',
-            'provenance_uri' => 'https://example.test/source-owner',
-            'evidence_reference' => 'OWNER-EVIDENCE-001',
         ];
     }
 }

@@ -42,21 +42,36 @@
             @endforeach
         @endif
     </div>
-    <div class="shrink-0 border-t border-border bg-surface-muted px-6 py-4 text-xs text-muted">
-        @if ($latestPublishedRelease)
-            <div class="flex items-center gap-2 text-success"><span class="size-2 rounded-full bg-success" aria-hidden="true"></span><span class="font-semibold">Latest published release</span></div>
-            @if ($canViewReleasePackages)
-                <a href="{{ route('workspace.releases.view', ['releaseView' => 'current-package'], false) }}" wire:navigate class="mt-2 block rounded-md text-foreground hover:text-primary-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                    <span class="font-semibold">{{ $latestPublishedRelease->version }}</span>
-                    <span class="mt-1 block">Reference period {{ $latestPublishedRelease->reference_period }}</span>
-                    <span class="mt-0.5 block text-[11px]">Published {{ $latestPublishedRelease->decided_at?->toFormattedDateString() ?? 'Date unavailable' }}</span>
-                </a>
+    <div data-sidebar-context class="shrink-0 border-t border-border bg-surface-muted px-6 py-3 text-xs text-muted" aria-label="Workspace context">
+        <div>
+            @if ($openAccountingRounds->isNotEmpty())
+                <x-ui.select id="accounting-round-context" label="Working accounting round" text-size="xs" onchange="window.location = this.value">
+                    <option value="{{ request()->fullUrlWithQuery(['round' => '']) }}">No round selected</option>
+                    @foreach ($openAccountingRounds as $accountingRound)
+                        <option value="{{ request()->fullUrlWithQuery(['round' => $accountingRound->id]) }}" @selected((string) request()->query('round') === (string) $accountingRound->id)>{{ $accountingRound->name }}</option>
+                    @endforeach
+                </x-ui.select>
             @else
-                <p class="mt-2 text-foreground"><span class="font-semibold">{{ $latestPublishedRelease->version }}</span><span class="mt-1 block">Reference period {{ $latestPublishedRelease->reference_period }}</span><span class="mt-0.5 block text-[11px]">Published {{ $latestPublishedRelease->decided_at?->toFormattedDateString() ?? 'Date unavailable' }}</span></p>
+                <p class="font-medium text-foreground">Working accounting round</p>
+                <p class="mt-1">No open accounting rounds</p>
             @endif
-        @else
-            <div class="flex items-center gap-2 text-warning"><span class="size-2 rounded-full bg-warning" aria-hidden="true"></span><span class="font-semibold">No published release</span></div>
-            <p class="mt-2">The first approved package will appear here.</p>
-        @endif
+        </div>
+
+        <div class="mt-3 border-t border-border pt-3">
+            @if ($latestPublishedRelease)
+                <div class="flex items-center gap-2 text-success"><span class="size-2 rounded-full bg-success" aria-hidden="true"></span><span class="font-semibold">Current for {{ $latestPublishedRelease->reference_period }}</span></div>
+                @if ($canViewReleasePackages)
+                    <a data-release-summary href="{{ route('workspace.releases.view', ['releaseView' => 'current-package'], false) }}" wire:navigate class="mt-1.5 flex items-center justify-between gap-2 rounded-md text-foreground hover:text-primary-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                        <span class="min-w-0 truncate font-semibold">{{ $latestPublishedRelease->version }}</span>
+                        <span class="shrink-0 text-[11px]">Published {{ $latestPublishedRelease->decided_at?->toFormattedDateString() ?? 'Date unavailable' }}</span>
+                    </a>
+                @else
+                    <p data-release-summary class="mt-1.5 flex items-center justify-between gap-2 text-foreground"><span class="min-w-0 truncate font-semibold">{{ $latestPublishedRelease->version }}</span><span class="shrink-0 text-[11px]">Published {{ $latestPublishedRelease->decided_at?->toFormattedDateString() ?? 'Date unavailable' }}</span></p>
+                @endif
+            @else
+                <div class="flex items-center gap-2 text-warning"><span class="size-2 rounded-full bg-warning" aria-hidden="true"></span><span class="font-semibold">No published release</span></div>
+                <p class="mt-1.5">The first approved package will appear here.</p>
+            @endif
+        </div>
     </div>
 </aside>

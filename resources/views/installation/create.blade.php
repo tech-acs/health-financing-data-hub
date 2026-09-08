@@ -12,6 +12,18 @@
 
         <x-validation-errors class="mb-5" />
 
+        @if ($missingPrerequisites !== [])
+            <x-ui.alert class="mb-5" variant="warning" title="Installation prerequisites missing">
+                <p>Required seed data must be loaded before the first administrator can be created.</p>
+                <ul class="mt-2 list-disc space-y-1 pl-5">
+                    @foreach ($missingPrerequisites as $missingPrerequisite)
+                        <li>{{ $missingPrerequisite }}</li>
+                    @endforeach
+                </ul>
+                <p class="mt-2">Run <code>php artisan db:seed</code>, then reload this page.</p>
+            </x-ui.alert>
+        @endif
+
         <form method="POST" action="{{ route('installation.store') }}" class="space-y-6">
             @csrf
 

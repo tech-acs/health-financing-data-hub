@@ -67,7 +67,7 @@ new class extends Component
 ?>
 
 <div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
-        <x-layout.breadcrumbs :items="[['label' => 'Administration'], ['label' => 'WHO GHED profiles']]" />
+        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Presentation & exports'], ['label' => 'WHO GHED profiles']]" />
         <x-layout.page-header eyebrow="Analytics & Publication" title="Versioned GHED profiles" description="Register an authoritative questionnaire and map approved SHA outputs without changing the release."><x-slot name="actions"><form method="POST" action="{{ route('administration.ghed-submissions.generate') }}">@csrf<x-ui.button type="submit"><x-ui.icon name="download" size="4" /> Generate submission ZIP</x-ui.button></form></x-slot></x-layout.page-header>
         <x-ui.panel title="Register profile version" description="Only CSV and XLSX questionnaire files up to 10 MB are accepted.">
             <form wire:submit="register" class="grid gap-4 md:grid-cols-2">

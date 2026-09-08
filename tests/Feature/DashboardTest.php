@@ -16,6 +16,7 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
         'status' => 'APPROVED',
         'is_current' => true,
         'version' => 'release-live',
+        'decided_at' => CarbonImmutable::parse('2026-08-15'),
     ]);
     SourceSubmission::factory()->count(2)->create(['status' => 'STAGED']);
     DerivedIndicator::factory()->create(['quality_status' => 'PASS']);
@@ -43,9 +44,12 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
         ->assertSee('My work')
         ->assertSee('Approval work you own')
         ->assertSee('Source datasets in catalogue')
-        ->assertSee('Latest published release')
+        ->assertSee('Working accounting round')
+        ->assertSee('Current for 2024')
         ->assertSee('release-live')
-        ->assertSee('Reference period 2024')
+        ->assertSee('Published Aug 15, 2026')
+        ->assertSee('data-release-summary', false)
+        ->assertSee('flex items-center justify-between gap-2', false)
         ->assertSee('Workspace overview')
         ->assertSee('>Overview<', false)
         ->assertDontSee('>Home<', false)
@@ -59,6 +63,9 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
         ->assertSee('data-sidebar-scroll class="sidebar-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-5" wire:navigate:scroll', false)
         ->assertSee('class="flex h-16 shrink-0 items-center border-b border-border px-6"', false)
         ->assertSee('x-persist="sidebar"', false)
+        ->assertSee('data-sidebar-context', false)
+        ->assertSee('id="accounting-round-context"', false)
+        ->assertDontSee('hidden max-w-52 sm:block', false)
         ->assertSee('href="/workspace/sources" wire:navigate', false)
         ->assertSee('wire:current.exact="bg-surface-muted font-semibold text-foreground"', false)
         ->assertSee('lg:sticky lg:top-0 lg:h-screen lg:translate-x-0', false)
@@ -93,6 +100,7 @@ test('sidebar explains when no published release exists', function () {
     $this->actingAs($user)
         ->get(route('dashboard'))
         ->assertSuccessful()
+        ->assertSee('No open accounting rounds')
         ->assertSee('No published release')
         ->assertSee('The first approved package will appear here.');
 });
@@ -134,7 +142,7 @@ test('sidebar approval inbox remains permission controlled without a badge', fun
         ->assertSee('Approval inbox')
         ->assertDontSee('approvals awaiting action')
         ->assertSee('SHA')
-        ->assertSee('bg-surface-muted px-6 py-4 text-xs text-muted', false)
+        ->assertSee('bg-surface-muted px-6 py-3 text-xs text-muted', false)
         ->assertSee('border-transparent text-muted', false);
 
     $this->actingAs($administrator)

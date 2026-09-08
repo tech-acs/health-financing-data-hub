@@ -40,9 +40,9 @@ new class extends Component
 };
 ?>
 
-<x-app-layout>
-    <x-slot name="header"><h2 class="font-semibold text-xl text-foreground">SDMX Mapping Profiles</h2></x-slot>
-    <div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
+<div class="space-y-6">
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Presentation & exports'], ['label' => 'SDMX mapping profiles']]" />
+    <x-layout.page-header eyebrow="System" title="SDMX mapping profiles" description="Configure versioned mappings for governed SDMX indicator exports." />
         <x-ui.card>
             <form wire:submit="save" class="grid gap-4 md:grid-cols-3">
                 <x-ui.input wire:model="name" label="Profile name" />
@@ -58,5 +58,4 @@ new class extends Component
                 @endforeach
             </tbody></table></div>
         </x-ui.card>
-    </div></div>
-</x-app-layout>
+</div>

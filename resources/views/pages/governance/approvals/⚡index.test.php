@@ -48,6 +48,24 @@ it('shows approval work matching permissions carried by the users active role', 
         ->assertSee('release-other-action');
 });
 
+it('shows locally self-approvable work in the awaiting inbox', function () {
+    config(['health_financing.governance.allow_self_approval' => true]);
+    $approver = User::factory()->administrator()->create();
+    RoleAssignment::factory()->create(['user_id' => $approver->id, 'actions' => ['approve:package']]);
+    $package = StatisticalReleasePackage::factory()->create(['created_by_user_id' => $approver->id, 'version' => 'release-self-approval']);
+    ApprovalWork::factory()->create([
+        'work_type' => 'package',
+        'owner_id' => $approver->id,
+        'subject_type' => $package->getMorphClass(),
+        'subject_id' => $package->id,
+        'action' => 'approve:package',
+    ]);
+
+    Livewire::actingAs($approver)
+        ->test('pages::governance.approvals.index')
+        ->assertSee('release-self-approval');
+});
+
 it('does not expose the approval inbox to users without its permission', function () {
     $user = User::factory()->create();
 

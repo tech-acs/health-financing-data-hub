@@ -2,8 +2,12 @@
 
 use App\Models\ApplicationInstance;
 use App\Models\DataSource;
+use App\Models\ReportingPeriod;
+use App\Models\Role;
+use App\Models\RoleAssignment;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Spatie\Permission\Models\Permission;
 
 beforeEach(function (): void {
     User::query()->delete();
@@ -39,6 +43,18 @@ test('setup creates immutable country identity and the first administrator', fun
     $this->assertAuthenticatedAs($administrator);
     expect($administrator->email_verified_at)->not->toBeNull();
 
+    $assignment = RoleAssignment::query()->whereBelongsTo($administrator)->sole();
+    expect($assignment->role)->toBe('administrator')
+        ->and($assignment->country_code)->toBe('GHA')
+        ->and($assignment->effective_from->isPast())->toBeTrue()
+        ->and($assignment->effective_until)->toBeNull()
+        ->and($assignment->reason)->toBe('Initial administrator assigned during application installation.')
+        ->and($administrator->activeApprovalAssignmentFor('approve:grant'))->not->toBeNull()
+        ->and($administrator->activeApprovalAssignmentFor('approve:source'))->not->toBeNull()
+        ->and($administrator->activeApprovalAssignmentFor('approve:mapping'))->not->toBeNull()
+        ->and($administrator->activeApprovalAssignmentFor('approve:review'))->not->toBeNull()
+        ->and($administrator->activeApprovalAssignmentFor('approve:package'))->not->toBeNull();
+
     $this->get(route('dashboard'))
         ->assertSuccessful()
         ->assertSee('Workspace overview');
@@ -50,6 +66,7 @@ test('setup creates immutable country identity and the first administrator', fun
         ->and(Hash::check('password-password', User::query()->firstOrFail()->password))->toBeTrue();
 
     expect(DataSource::query()->count())->toBe(0);
+    expect(ReportingPeriod::query()->count())->toBe(0);
 
     $this->get('/setup')->assertNotFound();
     $this->post('/setup', [
@@ -61,6 +78,30 @@ test('setup creates immutable country identity and the first administrator', fun
         'password' => 'password-password',
         'password_confirmation' => 'password-password',
     ])->assertNotFound();
+});
+
+test('setup reports missing seed data without creating the instance', function () {
+    Permission::query()->delete();
+    Role::query()->delete();
+
+    $this->get('/setup')
+        ->assertSuccessful()
+        ->assertSee('Installation prerequisites missing')
+        ->assertSee('Application roles and permissions');
+
+    $this->post('/setup', [
+        'country_code' => 'ETH',
+        'default_locale' => 'en',
+        'timezone' => 'UTC',
+        'name' => 'First Administrator',
+        'email' => 'admin@example.test',
+        'password' => 'password-password',
+        'password_confirmation' => 'password-password',
+    ])->assertRedirectToRoute('installation.create')
+        ->assertSessionHasErrors('installation');
+
+    expect(ApplicationInstance::query()->count())->toBe(0)
+        ->and(User::query()->count())->toBe(0);
 });
 
 test('country identity cannot be changed after installation', function () {

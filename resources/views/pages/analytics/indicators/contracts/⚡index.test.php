@@ -17,8 +17,9 @@ it('renders the indicator contracts page SFC for an authorized steward', functio
         ->assertSee('Add contract')
         ->call('createReferenceView')
         ->assertSee('Source edition or release date, e.g. 2026-01.')
-        ->assertSee('Reporting period, e.g. 2024.')
-        ->assertSee('Source artifact checksum, preferably SHA-256.')
+        ->assertSee('Reference period')
+        ->assertSee('Source document URI')
+        ->assertDontSee('Source artifact checksum, preferably SHA-256.')
         ->assertSee('Immutable input version, e.g. reference-v1.');
 });
 

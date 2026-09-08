@@ -49,6 +49,17 @@ return [
         'currency_decimal_places' => 2,
     ],
 
+    'accounting_round' => [
+        'methodology_versions' => ['SHA 2011'],
+        'currencies' => ['DZD', 'AOA', 'BIF', 'BWP', 'CDF', 'CVE', 'DJF', 'EGP', 'ERN', 'ETB', 'EUR', 'GHS', 'GMD', 'GNF', 'KES', 'KMF', 'LRD', 'LSL', 'LYD', 'MAD', 'MGA', 'MRU', 'MUR', 'MWK', 'MZN', 'NAD', 'NGN', 'RWF', 'SCR', 'SDG', 'SLE', 'SOS', 'SSP', 'STN', 'SZL', 'TND', 'TZS', 'UGX', 'USD', 'XAF', 'XOF', 'ZAR', 'ZMW', 'ZWG'],
+    ],
+
+    'indicators' => [
+        'reference_series_keys' => ['GDP_CURRENT_ETB', 'GOVERNMENT_EXPENDITURE_ETB', 'POPULATION_PERSONS'],
+        'reference_units' => ['ETB', 'USD', 'persons', 'ratio'],
+        'units' => ['ETB', 'PERCENT', 'CURRENCY', 'USD_PER_CAPITA', 'PER_1000'],
+    ],
+
     'source_authorization' => [
         'operations' => array_map(static fn (SourceAuthorizationOperation $operation): string => $operation->value, SourceAuthorizationOperation::cases()),
     ],

@@ -56,6 +56,7 @@ class SourceAuthorizationGrantFactory extends Factory
             'geographies' => ['national'],
             'operations' => ['access', 'staging', 'transformation'],
             'data_usage_terms' => 'Retain for seven years. Internal Ethiopia analytical reuse. Owner clearance required for publication.',
+            'evidence_reference' => 'AUTHORIZATION-EVIDENCE-001',
             'effective_from' => now()->subDay(),
             'effective_until' => now()->addYear(),
             'status' => 'DRAFT',

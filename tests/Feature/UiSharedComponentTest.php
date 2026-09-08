@@ -52,10 +52,22 @@ it('keeps shared modal backdrops flush with the viewport', function () {
     expect($html)->toContain('class="fixed !mt-0 inset-0');
 });
 
+it('supports a wider shared modal size', function () {
+    $html = (string) $this->blade('<x-ui.modal size="3xl" title="Edit rule">Content</x-ui.modal>');
+
+    expect($html)->toContain('sm:max-w-3xl');
+});
+
 it('renders compact buttons as non-wrapping controls', function () {
     $html = (string) $this->blade('<x-ui.button size="compact">Edit</x-ui.button>');
 
     expect($html)->toContain('whitespace-nowrap')->toContain('min-h-8');
+});
+
+it('renders workflow buttons with the semantic info variant', function () {
+    $html = (string) $this->blade('<x-ui.button variant="info">Continue workflow</x-ui.button>');
+
+    expect($html)->toContain('bg-info')->toContain('border-info')->toContain('Continue workflow');
 });
 
 it('renders the shared back-button icon as a left arrow', function () {
@@ -80,6 +92,15 @@ it('keeps desktop table actions narrow and avoids wrapping button clusters', fun
 
         expect($contents)->not->toMatch('/<td[^>]*>\s*<div class="flex flex-wrap gap-2">/');
     }
+});
+
+it('keeps source decision draft actions in the normal document flow', function () {
+    $contents = file_get_contents(resource_path('views/pages/data-ingestion/sources/decisions/⚡index.blade.php')) ?: '';
+
+    expect($contents)
+        ->toContain('variant="info"')
+        ->not->toContain('sm:-mt-10')
+        ->not->toContain('sm:mr-36');
 });
 
 it('forwards an optional icon from x-data.empty-row to x-ui.empty-state', function () {

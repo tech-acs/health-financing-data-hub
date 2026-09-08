@@ -1,25 +1,30 @@
 <?php
 
 use App\Models\User;
+use App\Models\StatisticalReleasePackage;
 use Livewire\Livewire;
 
-it('renders the release outputs page SFC for an authorized user', function () {
+it('renders the release package outputs page SFC for an authorized user', function () {
     $user = User::factory()->administrator()->create();
+    $package = StatisticalReleasePackage::factory()->create();
 
     Livewire::actingAs($user)
-        ->test('pages::analytics.releases.outputs.index')
+        ->test('pages::analytics.releases.outputs.index', ['package' => $package])
         ->assertStatus(200)
-        ->assertSee('Release outputs')
-        ->assertSee('release-output-tab-working', false)
-        ->assertSee('aria-selected="true"', false);
+        ->assertSee('Release package outputs')
+        ->assertSee('SHA accounts')
+        ->assertSee('Indicators');
 });
 
-it('mounts the release output route view as the page SFC', function () {
+it('mounts the release package output route as the page SFC', function () {
     $user = User::factory()->administrator()->create();
+    $package = StatisticalReleasePackage::factory()->create(['version' => 'release-route-test']);
 
     $this->actingAs($user)
-        ->get(route('workspace.release-outputs.view', ['releaseOutputView' => 'history']))
+        ->get(route('workspace.release-outputs.package', ['package' => $package]))
         ->assertSuccessful()
-        ->assertSee('Release outputs')
-        ->assertSee('Release history');
+        ->assertSee('Release package outputs')
+        ->assertSee('release-route-test')
+        ->assertSee('>Release packages</a>', false)
+        ->assertSee('sidebar-submenu-link-active bg-surface-muted font-semibold text-foreground', false);
 });

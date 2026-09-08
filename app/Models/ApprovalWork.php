@@ -61,11 +61,16 @@ class ApprovalWork extends Model
             ->pluck('name')
             ->all();
 
-        return $query
+        $query = $query
             ->where('status', ApprovalWorkStatus::Pending)
             ->whereIn('action', $actions)
-            ->where('owner_id', '!=', $user->id)
             ->whereNotNull('subject_type');
+
+        if (config('health_financing.governance.allow_self_approval') !== true) {
+            $query->where('owner_id', '!=', $user->id);
+        }
+
+        return $query;
     }
 
     public function owner(): BelongsTo

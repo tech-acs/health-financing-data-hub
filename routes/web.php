@@ -153,6 +153,10 @@ Route::middleware([
         ->can('create', StatisticalReleasePackage::class)
         ->name('workspace.releases.create');
 
+    Route::livewire('/workspace/releases/{package}/outputs', 'pages::analytics.releases.outputs.index')
+        ->can('viewAny', StatisticalReleasePackage::class)
+        ->name('workspace.release-outputs.package');
+
     Route::livewire('/workspace/releases/{releaseView}', 'pages::analytics.releases.packages.index')
         ->where('releaseView', 'catalogue|draft-packages|review-queue|current-package|release-manifests')
         ->can('viewAny', StatisticalReleasePackage::class)
@@ -170,11 +174,6 @@ Route::middleware([
     Route::livewire('/workspace/governance/audit', 'pages::governance.audit.index')
         ->can('view:governance-audit')
         ->name('workspace.governance.audit');
-
-    Route::livewire('/workspace/release-outputs', 'pages::analytics.releases.outputs.index')->name('workspace.release-outputs.index');
-    Route::livewire('/workspace/release-outputs/{releaseOutputView}', 'pages::analytics.releases.outputs.index')
-        ->where('releaseOutputView', 'published|review|working|history')
-        ->name('workspace.release-outputs.view');
 
     Route::livewire('/workspace/simulator', 'pages::simulator.index')
         ->can('viewAny', SimulatorRun::class)
@@ -203,6 +202,14 @@ Route::middleware([
     Route::livewire('/administration/presentation-modules', 'pages::administration.presentation-modules.index')
         ->can('manage:presentation-modules')
         ->name('administration.presentation-modules');
+
+    Route::livewire('/administration/presentation-modules/featured-packages', 'pages::administration.presentation-modules.featured-packages.index')
+        ->can('manage:presentation-modules')
+        ->name('administration.presentation-modules.featured-packages');
+
+    Route::livewire('/administration/presentation-modules/dashboard-kpis', 'pages::administration.presentation-modules.dashboard-kpis.index')
+        ->can('manage:presentation-modules')
+        ->name('administration.presentation-modules.dashboard-kpis');
 
     Route::livewire('/administration/report-templates', 'pages::administration.report-templates.index')
         ->can('manage:national-report-templates')

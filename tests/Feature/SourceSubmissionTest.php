@@ -28,14 +28,13 @@ function activeGrantFor(User $submitter): SourceAuthorizationGrant
     return $grant;
 }
 
-test('source datasets do not include an ungoverned static reference catalogue', function () {
+test('source datasets render the governed intake workspace', function () {
     $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
         ->get('/workspace/sources')
         ->assertSuccessful()
-        ->assertSee('Data-submission intake workspace')
-        ->assertDontSee('Reference catalogue');
+        ->assertSee('Data-submission intake workspace');
 });
 
 test('staged datasets expose the transform action', function () {

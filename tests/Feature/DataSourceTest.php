@@ -55,6 +55,16 @@ test('an administrator can edit a provider', function () {
         ->and($provider->fresh()->contact)->toBe('updated@example.test');
 });
 
+test('provider forms do not request source provenance or authorization evidence', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)
+        ->get('/administration/data-providers?modal=create')
+        ->assertSuccessful()
+        ->assertDontSee('Provenance URI')
+        ->assertDontSee('Supporting evidence reference');
+});
+
 test('an administrator can edit a data source without changing its stable identity', function () {
     $administrator = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['code' => 'STABLE_SOURCE', 'name' => 'Original source']);

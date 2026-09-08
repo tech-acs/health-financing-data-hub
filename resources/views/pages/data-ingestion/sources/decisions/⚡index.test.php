@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Models\SourceRow;
 use App\Models\StagedSource;
 use Livewire\Livewire;
 
@@ -24,13 +25,17 @@ it('mounts the source decisions route as the page SFC', function () {
         ->assertSee('Source-of-record decisions');
 });
 
-it('reveals candidate assessments when a staged source is selected', function () {
+it('reveals compatible candidate assessments after an upstream scope is selected', function () {
     $reviewer = User::factory()->administrator()->create();
     $source = StagedSource::factory()->create();
+    $row = SourceRow::factory()->for($source)->create();
 
     Livewire::actingAs($reviewer)
         ->test('pages::data-ingestion.sources.decisions.index')
         ->call('create')
+        ->assertSee('Upstream decision scope')
+        ->assertDontSee('Candidate value')
+        ->set('scopeSourceRowId', $row->id)
         ->assertSeeHtml('wire:model.live="candidateIds"')
         ->set('candidateIds', [$source->id])
         ->assertSee('Authority')

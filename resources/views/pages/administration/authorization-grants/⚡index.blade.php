@@ -48,6 +48,8 @@ new class extends Component
 
     public string $dataUsageTerms = '';
 
+    public string $evidenceReference = '';
+
     public string $effectiveFrom = '';
 
     public ?string $effectiveUntil = null;
@@ -107,6 +109,7 @@ new class extends Component
             'operations' => $this->operations,
             'authorizedUserIds' => $this->authorizedUserIds,
             'dataUsageTerms' => $this->dataUsageTerms,
+            'evidenceReference' => $this->evidenceReference,
             'effectiveFrom' => $this->effectiveFrom,
             'effectiveUntil' => $this->effectiveUntil,
         ], [
@@ -126,6 +129,7 @@ new class extends Component
             'authorizedUserIds' => ['required', 'array', 'min:1'],
             'authorizedUserIds.*' => [Rule::exists('users', 'id')->where('country_code', config('health_financing.instance.country_code'))],
             'dataUsageTerms' => ['required', 'string', 'max:6000'],
+            'evidenceReference' => ['required', 'string', 'max:2048'],
             'effectiveFrom' => ['required', 'date'],
             'effectiveUntil' => ['nullable', 'date', 'after:effectiveFrom'],
         ])->validate();
@@ -142,11 +146,12 @@ new class extends Component
             'operations' => $validated['operations'],
             'authorized_user_ids' => $validated['authorizedUserIds'],
             'data_usage_terms' => $validated['dataUsageTerms'],
+            'evidence_reference' => $validated['evidenceReference'],
             'effective_from' => $validated['effectiveFrom'],
             'effective_until' => $validated['effectiveUntil'],
         ]);
 
-        $this->reset('dataSourceId', 'grantName', 'sourceName', 'concepts', 'periods', 'geographies', 'authorizedUserIds', 'dataUsageTerms', 'effectiveUntil');
+        $this->reset('dataSourceId', 'grantName', 'sourceName', 'concepts', 'periods', 'geographies', 'authorizedUserIds', 'dataUsageTerms', 'evidenceReference', 'effectiveUntil');
         $this->message = 'Source-data authorization grant draft created.';
         $this->dispatch('grant-created');
     }
@@ -342,7 +347,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Source authorization grants', 'url' => route('administration.authorization-grants')], ...($view === 'create' ? [['label' => 'Create grant']] : [])]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Source authorization grants', 'url' => route('administration.authorization-grants')], ...($view === 'create' ? [['label' => 'Create grant']] : [])]" />
     @if ($view === 'create')
         <x-layout.page-header eyebrow="System" title="Create source authorization grant" description="Record provider terms and permitted data use before review and activation.">
             <x-slot name="actions"><x-ui.button :href="route('administration.authorization-grants')" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to grants</x-ui.button></x-slot>
@@ -357,7 +362,7 @@ new class extends Component
     <x-ui.validation-summary title="Grant requires attention" />
 
     @if ($view === 'create')
-        <x-ui.panel title="Grant terms" description="Select the source system, scope, authorized users, permitted operations, and data usage terms.">
+        <x-ui.panel title="Grant terms" description="Select the source system, scope, authorized users, permitted operations, usage terms, and supporting evidence.">
         <form wire:submit="submitGrantForm" class="grid gap-4 md:grid-cols-2">
                 <x-ui.select id="data-source" label="Source system" wire:model.live="dataSourceId" required>
                     <option value="">Select a source system</option>
@@ -399,6 +404,7 @@ new class extends Component
             @enderror
             </div>
             <x-ui.textarea id="data-usage-terms" label="Data usage terms" hint="Describe retention requirements, permitted reuse, and conditions for publishing or sharing the data or derived outputs." wire:model="dataUsageTerms" class="md:col-span-2" required />
+            <x-ui.input id="evidence-reference" label="Supporting evidence reference" hint="Identify the agreement, authorization record, or other evidence supporting this grant. Required before review." wire:model="evidenceReference" class="md:col-span-2" />
             <x-ui.input id="grant-effective-from" label="Effective from" hint="The date this grant becomes valid." type="date" wire:model="effectiveFrom" required />
             <x-ui.input id="grant-effective-until" label="Effective until" hint="Leave empty for an open-ended grant with no expiry date." type="date" wire:model="effectiveUntil" />
             <div class="flex items-end justify-end md:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="submitGrantForm"><span wire:loading.remove wire:target="submitGrantForm">Create draft grant</span><span wire:loading wire:target="submitGrantForm">Creating grant...</span></x-ui.button></div>

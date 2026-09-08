@@ -1,8 +1,13 @@
 <?php
 
 use App\Enums\DisclosureClearanceDecision;
+use App\Enums\ShaAccountStatus;
+use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
+use App\Models\ReleasePackageItem;
+use App\Models\ShaAccount;
+use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\DisclosureClearanceService;
 use Illuminate\Database\Eloquent\Factories\Sequence;
@@ -60,7 +65,7 @@ test('disclosure clearance workspace is Ethiopia scoped', function () {
 
     $this->actingAs($user)->get('/workspace/governance/disclosure-clearances')
         ->assertSuccessful()
-        ->assertSee('Restricted outputs awaiting review')
+        ->assertSee('Outputs awaiting review')
         ->assertSee('Disclosure clearances')
         ->assertDontSee('P E N D I N G');
 
@@ -79,9 +84,9 @@ test('disclosure assessment is scoped to the selected output', function () {
 
     Livewire::actingAs($reviewer)
         ->test('pages::governance.disclosure-clearances.index')
-        ->assertSet('selectedIndicatorId', null)
-        ->call('selectIndicator', $indicator->id)
-        ->assertSet('selectedIndicatorId', $indicator->id)
+        ->assertSet('selectedOutputId', null)
+        ->call('selectOutput', 'derived_indicator', $indicator->id)
+        ->assertSet('selectedOutputId', $indicator->id)
         ->assertSee($indicator->code)
         ->set('assessment', $assessment)
         ->set('sourceTermsAllowed', true)
@@ -89,6 +94,36 @@ test('disclosure assessment is scoped to the selected output', function () {
         ->assertHasNoErrors()
         ->assertSet('selectedIndicatorId', null)
         ->assertSee('Disclosure clearance review created.');
+});
+
+test('disclosure review queue includes SHA accounts from current releases', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved]);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'derived_indicator_id' => null]);
+
+    Livewire::actingAs($reviewer)
+        ->test('pages::governance.disclosure-clearances.index')
+        ->assertSee($account->account_id)
+        ->assertSee('SHA account')
+        ->assertSee($package->version);
+});
+
+test('a SHA account clearance must belong to an approved current release package', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved]);
+    $attributes = [...clearanceAttributes(restrictedIndicator(), 'public'), 'artifact_type' => 'sha_account', 'artifact_id' => $account->id, 'output_type' => 'sha_account', 'output_id' => $account->id, 'statistical_release_package_id' => $package->id, 'manifest_linkage' => ['output' => $account->account_id, 'version' => $account->version]];
+
+    expect(fn () => app(DisclosureClearanceService::class)->create($reviewer, $attributes))->toThrow(ValidationException::class);
+
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'derived_indicator_id' => null]);
+
+    $clearance = app(DisclosureClearanceService::class)->create($reviewer, $attributes);
+
+    expect($clearance->output_type)->toBe('sha_account')
+        ->and($clearance->output_id)->toBe($account->id)
+        ->and($clearance->statistical_release_package_id)->toBe($package->id);
 });
 
 test('disclosure clearance history filters and paginates through URL state', function () {

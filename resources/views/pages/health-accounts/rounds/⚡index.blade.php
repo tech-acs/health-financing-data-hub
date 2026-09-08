@@ -101,6 +101,7 @@ new class extends Component
     public function cancelEdit(): void
     {
         $this->resetRoundForm();
+        $this->roundView = 'index';
     }
 
     public function closeRound(int $roundId): void
@@ -154,27 +155,37 @@ new class extends Component
         <x-ui.panel :title="$editingRoundId ? 'Edit round metadata' : 'Open a round'" :description="$editingRoundId ? 'Metadata is editable until the round is closed or its first SHA account is assembled.' : 'Multiple rounds may stay open for the same reporting period.'">
             <form wire:submit="createRound" class="space-y-4">
                 <x-ui.input wire:model="name" label="Round name" required placeholder="Official FY 2024/25 estimate" />
-                <x-ui.textarea wire:model="description" label="Description" />
-                <x-ui.textarea wire:model="purpose" label="Purpose" required hint="Why is this accounting exercise being conducted?" />
+                <div class="grid gap-4 lg:grid-cols-2">
+                    <x-ui.textarea wire:model="description" label="Description" />
+                    <x-ui.textarea wire:model="purpose" label="Purpose" required hint="Why is this accounting exercise being conducted?" />
+                </div>
                 <x-ui.textarea wire:model="analyticalScope" label="Analytical scope" required hint="Describe included geography, populations, expenditure boundaries, and exclusions." />
                 <div class="border-t border-border pt-4">
                     <p class="text-sm font-semibold text-foreground">Methodology and currency</p>
-                    <div class="mt-3 space-y-4">
-                        <div class="grid gap-4 sm:grid-cols-2">
-                            <x-ui.input wire:model="methodologyVersion" label="Methodology version" required />
-                            <x-ui.input wire:model="reportingCurrency" label="Reporting currency" required maxlength="3" hint="Use an ISO 4217 code, such as ETB." />
-                        </div>
+                    <div class="mt-3 grid gap-4 lg:grid-cols-3">
+                        <x-ui.select wire:model="methodologyVersion" label="Methodology version" required>
+                            <option value="">Select methodology</option>
+                            @foreach (config('health_financing.accounting_round.methodology_versions', []) as $methodology)
+                                <option value="{{ $methodology }}">{{ $methodology }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <x-ui.select wire:model="reportingCurrency" label="Reporting currency" required>
+                            <option value="">Select currency</option>
+                            @foreach (config('health_financing.accounting_round.currencies', []) as $currency)
+                                <option value="{{ $currency }}">{{ $currency }}</option>
+                            @endforeach
+                        </x-ui.select>
                         <x-ui.select wire:model="currencyBasis" label="Currency basis" required>
                             @foreach (CurrencyBasis::cases() as $basis)
                                 <option value="{{ $basis->value }}">{{ str($basis->value)->lower()->headline() }}</option>
                             @endforeach
                         </x-ui.select>
-                        <x-ui.textarea wire:model="exchangeRateBasis" label="Exchange-rate basis" hint="Optional source or method used for currency conversion." />
+                        <x-ui.textarea class="lg:col-span-2" wire:model="exchangeRateBasis" label="Exchange-rate basis" hint="Optional source or method used for currency conversion." />
                     </div>
                 </div>
                 <div class="border-t border-border pt-4">
                     <p class="text-sm font-semibold text-foreground">Preparation context</p>
-                    <div class="mt-3 space-y-4">
+                    <div class="mt-3 grid gap-4 lg:grid-cols-3">
                         <x-ui.textarea wire:model="assumptions" label="Assumptions" />
                         <x-ui.textarea wire:model="limitations" label="Limitations" />
                         <x-ui.textarea wire:model="preparationNotes" label="Preparation notes" hint="Optional policy questions, financing-flow context, or setup decisions." />
@@ -197,7 +208,7 @@ new class extends Component
                 @forelse ($this->rounds as $round)
                     <article class="flex flex-wrap items-start justify-between gap-4 rounded-md border border-border p-4">
                         <div>
-                            <h2 class="font-semibold text-foreground">{{ $round->name }}</h2>
+                            <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-foreground">{{ $round->name }}</h2><x-ui.badge :variant="$round->status === 'OPEN' ? 'success' : 'neutral'">{{ str($round->status)->lower()->headline() }}</x-ui.badge></div>
                             <p class="mt-1 text-sm text-muted">{{ $round->description ?: 'No description provided.' }}</p>
                             <p class="mt-2 text-xs text-muted">{{ $round->periods->pluck('label')->join(', ') }}</p>
                             @if ($round->purpose)
@@ -214,10 +225,9 @@ new class extends Component
                             @if ($round->classification_versions)
                                 <p class="mt-2 text-xs text-muted">Classifications: {{ collect($round->classification_versions)->map(fn (string $version, string $dimension): string => $dimension.' '.$version)->join(', ') }}</p>
                             @endif
-                            <p class="mt-2 text-xs {{ $round->metadataIsEditable() ? 'text-success' : 'text-muted' }}">{{ $round->metadataIsEditable() ? 'Metadata editable' : 'Metadata locked' }}</p>
+                            <p class="mt-2 text-xs {{ $round->metadataIsEditable() ? 'text-success' : 'text-muted' }}">{{ $round->metadataIsEditable() ? 'Editable until an account is assembled or the round is closed.' : 'Metadata locked after account assembly or round closure.' }}</p>
                         </div>
                         <div class="flex items-center gap-3">
-                            <x-ui.badge :variant="$round->status === 'OPEN' ? 'success' : 'neutral'">{{ $round->status }}</x-ui.badge>
                             @if ($round->metadataIsEditable())
                                 <x-ui.button wire:click="editRound({{ $round->id }})" variant="secondary">Edit</x-ui.button>
                             @endif

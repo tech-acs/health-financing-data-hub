@@ -155,7 +155,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Source registry'], ['label' => 'Source systems']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Source systems']]" />
         <x-layout.page-header eyebrow="System" title="Source systems" description="Register source systems and dataset series used by ingestion, authorization, and cross-walks.">
         <x-slot name="actions"><x-ui.button :href="route('administration.data-sources', ['modal' => 'create'])"><x-ui.icon name="plus" size="4" /> Add source system</x-ui.button></x-slot>
     </x-layout.page-header>

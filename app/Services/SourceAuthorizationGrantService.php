@@ -50,6 +50,7 @@ class SourceAuthorizationGrantService
             'authorized_user_ids' => ['required', 'array', 'min:1'],
             'authorized_user_ids.*' => ['required', 'integer'],
             'data_usage_terms' => ['required', 'string', 'max:6000'],
+            'evidence_reference' => ['nullable', 'string', 'max:2048'],
             'effective_from' => ['required', 'date'],
             'effective_until' => ['nullable', 'date', 'after:effective_from'],
         ])->validate();
@@ -96,8 +97,8 @@ class SourceAuthorizationGrantService
                 ->exists()) {
                 throw ValidationException::withMessages(['pipeline' => 'The selected source system must have an active ingestion pipeline before the grant can be submitted for review.']);
             }
-            if (blank($grant->sourceOwner?->evidence_reference)) {
-                throw ValidationException::withMessages(['evidence_reference' => 'Source-owner evidence is required before a grant can be submitted for review.']);
+            if (blank($grant->evidence_reference)) {
+                throw ValidationException::withMessages(['evidence_reference' => 'Supporting evidence is required before a grant can be submitted for review.']);
             }
             $approvalWork = ApprovalWork::create([
                 'work_type' => 'grant',

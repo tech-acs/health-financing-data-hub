@@ -3,7 +3,6 @@
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Enums\GeographyLevel;
 use App\Models\DerivedIndicator;
-use App\Models\Geography;
 use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
 use App\Services\StatisticalReleasePackageService;
@@ -31,9 +30,7 @@ new class extends Component
 
     public ?string $message = null;
 
-    public string $referencePeriod = '2024';
-
-    public string $referencePeriods = '2024';
+    public string $referencePeriod = '';
 
     public string $version = 'release-v1';
 
@@ -69,6 +66,7 @@ new class extends Component
     {
         if (request()->routeIs('workspace.releases.create')) {
             $this->view = 'create';
+            $this->syncPeriodToApprovedOutputs();
             $this->syncGeographyToApprovedAccounts();
             $this->syncReleaseVersionToAvailable();
 
@@ -104,26 +102,23 @@ new class extends Component
         $this->resetPage();
     }
 
-    public function updatedReferencePeriods(string $value): void
-    {
-        $period = collect(preg_split('/\r\n|\r|\n/', $value) ?: [])->map(fn (string $line): string => trim($line))->filter()->first();
-        if ($period !== null) {
-            $this->referencePeriod = $period;
-            $this->syncGeographyToApprovedAccounts();
-            $this->syncReleaseVersionToAvailable();
-        }
-    }
-
     public function updatedReferencePeriod(): void
     {
+        $this->reset('selectedAccounts', 'selectedIndicators');
         $this->syncGeographyToApprovedAccounts();
         $this->syncReleaseVersionToAvailable();
+    }
+
+    public function updatedGeography(): void
+    {
+        $this->reset('selectedAccounts', 'selectedIndicators');
     }
 
     public function create(): void
     {
         $this->authorize('create', StatisticalReleasePackage::class);
         $this->view = 'create';
+        $this->syncPeriodToApprovedOutputs();
         $this->syncGeographyToApprovedAccounts();
         $this->syncReleaseVersionToAvailable();
     }
@@ -136,11 +131,9 @@ new class extends Component
 
     public function assemble(): void
     {
-        $periods = $this->parseLines($this->referencePeriods);
-        $periods = $periods === [] ? [$this->referencePeriod] : $periods;
         $items = collect($this->selectedAccounts)->map(fn ($id): array => ['type' => 'sha_account', 'id' => (int) $id])->merge(collect($this->selectedIndicators)->map(fn ($id): array => ['type' => 'derived_indicator', 'id' => (int) $id]))->values()->all();
         $this->packageService->assemble(auth()->user(), [
-            'reference_period' => $periods[0], 'reference_periods' => $periods, 'version' => $this->version,
+            'reference_period' => $this->referencePeriod, 'version' => $this->version,
             'scope' => ['geography' => $this->geography], 'is_partial' => $this->isPartial,
             'excluded_outputs' => $this->parseLines($this->excludedOutputs), 'domain_gaps' => $this->parseLines($this->domainGaps),
             'limitations' => $this->parseLines($this->limitations), 'quality_assessment' => ['status' => 'PENDING'],
@@ -290,6 +283,7 @@ new class extends Component
             ->where('status', 'APPROVED')
             ->where('period', $this->referencePeriod)
             ->where('geography', $this->geography)
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
             ->latest()
             ->limit(100)
             ->get();
@@ -298,13 +292,27 @@ new class extends Component
     #[Computed]
     public function indicators()
     {
-        return DerivedIndicator::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
+        return $this->eligibleIndicators
             ->where('period', $this->referencePeriod)
             ->where('geography', $this->geography)
-            ->latest()
-            ->limit(100)
-            ->get();
+            ->values();
+    }
+
+    #[Computed]
+    public function availablePeriods(): array
+    {
+        $accountPeriods = ShaAccount::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'APPROVED')
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
+            ->pluck('period');
+
+        return $accountPeriods
+            ->merge($this->eligibleIndicators->pluck('period'))
+            ->unique()
+            ->sortDesc()
+            ->values()
+            ->all();
     }
 
     #[Computed]
@@ -314,37 +322,43 @@ new class extends Component
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('status', 'APPROVED')
             ->where('period', $this->referencePeriod)
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
             ->distinct()
             ->orderBy('geography')
             ->pluck('geography')
             ->all();
-        $indicatorGeographies = DerivedIndicator::query()
-            ->with('contract')
-            ->where('country_code', config('health_financing.instance.country_code'))
+        $indicatorGeographies = $this->eligibleIndicators
             ->where('period', $this->referencePeriod)
-            ->whereNotNull('geography_id')
-            ->whereHas('contract', fn ($query) => $query->where('status', 'APPROVED')->whereIn('geography_applicability', ['regional', 'national_and_regional']))
-            ->get()
-            ->pipe(function ($indicators) {
-                $geographies = Geography::query()->whereIn('id', $indicators->pluck('geography_id')->filter())->get()->keyBy('id');
-
-                return $indicators->map(fn (DerivedIndicator $indicator): array => [$indicator, $geographies->get($indicator->geography_id)]);
-            })
-            ->filter(function (array $entry): bool {
-                $geography = $entry[1];
-                $indicator = $entry[0];
-                $contract = $indicator->contract;
-                if ($geography === null || $contract === null || $indicator->geography_id !== $geography->id || ! $geography->is_active) {
-                    return false;
-                }
-                $level = $geography->level instanceof GeographyLevel ? $geography->level->value : (string) $geography->level;
-
-                return $level !== GeographyLevel::National->value && in_array($level, $contract->geography_levels ?? [], true) && $contract->geography_aggregation !== null;
-            })
-            ->map(fn (array $entry): string => $entry[0]->geography)
+            ->pluck('geography')
             ->all();
 
         return collect([...$shaGeographies, ...$indicatorGeographies])->unique()->sort()->values()->all();
+    }
+
+    #[Computed]
+    public function eligibleIndicators()
+    {
+        return DerivedIndicator::query()
+            ->with(['contract', 'geographyRecord'])
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereHas('contract', fn ($query) => $query->where('status', 'APPROVED'))
+            ->whereHas('geographyRecord', fn ($query) => $query->where('is_active', true))
+            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
+            ->latest()
+            ->limit(100)
+            ->get()
+            ->filter(function (DerivedIndicator $indicator): bool {
+                $geography = $indicator->geographyRecord;
+                $contract = $indicator->contract;
+                if ($geography === null || $contract === null || $indicator->geography !== $geography->code) {
+                    return false;
+                }
+                $level = $geography->level instanceof GeographyLevel ? $geography->level->value : (string) $geography->level;
+                $applicability = $contract->geography_applicability ?? 'national_only';
+
+                return ($level === GeographyLevel::National->value && $applicability !== 'regional')
+                    || ($level !== GeographyLevel::National->value && in_array($applicability, ['regional', 'national_and_regional'], true) && in_array($level, $contract->geography_levels ?? [], true) && $contract->geography_aggregation !== null);
+            });
     }
 
     public function render(): mixed
@@ -370,6 +384,11 @@ new class extends Component
     private function syncGeographyToApprovedAccounts(): void
     {
         $this->geography = $this->availableGeographies[0] ?? '';
+    }
+
+    private function syncPeriodToApprovedOutputs(): void
+    {
+        $this->referencePeriod = $this->availablePeriods[0] ?? '';
     }
 
     private function syncReleaseVersionToAvailable(): void
@@ -404,7 +423,7 @@ new class extends Component
     @if ($view === 'create')
         <x-ui.panel title="Assemble statistical release package" description="Select only approved outputs. Partial packages must document exclusions, domain gaps, and accepted limitations.">
             <form wire:submit="assemble" class="space-y-6">
-                <div class="grid gap-4 md:grid-cols-3"><x-ui.textarea wire:model="referencePeriods" label="Declared period(s)" hint="One period per line" required /><x-ui.input wire:model="version" label="Release version" required /><x-ui.select wire:model.live="geography" label="Geography" required><option value="">Select geography</option>@foreach ($this->availableGeographies as $availableGeography)<option value="{{ $availableGeography }}">{{ $availableGeography }}</option>@endforeach</x-ui.select></div>
+                <div class="grid gap-4 md:grid-cols-3"><x-ui.select wire:model.live="referencePeriod" label="Reference period" hint="Periods come from approved outputs in the selected accounting round." required><option value="">{{ $this->availablePeriods === [] ? 'No eligible periods available' : 'Select period' }}</option>@foreach ($this->availablePeriods as $availablePeriod)<option value="{{ $availablePeriod }}">{{ $availablePeriod }}</option>@endforeach</x-ui.select><x-ui.input wire:model="version" label="Release version" required /><x-ui.select wire:model.live="geography" label="Geography" hint="Geographies come from approved outputs for the selected period." required><option value="">{{ $this->availableGeographies === [] ? 'No eligible geographies available' : 'Select geography' }}</option>@foreach ($this->availableGeographies as $availableGeography)<option value="{{ $availableGeography }}">{{ $availableGeography }}</option>@endforeach</x-ui.select></div>
                 <div class="grid gap-4 md:grid-cols-2">
                     <x-ui.panel title="Approved SHA accounts" description="Select the approved accounts this package will publish.">
                         <div class="space-y-3">
@@ -412,7 +431,7 @@ new class extends Component
                                 <x-ui.empty-state title="No approved SHA accounts match this scope" description="Approve a SHA account for this period and geography before including it in a package." icon="accounts" />
                             @else
                                 @foreach ($this->accounts as $account)
-                                    <div class="flex items-start gap-3 rounded-md border border-border bg-surface-muted p-3 text-sm"><x-ui.checkbox wire:model="selectedAccounts" value="{{ $account->id }}" /><span><span class="block font-medium text-foreground">{{ $account->account_id }}</span><span class="block text-xs text-muted">{{ $account->period }} / {{ $account->version }} / {{ $account->geography }}</span></span></div>
+                                    <div class="flex items-start gap-3 rounded-md border border-border bg-surface-muted p-3 text-sm"><x-ui.checkbox wire:model="selectedAccounts" value="{{ $account->id }}" /><span><span class="block font-medium text-foreground">{{ $account->version }}</span><span class="block text-xs text-muted">{{ $account->period }} / {{ str($account->geography)->headline() }} · Approved SHA account</span></span></div>
                                 @endforeach
                             @endif
                         </div>
@@ -423,7 +442,7 @@ new class extends Component
                                 <x-ui.empty-state title="No indicators match this scope" description="Calculate indicators for this period and geography before including them in a package." icon="indicators" />
                             @else
                                 @foreach ($this->indicators as $indicator)
-                                    <div class="flex items-start gap-3 rounded-md border border-border bg-surface-muted p-3 text-sm"><x-ui.checkbox wire:model="selectedIndicators" value="{{ $indicator->id }}" /><span><span class="block font-medium text-foreground">{{ $indicator->code }}</span><span class="block text-xs text-muted">{{ $indicator->result_version }} / {{ $indicator->quality_status->value }} / {{ $indicator->data_type }}</span></span></div>
+                                    <div class="flex items-start gap-3 rounded-md border border-border bg-surface-muted p-3 text-sm"><x-ui.checkbox wire:model="selectedIndicators" value="{{ $indicator->id }}" /><span><span class="block font-medium text-foreground">{{ $indicator->contract?->title ?? 'Indicator title not recorded' }}</span><span class="block text-xs font-semibold text-primary">{{ $indicator->code }}</span><span class="block text-xs text-muted">{{ $indicator->result_version }} / {{ $indicator->quality_status->value }} / {{ $indicator->data_type }}</span></span></div>
                                 @endforeach
                             @endif
                         </div>
@@ -431,7 +450,7 @@ new class extends Component
                 </div>
                 <label class="flex items-center gap-3 text-sm font-medium text-foreground"><input type="checkbox" wire:model="isPartial" class="rounded border-border text-primary focus:ring-primary">This is an explicitly scoped partial package</label>
                 <div class="grid gap-4 md:grid-cols-3"><x-ui.textarea wire:model="excludedOutputs" label="Excluded outputs" hint="One output per line" /><x-ui.textarea wire:model="domainGaps" label="Domain gaps" hint="One gap per line" /><x-ui.textarea wire:model="limitations" label="Accepted limitations" hint="One limitation per line" /></div>
-                <div class="flex justify-end gap-2"><x-ui.button type="button" wire:click="index" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit" wire:loading.attr="disabled" variant="primary">Assemble draft</x-ui.button></div>
+                <div class="flex justify-end gap-2"><x-ui.button type="button" wire:click="index" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit" wire:loading.attr="disabled" variant="primary" :disabled="$referencePeriod === '' || $geography === ''">Assemble draft</x-ui.button></div>
             </form>
         </x-ui.panel>
     @else
@@ -464,17 +483,17 @@ new class extends Component
                     <tbody class="divide-y divide-border">
                         @foreach ($this->packages as $package)
                                 <tr>
-                                    <td class="px-5 py-4"><p class="font-medium text-foreground">{{ $package->version }}</p><p class="text-xs text-muted">{{ $package->reference_period }} / {{ $package->package_id }}</p></td>
+                                    <td class="px-5 py-4"><a href="{{ route('workspace.release-outputs.package', ['package' => $package->id]) }}" wire:navigate class="font-medium text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ $package->version }}</a><p class="text-xs text-muted">{{ $package->reference_period }} / {{ $package->package_id }}</p></td>
                                     <td class="px-5 py-4 text-muted">{{ $package->scope['geography'] ?? '—' }} @if ($package->is_partial)<span class="text-warning">/ partial</span>@endif</td>
                                     <td class="px-5 py-4 text-muted"><p>{{ $package->items->count() }} included</p>@if ($package->dependency_manifest)<details class="mt-2"><summary class="cursor-pointer text-xs font-semibold text-primary">View manifest</summary><ul class="mt-2 space-y-1 text-xs">@foreach ($package->dependency_manifest as $manifest)<li>{{ str($manifest['type'] ?? 'output')->replace('_', ' ')->headline() }} · {{ $manifest['version'] ?? '—' }} · {{ $manifest['period'] ?? '—' }} / {{ $manifest['geography'] ?? '—' }}</li>@endforeach</ul></details>@endif</td>
                                     <td class="px-5 py-4"><x-ui.badge :variant="$package->status->value === 'APPROVED' ? 'success' : ($package->status->value === 'REVIEW' ? 'warning' : 'neutral')">{{ $package->status->value }}{{ $package->is_current ? ' / current' : '' }}</x-ui.badge></td>
-                                    <td class="whitespace-nowrap px-5 py-4 text-right">@if ($package->status->value === 'DRAFT')<x-ui.button wire:click="submit({{ $package->id }})" wire:loading.attr="disabled" variant="secondary" size="compact">Submit</x-ui.button>@elseif ($package->status->value === 'REVIEW')<div class="inline-flex items-center gap-2"><x-ui.button wire:click="approve({{ $package->id }})" wire:loading.attr="disabled" variant="primary" size="compact">Approve</x-ui.button><x-ui.action-menu label="More actions for {{ $package->version }}"><button type="button" role="menuitem" wire:click="$set('rejectionPackageId', {{ $package->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Reject</button></x-ui.action-menu></div>@elseif ($package->status->value === 'APPROVED')<div class="inline-flex items-center gap-2"><x-ui.button wire:click="openWithdrawModal({{ $package->id }})" variant="danger" size="compact">Withdraw</x-ui.button><x-ui.action-menu label="More actions for {{ $package->version }}"><button type="button" role="menuitem" wire:click="openSupersedeModal({{ $package->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</button></x-ui.action-menu></div>@endif</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-right"><div class="inline-flex items-center gap-2"><x-ui.button :href="route('workspace.release-outputs.package', ['package' => $package->id])" wire:navigate variant="secondary" size="compact">View outputs</x-ui.button>@if ($package->status->value === 'DRAFT')<x-ui.button wire:click="submit({{ $package->id }})" wire:loading.attr="disabled" variant="secondary" size="compact">Submit</x-ui.button>@elseif ($package->status->value === 'REVIEW')<x-ui.button wire:click="approve({{ $package->id }})" wire:loading.attr="disabled" variant="primary" size="compact">Approve</x-ui.button><x-ui.action-menu label="More actions for {{ $package->version }}"><button type="button" role="menuitem" wire:click="$set('rejectionPackageId', {{ $package->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Reject</button></x-ui.action-menu>@elseif ($package->status->value === 'APPROVED')<x-ui.button wire:click="openWithdrawModal({{ $package->id }})" variant="danger" size="compact">Withdraw</x-ui.button><x-ui.action-menu label="More actions for {{ $package->version }}"><button type="button" role="menuitem" wire:click="openSupersedeModal({{ $package->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</button></x-ui.action-menu>@endif</div></td>
                                 </tr>
                         @endforeach
                     </tbody>
                 </table>
             </x-data.table>
-             <div class="divide-y divide-border md:hidden">@foreach ($this->packages as $package)<article wire:key="mobile-release-package-{{ $package->id }}" class="space-y-3 p-4"><div class="flex items-start justify-between gap-3"><div><p class="font-medium text-foreground">{{ $package->version }}</p><p class="mt-1 text-xs text-muted">{{ $package->reference_period }} / {{ $package->package_id }}</p></div><x-ui.badge :variant="$package->status->value === 'APPROVED' ? 'success' : ($package->status->value === 'REVIEW' ? 'warning' : 'neutral')">{{ $package->status->value }}{{ $package->is_current ? ' / current' : '' }}</x-ui.badge></div><dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Scope</dt><dd class="mt-1 font-medium text-foreground">{{ $package->scope['geography'] ?? '—' }}</dd></div><div><dt class="text-muted">Outputs</dt><dd class="mt-1 font-medium text-foreground">{{ $package->items->count() }} included</dd></div></dl>@if ($package->dependency_manifest)<details><summary class="cursor-pointer text-xs font-semibold text-primary">View manifest</summary><ul class="mt-2 space-y-1 text-xs">@foreach ($package->dependency_manifest as $manifest)<li>{{ str($manifest['type'] ?? 'output')->replace('_', ' ')->headline() }} · {{ $manifest['version'] ?? '—' }} · {{ $manifest['period'] ?? '—' }} / {{ $manifest['geography'] ?? '—' }}</li>@endforeach</ul></details>@endif<div class="flex flex-wrap gap-2">@if ($package->status->value === 'DRAFT')<x-ui.button size="sm" variant="secondary" wire:click="submit({{ $package->id }})" wire:loading.attr="disabled" wire:target="submit({{ $package->id }})">Submit</x-ui.button>@elseif ($package->status->value === 'REVIEW')<x-ui.button size="sm" variant="primary" wire:click="approve({{ $package->id }})" wire:loading.attr="disabled" wire:target="approve({{ $package->id }})">Approve</x-ui.button><x-ui.button size="sm" variant="secondary" wire:click="$set('rejectionPackageId', {{ $package->id }})">Reject</x-ui.button>@elseif ($package->status->value === 'APPROVED')<x-ui.button size="sm" variant="danger" wire:click="openWithdrawModal({{ $package->id }})">Withdraw</x-ui.button><x-ui.button size="sm" variant="secondary" wire:click="openSupersedeModal({{ $package->id }})">Supersede</x-ui.button>@endif</div></article>@endforeach</div>
+             <div class="divide-y divide-border md:hidden">@foreach ($this->packages as $package)<article wire:key="mobile-release-package-{{ $package->id }}" class="space-y-3 p-4"><div class="flex items-start justify-between gap-3"><div><a href="{{ route('workspace.release-outputs.package', ['package' => $package->id]) }}" wire:navigate class="font-medium text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ $package->version }}</a><p class="mt-1 text-xs text-muted">{{ $package->reference_period }} / {{ $package->package_id }}</p></div><x-ui.badge :variant="$package->status->value === 'APPROVED' ? 'success' : ($package->status->value === 'REVIEW' ? 'warning' : 'neutral')">{{ $package->status->value }}{{ $package->is_current ? ' / current' : '' }}</x-ui.badge></div><dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Scope</dt><dd class="mt-1 font-medium text-foreground">{{ $package->scope['geography'] ?? '—' }}</dd></div><div><dt class="text-muted">Outputs</dt><dd class="mt-1 font-medium text-foreground">{{ $package->items->count() }} included</dd></div></dl>@if ($package->dependency_manifest)<details><summary class="cursor-pointer text-xs font-semibold text-primary">View manifest</summary><ul class="mt-2 space-y-1 text-xs">@foreach ($package->dependency_manifest as $manifest)<li>{{ str($manifest['type'] ?? 'output')->replace('_', ' ')->headline() }} · {{ $manifest['version'] ?? '—' }} · {{ $manifest['period'] ?? '—' }} / {{ $manifest['geography'] ?? '—' }}</li>@endforeach</ul></details>@endif<div class="flex flex-wrap gap-2"><x-ui.button :href="route('workspace.release-outputs.package', ['package' => $package->id])" wire:navigate size="sm" variant="secondary">View outputs</x-ui.button>@if ($package->status->value === 'DRAFT')<x-ui.button size="sm" variant="secondary" wire:click="submit({{ $package->id }})" wire:loading.attr="disabled" wire:target="submit({{ $package->id }})">Submit</x-ui.button>@elseif ($package->status->value === 'REVIEW')<x-ui.button size="sm" variant="primary" wire:click="approve({{ $package->id }})" wire:loading.attr="disabled" wire:target="approve({{ $package->id }})">Approve</x-ui.button><x-ui.button size="sm" variant="secondary" wire:click="$set('rejectionPackageId', {{ $package->id }})">Reject</x-ui.button>@elseif ($package->status->value === 'APPROVED')<x-ui.button size="sm" variant="danger" wire:click="openWithdrawModal({{ $package->id }})">Withdraw</x-ui.button><x-ui.button size="sm" variant="secondary" wire:click="openSupersedeModal({{ $package->id }})">Supersede</x-ui.button>@endif</div></article>@endforeach</div>
             @endif
             @if ($this->packages->hasPages())<nav aria-label="Release package pagination" class="flex items-center justify-between gap-4 border-t border-border px-3 py-4 text-sm"><p class="text-muted">Showing {{ $this->packages->firstItem() }}–{{ $this->packages->lastItem() }} of {{ $this->packages->total() }} packages</p><div class="flex items-center gap-2"><x-ui.button type="button" size="sm" variant="secondary" wire:click="previousPage" wire:loading.attr="disabled" :disabled="$this->packages->onFirstPage()">Previous</x-ui.button><span class="text-xs text-muted" aria-current="page">Page {{ $this->packages->currentPage() }} of {{ $this->packages->lastPage() }}</span><x-ui.button type="button" size="sm" variant="secondary" wire:click="nextPage" wire:loading.attr="disabled" :disabled="! $this->packages->hasMorePages()">Next</x-ui.button></div></nav>@endif
         </x-ui.panel>

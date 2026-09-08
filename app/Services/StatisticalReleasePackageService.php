@@ -40,8 +40,7 @@ class StatisticalReleasePackageService
         Gate::forUser($steward)->authorize('create', StatisticalReleasePackage::class);
         $validated = validator($attributes, [
             'reference_period' => ['required', 'string', 'max:100'],
-            'reference_periods' => ['required', 'array', 'min:1'],
-            'reference_periods.*' => ['required', 'string', 'max:100'],
+            'reference_periods' => ['prohibited'],
             'version' => ['required', 'string', 'max:50'],
             'scope' => ['required', 'array', 'min:1'],
             'is_partial' => ['nullable', 'boolean'],
@@ -77,7 +76,7 @@ class StatisticalReleasePackageService
                 'package_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
                 'accounting_round_id' => $round?->id,
-                'reference_periods' => array_values($validated['reference_periods']),
+                'reference_periods' => [$validated['reference_period']],
                 'is_partial' => (bool) ($validated['is_partial'] ?? false),
                 'included_outputs' => $resolvedItems->map(fn (array $item): array => $item['output'])->values()->all(),
                 'excluded_outputs' => $validated['excluded_outputs'] ?? [],

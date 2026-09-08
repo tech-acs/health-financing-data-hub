@@ -46,6 +46,6 @@ class DerivedIndicator extends Model
 
     public function geographyRecord(): BelongsTo
     {
-        return $this->belongsTo(Geography::class);
+        return $this->belongsTo(Geography::class, 'geography_id');
     }
 }

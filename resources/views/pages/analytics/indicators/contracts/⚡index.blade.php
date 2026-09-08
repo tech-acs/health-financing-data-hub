@@ -13,6 +13,7 @@ use App\Models\AccountingRound;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractPreset;
 use App\Models\ReferenceInput;
+use App\Models\ReportingPeriod;
 use App\Models\ShaAccount;
 use App\Services\DerivedIndicatorService;
 use App\Services\IndicatorContractService;
@@ -107,8 +108,6 @@ new class extends Component
     public string $currencyBasis = '';
 
     public string $dataType = 'REPORTED';
-
-    public string $checksum = '';
 
     public string $lineage = '';
 
@@ -212,7 +211,7 @@ new class extends Component
             'series_key' => $this->seriesKey, 'label' => $this->referenceLabel, 'source_name' => $this->sourceName,
             'source_path' => $this->referenceSourcePath, 'vintage' => $this->vintage, 'period' => $this->referencePeriod,
             'value' => $this->referenceValue, 'unit' => $this->referenceUnit, 'currency_basis' => $this->currencyBasis,
-            'data_type' => $this->dataType, 'checksum' => $this->checksum, 'lineage' => ['statement' => $this->lineage], 'approval_context' => ['statement' => $this->approvalContext],
+            'data_type' => $this->dataType, 'lineage' => ['statement' => $this->lineage], 'approval_context' => ['statement' => $this->approvalContext],
             'version' => $this->referenceVersion,
         ]);
         $this->message = 'Reference input draft registered.';
@@ -393,6 +392,18 @@ new class extends Component
         return ReferenceInputDataType::cases();
     }
 
+    #[Computed]
+    public function reportingPeriods()
+    {
+        return ReportingPeriod::query()->where('is_active', true)->orderByDesc('starts_on')->get();
+    }
+
+    #[Computed]
+    public function calculationGeographies()
+    {
+        return Geography::query()->where('is_active', true)->orderBy('level')->orderBy('name')->get();
+    }
+
     public function render(): mixed
     {
         $this->authorize('viewAny', IndicatorContract::class);
@@ -449,19 +460,19 @@ new class extends Component
         </x-ui.panel>
     @elseif ($view === 'derived-results')
         <x-ui.panel title="Calculate indicator" description="Calculations use only approved contracts and their pinned approved dependencies.">
-            <div class="grid gap-4 md:grid-cols-4"><x-ui.input wire:model="calculationPeriod" label="Period" required /><x-ui.input wire:model="calculationGeography" label="Geography" required /><x-ui.input wire:model="calculationDiseaseCode" label="Disease code" hint="Required for disease-specific contracts." /><div class="flex items-end"><span wire:loading wire:target="calculate" class="text-xs text-muted">Calculating from approved dependencies...</span></div></div>
+            <div class="grid gap-4 md:grid-cols-4"><x-ui.select wire:model.live="calculationPeriod" label="Period" required><option value="">Select period</option>@foreach ($this->reportingPeriods as $reportingPeriod)<option value="{{ $reportingPeriod->label }}">{{ $reportingPeriod->label }}</option>@endforeach</x-ui.select><x-ui.select wire:model.live="calculationGeography" label="Geography" required><option value="">Select geography</option>@foreach ($this->calculationGeographies as $geography)<option value="{{ $geography->code }}">{{ $geography->name }} ({{ $geography->code }})</option>@endforeach</x-ui.select><x-ui.input wire:model="calculationDiseaseCode" label="Disease code" hint="Required for disease-specific contracts." /><div class="flex items-end"><span wire:loading wire:target="calculate" class="text-xs text-muted">Calculating from approved dependencies...</span></div></div>
             <div class="mt-5 grid gap-3 md:grid-cols-2">@foreach ($this->contracts->filter(fn ($contract) => $contract->status->value === 'APPROVED') as $contract)@php($existingResult = $this->results->first(fn ($result): bool => $result->indicator_contract_id === $contract->id && $result->period === $calculationPeriod && $result->geography === $calculationGeography && $result->disease_code === ($contract->disease_applicability === 'specific' ? $calculationDiseaseCode : null)))<div class="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-muted p-4"><div><p class="text-sm font-semibold text-foreground">{{ $contract->title }}</p><p class="font-mono text-xs text-muted">{{ $contract->code }} / {{ $contract->version }}</p></div>@if ($existingResult)<x-ui.badge variant="success">Already calculated · {{ $existingResult->result_version }}</x-ui.badge>@else<x-ui.button wire:click="calculate({{ $contract->id }})" wire:loading.attr="disabled" variant="primary" size="sm">Calculate</x-ui.button>@endif</div>@endforeach</div>
         </x-ui.panel>
             <x-ui.panel title="Derived results" description="Exact values, display precision, quality, and dependency lineage remain available for verification."><x-data.table><table class="min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Indicator</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Value</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Numerator / denominator</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Quality</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Lineage</th></tr></thead><tbody class="divide-y divide-border">@forelse ($this->results as $result)@php($currencyPlaces = config('health_financing.display.currency_decimal_places', 2))@php($formatValue = static fn (mixed $value, ?string $unit): string => $value === null ? 'n/a' : Number::format((float) $value, precision: in_array($unit, ['CURRENCY', 'ETB', 'USD', 'USD_PER_CAPITA'], true) ? $currencyPlaces : $result->display_precision))<tr><td class="px-5 py-4"><p class="font-medium text-foreground">{{ $result->code }}</p><p class="text-xs text-muted">{{ $result->period }} / {{ $result->geography }} / {{ $result->result_version }}</p></td><td class="px-5 py-4"><p class="font-semibold text-foreground">{{ $formatValue($result->display_value, $result->unit) }} {{ $result->unit }}</p><p class="text-xs text-muted">Exact: {{ $result->unrounded_value }}</p></td><td class="px-5 py-4 text-xs text-muted">{{ $formatValue($result->numerator_value, $result->numerator_unit) }} {{ $result->numerator_unit }} / {{ $formatValue($result->denominator_value, $result->denominator_unit) }} {{ $result->denominator_unit ?? '' }}</td><td class="px-5 py-4"><x-ui.badge :variant="$result->quality_status->value === 'PASS' ? 'success' : 'warning'">{{ $result->quality_status->value }} / {{ $result->data_type }}</x-ui.badge></td><td class="px-5 py-4 text-xs text-muted">{{ count($result->dependency_manifest) }} pinned dependencies</td></tr>@empty<x-data.empty-row :colspan="5" title="No derived results calculated yet" description="Calculate an approved indicator contract to produce derived results." icon="indicators" />@endforelse</tbody></table></x-data.table></x-ui.panel>
     @elseif ($view === 'create-reference')
-        <x-ui.panel title="Register reference input" description="Every input is versioned, checksummed, and reviewed before a contract can use it.">
+        <x-ui.panel title="Register reference input" description="Every input is versioned and reviewed before a contract can use it.">
             <form wire:submit="createReference" class="grid gap-4 md:grid-cols-2">
-                <x-ui.input wire:model="seriesKey" label="Series key" placeholder="GDP_CURRENT_ETB" required /><x-ui.input wire:model="referenceLabel" label="Label" placeholder="Gross domestic product" required />
-                <x-ui.input wire:model="sourceName" label="Source institution" placeholder="National statistics office" required /><x-ui.input wire:model="referenceSourcePath" label="Source path" placeholder="Document or URL" required />
-                <x-ui.input wire:model="vintage" label="Vintage" hint="Source edition or release date, e.g. 2026-01." placeholder="2026-01" required /><x-ui.input wire:model="referencePeriod" label="Reference period" hint="Reporting period, e.g. 2024." placeholder="2024" required />
-                <x-ui.input wire:model="referenceValue" label="Value" type="number" step="any" required /><x-ui.input wire:model="referenceUnit" label="Unit" placeholder="ETB, persons, or ratio" required />
+                <x-ui.select wire:model="seriesKey" label="Series key" required><option value="">Select series</option><option value="GDP_CURRENT_ETB">GDP current prices</option><option value="GOVERNMENT_EXPENDITURE_ETB">Government expenditure</option><option value="POPULATION_PERSONS">Population</option></x-ui.select><x-ui.input wire:model="referenceLabel" label="Label" placeholder="Gross domestic product" required />
+                <x-ui.input wire:model="sourceName" label="Source institution" placeholder="National statistics office" required /><x-ui.input wire:model="referenceSourcePath" label="Source document URI" type="url" placeholder="https://example.org/document" required />
+                <x-ui.input wire:model="vintage" label="Vintage" hint="Source edition or release date, e.g. 2026-01." placeholder="2026-01" required /><x-ui.select wire:model="referencePeriod" label="Reference period" required><option value="">Select period</option>@foreach ($this->reportingPeriods as $reportingPeriod)<option value="{{ $reportingPeriod->label }}">{{ $reportingPeriod->label }}</option>@endforeach</x-ui.select>
+                <x-ui.input wire:model="referenceValue" label="Value" type="number" step="any" required /><x-ui.select wire:model="referenceUnit" label="Unit" required><option value="">Select unit</option><option value="ETB">ETB</option><option value="USD">USD</option><option value="persons">Persons</option><option value="ratio">Ratio</option></x-ui.select>
                 <x-ui.select wire:model="currencyBasis" label="Currency basis"><option value="">Not specified</option>@foreach (CurrencyBasis::cases() as $basis)<option value="{{ $basis->value }}">{{ str($basis->value)->replace('_', ' ')->title() }}</option>@endforeach</x-ui.select><x-ui.select wire:model="dataType" label="Data type" required><option value="">Select type</option>@foreach ($this->dataTypes as $type)<option value="{{ $type->value }}">{{ $type->value }}</option>@endforeach</x-ui.select>
-                <x-ui.input wire:model="checksum" label="Checksum" hint="Source artifact checksum, preferably SHA-256." placeholder="SHA-256" required /><x-ui.input wire:model="referenceVersion" label="Version" hint="Immutable input version, e.g. reference-v1." required />
+                <x-ui.input wire:model="referenceVersion" label="Version" hint="Immutable input version, e.g. reference-v1." required />
                 <details class="md:col-span-2 rounded-md border border-border bg-surface-muted p-4"><summary class="cursor-pointer text-sm font-semibold text-foreground">Provenance and approval context</summary><div class="mt-4 grid gap-4 md:grid-cols-2"><x-ui.textarea wire:model="lineage" label="Lineage statement" placeholder="Source document, extraction context, and transformation note" required /><x-ui.textarea wire:model="approvalContext" label="Approval context" placeholder="Why this source is eligible for this release context" required /></div></details>
                 <div class="flex items-end justify-end gap-2 md:col-span-2"><x-ui.button type="button" wire:click="index" wire:loading.attr="disabled" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="createReference" variant="primary"><span wire:loading.remove wire:target="createReference">Create draft</span><span wire:loading wire:target="createReference">Creating draft...</span></x-ui.button></div>
             </form>
@@ -469,9 +480,9 @@ new class extends Component
     @elseif ($view === 'create-contract')
         <x-ui.panel title="Define indicator contract" description="Pin dependencies now; approval will verify their final status and version.">
             <form wire:submit="createContract" class="grid gap-4 md:grid-cols-2">
-                <x-ui.input wire:model="code" label="Indicator code" placeholder="CHE_GDP" required /><x-ui.input wire:model="version" label="Contract version" required />
+                <x-ui.select wire:model="code" label="Indicator code" required><option value="">Select indicator</option>@foreach ($this->candidates as $candidateCode => $candidate)<option value="{{ $candidateCode }}">{{ $candidateCode }} · {{ $candidate['title'] }}</option>@endforeach</x-ui.select><x-ui.input wire:model="version" label="Contract version" required />
                 <x-ui.input wire:model="title" label="Title" placeholder="Current health expenditure as % of GDP" required class="md:col-span-2" /><x-ui.input wire:model="domain" label="Domain" required />
-                <x-ui.input wire:model="unit" label="Unit" required /><x-ui.select wire:model="period" label="Period" required><option value="">Select periodicity</option>@foreach (IndicatorPeriodicity::cases() as $periodicity)<option value="{{ $periodicity->value }}">{{ str($periodicity->value)->replace('_', ' ')->title() }}</option>@endforeach</x-ui.select><x-ui.input wire:model="sourcePath" label="Source-of-record path" required />
+                <x-ui.select wire:model="unit" label="Unit" required><option value="">Select unit</option><option value="PERCENT">Percent</option><option value="CURRENCY">Currency</option><option value="USD_PER_CAPITA">USD per capita</option><option value="PER_1000">Per 1,000</option></x-ui.select><x-ui.select wire:model="period" label="Periodicity" required><option value="">Select periodicity</option>@foreach (IndicatorPeriodicity::cases() as $periodicity)<option value="{{ $periodicity->value }}">{{ str($periodicity->value)->replace('_', ' ')->title() }}</option>@endforeach</x-ui.select><x-ui.input wire:model="sourcePath" label="Source-of-record path" required />
                 <x-ui.select wire:model.live="diseaseApplicability" label="Disease applicability"><option value="none">Not disease-scoped</option><option value="specific">Disease-specific</option></x-ui.select>
                 <x-ui.select wire:model.live="geographyApplicability" label="Geography applicability"><option value="national_only">National only</option><option value="regional">Regional only</option><option value="national_and_regional">National and regional</option></x-ui.select>
                 @if ($geographyApplicability !== 'national_only')<x-ui.select wire:model="geographyLevels" label="Regional geography levels" multiple required>@foreach (GeographyLevel::cases() as $level)@if ($level !== GeographyLevel::National)<option value="{{ $level->value }}">{{ str($level->value)->headline() }}</option>@endif @endforeach</x-ui.select><x-ui.select wire:model="geographyAggregation" label="Regional aggregation" required><option value="sum">Sum</option><option value="average">Average</option><option value="non_additive">Non-additive</option></x-ui.select>@endif

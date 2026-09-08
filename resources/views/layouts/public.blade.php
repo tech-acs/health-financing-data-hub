@@ -18,7 +18,7 @@
                     <div class="flex items-center gap-2">@auth<x-ui.button href="{{ route('dashboard') }}" size="sm">Open workspace</x-ui.button>@else<a href="{{ route('login') }}" class="rounded-md px-3 py-2 text-sm font-semibold text-primary-strong hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Sign in</a>@endauth</div>
                 </div>
                 @php($publicModules = app(\App\Services\PresentationModuleService::class)->navigation())
-                <nav class="flex gap-2 overflow-x-auto border-t border-border px-5 py-3 text-sm text-muted lg:hidden" aria-label="Mobile public site navigation"><a href="{{ url('/') }}" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground">Welcome</a>@foreach ($publicModules as $module)<a href="{{ route($module['route']) }}" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground">{{ $module['label'] }}</a>@endforeach</nav>
+                <nav class="flex gap-2 overflow-x-auto border-t border-border px-5 py-3 text-sm text-muted lg:hidden" aria-label="Mobile public site navigation"><a href="{{ url('/') }}" wire:navigate wire:current.exact="font-semibold underline underline-offset-4" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Home</a>@foreach ($publicModules as $module)<a href="{{ route($module['route']) }}" wire:navigate wire:current.exact="font-semibold underline underline-offset-4" class="shrink-0 rounded-md px-2 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ $module['label'] }}</a>@endforeach</nav>
             </header>
             <main>{{ $slot }}</main>
         </div>

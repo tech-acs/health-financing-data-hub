@@ -25,10 +25,6 @@ new class extends Component
 
     public ?string $ownerContact = null;
 
-    public ?string $ownerProvenanceUri = null;
-
-    public ?string $ownerEvidenceReference = null;
-
     public ?string $message = null;
 
     public function mount(): void
@@ -57,8 +53,6 @@ new class extends Component
         $this->ownerTypeId = $owner->source_owner_type_id;
         $this->ownerName = $owner->name;
         $this->ownerContact = $owner->contact;
-        $this->ownerProvenanceUri = $owner->provenance_uri;
-        $this->ownerEvidenceReference = $owner->evidence_reference;
         $this->modal = 'edit';
     }
 
@@ -70,14 +64,10 @@ new class extends Component
             'ownerTypeId' => $this->ownerTypeId,
             'ownerName' => $this->ownerName,
             'ownerContact' => $this->ownerContact,
-            'ownerProvenanceUri' => $this->ownerProvenanceUri,
-            'ownerEvidenceReference' => $this->ownerEvidenceReference,
         ], [
             'ownerTypeId' => ['required', Rule::exists('source_owner_types', 'id')->where('is_active', true)],
             'ownerName' => ['required', 'string', 'max:255'],
             'ownerContact' => ['nullable', 'string', 'max:255'],
-            'ownerProvenanceUri' => ['nullable', 'url', 'max:2048'],
-            'ownerEvidenceReference' => ['nullable', 'string', 'max:255'],
         ])->validate();
 
         SourceOwner::create([
@@ -85,8 +75,6 @@ new class extends Component
             'source_owner_type_id' => $validated['ownerTypeId'],
             'name' => $validated['ownerName'],
             'contact' => $validated['ownerContact'],
-            'provenance_uri' => $validated['ownerProvenanceUri'],
-            'evidence_reference' => $validated['ownerEvidenceReference'],
         ]);
 
         $this->redirectRoute('administration.data-providers', ['created' => '1']);
@@ -103,22 +91,16 @@ new class extends Component
             'ownerTypeId' => $this->ownerTypeId,
             'ownerName' => $this->ownerName,
             'ownerContact' => $this->ownerContact,
-            'ownerProvenanceUri' => $this->ownerProvenanceUri,
-            'ownerEvidenceReference' => $this->ownerEvidenceReference,
         ], [
             'ownerTypeId' => ['required', Rule::exists('source_owner_types', 'id')->where('is_active', true)],
             'ownerName' => ['required', 'string', 'max:255'],
             'ownerContact' => ['nullable', 'string', 'max:255'],
-            'ownerProvenanceUri' => ['nullable', 'url', 'max:2048'],
-            'ownerEvidenceReference' => ['nullable', 'string', 'max:255'],
         ])->validate();
 
         $owner->update([
             'source_owner_type_id' => $validated['ownerTypeId'],
             'name' => $validated['ownerName'],
             'contact' => $validated['ownerContact'],
-            'provenance_uri' => $validated['ownerProvenanceUri'],
-            'evidence_reference' => $validated['ownerEvidenceReference'],
         ]);
 
         $this->redirectRoute('administration.data-providers', ['updated' => '1']);
@@ -151,7 +133,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Source registry'], ['label' => 'Providers']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Providers']]" />
         <x-layout.page-header eyebrow="System" title="Providers" description="Organizations responsible for source systems, with their classification and authorization activity.">
         <x-slot name="actions"><x-ui.button href="{{ route('administration.data-providers', ['modal' => 'create']) }}"><x-ui.icon name="plus" size="4" /> Add provider</x-ui.button></x-slot>
     </x-layout.page-header>
@@ -170,14 +152,12 @@ new class extends Component
     </x-ui.panel>
 
     @if (in_array($modal, ['create', 'edit'], true))
-        <x-ui.modal :title="$modal === 'edit' ? 'Edit provider' : 'Register provider'" description="Record the organization responsible for one or more source systems and its supporting references." :close-url="route('administration.data-providers')">
+        <x-ui.modal :title="$modal === 'edit' ? 'Edit provider' : 'Register provider'" description="Record the organization responsible for one or more source systems." :close-url="route('administration.data-providers')">
             <form wire:submit="{{ $modal === 'edit' ? 'updateOwner' : 'createOwner' }}" class="space-y-4">
                 <x-ui.validation-summary title="Provider requires attention" />
                 <x-ui.select id="owner-type" label="Provider type" wire:model="ownerTypeId" required><option value="">Select provider type</option>@foreach ($this->types as $type)<option value="{{ $type->id }}">{{ $type->name }}</option>@endforeach</x-ui.select>
                 <x-ui.input id="owner-name" label="Provider name" wire:model="ownerName" required />
                 <x-ui.input id="owner-contact" label="Contact details" hint="A contact person, team, email address, phone number, or other route for provider enquiries." wire:model="ownerContact" />
-                <x-ui.input id="owner-provenance" label="Provenance URI" hint="Official website or registry URL of the provider." type="url" wire:model="ownerProvenanceUri" />
-                <x-ui.input id="owner-evidence" label="Supporting evidence reference" hint="A document title, agreement number, or internal evidence record supporting this provider." wire:model="ownerEvidenceReference" />
                 <div class="flex justify-end gap-2"><x-ui.button :href="route('administration.data-providers')" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit">{{ $modal === 'edit' ? 'Save changes' : 'Register provider' }}</x-ui.button></div>
             </form>
         </x-ui.modal>

@@ -42,7 +42,7 @@ test('a user without Ethiopia authorization is denied before workspace access', 
 test('a user with no country scope is denied before workspace access', function () {
     $user = User::factory()->create(['country_code' => null]);
 
-    $this->actingAs($user)->get('/workspace/release-outputs')->assertForbidden();
+    $this->actingAs($user)->get('/workspace/releases')->assertForbidden();
 
     $decision = AccessDecision::query()->withoutInstanceScope()->latest('id')->first();
 

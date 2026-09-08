@@ -28,7 +28,7 @@ function packageApprover(): User
 function packageAttributes(array $overrides = []): array
 {
     return array_merge([
-        'reference_period' => '2024', 'reference_periods' => ['2024'], 'version' => 'release-v1',
+        'reference_period' => '2024', 'version' => 'release-v1',
         'scope' => ['geography' => 'national'], 'is_partial' => false, 'quality_assessment' => ['status' => 'PASS'],
     ], $overrides);
 }
@@ -63,6 +63,7 @@ test('a steward can assemble, submit, and approve a complete immutable release p
 
     expect($approved->status)->toBe(StatisticalReleasePackageStatus::Approved)
         ->and($approved->is_current)->toBeTrue()
+        ->and($approved->reference_periods)->toBe(['2024'])
         ->and($approved->items)->toHaveCount(2)
         ->and($approved->quality_assessment['status'])->toBe('PASS')
         ->and(fn () => $approved->update(['version' => 'changed']))->toThrow(LogicException::class);
@@ -164,17 +165,48 @@ test('release package register filters and paginates through URL state', functio
 
 test('release creation derives geography from approved account outputs', function () {
     $administrator = User::factory()->administrator()->create();
-    $account = packageAccount(['geography' => 'ETH']);
+    $account = packageAccount(['period' => '2019/20', 'geography' => 'ETH']);
 
     Livewire::actingAs($administrator)
         ->test('pages::analytics.releases.packages.index')
         ->call('create')
+        ->assertSet('referencePeriod', '2019/20')
         ->assertSet('geography', 'ETH')
-        ->assertSee($account->account_id);
+        ->assertSee('Reference period')
+        ->assertDontSee('Declared period(s)')
+        ->assertSee($account->version);
+});
+
+test('changing release scope clears output selections and shows only matching accounts', function () {
+    $administrator = User::factory()->administrator()->create();
+    $first = packageAccount(['period' => '2023', 'geography' => 'national', 'version' => 'sha-account-2023']);
+    $second = packageAccount(['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-2024']);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::analytics.releases.packages.index')
+        ->call('create')
+        ->assertSet('referencePeriod', '2024')
+        ->assertSee($second->version)
+        ->assertDontSee($first->version)
+        ->set('selectedAccounts', [$second->id])
+        ->set('referencePeriod', '2023')
+        ->assertSet('selectedAccounts', [])
+        ->assertSee($first->version)
+        ->assertDontSee($second->version);
+});
+
+test('release package service rejects caller-declared period collections', function () {
+    $steward = User::factory()->administrator()->create();
+    $account = packageAccount();
+    $attributes = packageAttributes(['reference_periods' => ['2023', '2024']]);
+
+    expect(fn () => app(StatisticalReleasePackageService::class)->assemble($steward, $attributes, [['type' => 'sha_account', 'id' => $account->id]]))
+        ->toThrow(ValidationException::class);
 });
 
 test('release creation suggests the next available version for a reference period', function () {
     $administrator = User::factory()->administrator()->create();
+    packageAccount();
     StatisticalReleasePackage::factory()->create(['reference_period' => '2024', 'version' => 'release-v1']);
 
     Livewire::actingAs($administrator)
@@ -216,6 +248,7 @@ test('release register uses one status filter and exposes package manifests inli
         ->assertSee('Statistical release packages')
         ->assertDontSee('Draft packages')
         ->assertDontSee('Prepare release package')
+        ->assertSee('href="'.route('workspace.release-outputs.package', ['package' => $current->id]).'"', false)
         ->assertSee('href="'.route('workspace.releases.view', ['releaseView' => 'catalogue'], false).'" wire:navigate data-sidebar-link', false)
         ->assertSee('aria-current="page"', false);
 });

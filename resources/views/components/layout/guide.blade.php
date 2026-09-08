@@ -143,7 +143,7 @@
             'gate' => 'Material corrections create a superseding package. Serious governance or integrity issues may withdraw a release; neither action erases history.',
             'links' => [
                 ['label' => 'Review release packages', 'url' => route('workspace.releases.view', ['releaseView' => 'catalogue']), 'allowed' => Gate::allows('viewAny', $releasePackage)],
-                ['label' => 'View release outputs', 'url' => route('workspace.release-outputs.view', ['releaseOutputView' => 'published']), 'allowed' => Gate::allows('view:release-outputs')],
+                ['label' => 'View release package outputs', 'url' => route('workspace.releases.view', ['releaseView' => 'catalogue']), 'allowed' => Gate::allows('view:release-outputs')],
             ],
         ],
     ];

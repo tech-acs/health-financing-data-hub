@@ -19,6 +19,7 @@ use App\Models\ReleasePackageItem;
 use App\Models\RoleAssignment;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecisionCandidate;
+use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -86,13 +87,11 @@ function tracerSubmissionAttributes(int $grantId, string $sourceName, string $so
 function tracerDecisionAttributes(array $candidateIds): array
 {
     return [
-        'concept' => 'total_health_expenditure',
-        'period' => '2024',
-        'geography' => 'national',
+        'scope_source_row_id' => SourceRow::query()->where('staged_source_id', $candidateIds[0])->value('id'),
         'staged_source_ids' => $candidateIds,
         'assessments' => [
-            $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high', 'value' => 10000000],
-            $candidateIds[1] => ['authority' => 'medium', 'authorization' => 'medium', 'fit' => 'medium', 'method' => 'medium', 'completeness' => 'medium', 'type' => 'medium', 'uncertainty' => 'medium', 'timeliness' => 'medium', 'reproducibility' => 'medium', 'value' => 9000000],
+            $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high'],
+            $candidateIds[1] => ['authority' => 'medium', 'authorization' => 'medium', 'fit' => 'medium', 'method' => 'medium', 'completeness' => 'medium', 'type' => 'medium', 'uncertainty' => 'medium', 'timeliness' => 'medium', 'reproducibility' => 'medium'],
         ],
         'discrepancy_type' => 'SOURCE',
         'decision_notes' => 'Select IFMIS as source of record and retain DHIS2 as corroborating evidence.',
@@ -199,7 +198,6 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'unit' => 'ETB',
         'currency_basis' => 'current prices',
         'data_type' => 'REPORTED',
-        'checksum' => hash('sha256', 'tracer-reference'),
         'lineage' => ['source' => 'ESS'],
         'approval_context' => ['review' => 'tracer'],
         'version' => 'reference-tracer-v1',
@@ -234,7 +232,6 @@ test('the Ethiopia product contract runs from authorized source to published rel
     $packageService = app(StatisticalReleasePackageService::class);
     $package = $packageService->assemble($analyst, [
         'reference_period' => '2024',
-        'reference_periods' => ['2024'],
         'version' => 'release-tracer-v1',
         'scope' => ['geography' => 'national', 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
@@ -250,7 +247,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($package->is_current)->toBeTrue()
         ->and($package->dependency_manifest)->not->toBeEmpty();
 
-    expect(app(ReleaseOutputService::class)->packageFor($analyst, 'published')?->id)->toBe($package->id);
+    expect(app(ReleaseOutputService::class)->packageFor($analyst, $package)->id)->toBe($package->id);
     $export = app(ReleaseOutputService::class)->export($analyst);
     ob_start();
     $export->sendContent();
@@ -300,7 +297,6 @@ test('the Ethiopia product contract runs from authorized source to published rel
 
     $replacement = $packageService->assemble($analyst, [
         'reference_period' => '2024',
-        'reference_periods' => ['2024'],
         'version' => 'release-tracer-v2',
         'scope' => ['geography' => 'national', 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
@@ -318,7 +314,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     ]);
 
     expect($run->fresh()->baseline_version)->toBe('release-tracer-v1')
-        ->and(app(ReleaseOutputService::class)->packageFor($analyst, 'published')?->id)->toBe($replacement->id)
+        ->and(app(ReleaseOutputService::class)->packageFor($analyst, $replacement)->id)->toBe($replacement->id)
         ->and(collect(app(ReleaseOutputService::class)->history($analyst))->pluck('id'))->toContain($package->id);
 });
 
@@ -343,7 +339,6 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
     $packageService = app(StatisticalReleasePackageService::class);
     $draft = $packageService->assemble($admin, [
         'reference_period' => $restricted->period,
-        'reference_periods' => [$restricted->period],
         'version' => 'release-restricted-tracer-v1',
         'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
@@ -369,7 +364,6 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
 
     $clearedPackage = $packageService->assemble($admin, [
         'reference_period' => $restricted->period,
-        'reference_periods' => [$restricted->period],
         'version' => 'release-restricted-tracer-v2',
         'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],

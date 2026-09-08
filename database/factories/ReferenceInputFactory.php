@@ -34,7 +34,6 @@ class ReferenceInputFactory extends Factory
             'unit' => 'ETB',
             'currency_basis' => 'current prices',
             'data_type' => ReferenceInputDataType::Reported,
-            'checksum' => hash('sha256', 'reference-input'),
             'lineage' => ['source_document' => 'ess-gdp-2024', 'retrieved_at' => '2026-08-13'],
             'approval_context' => ['review_notes' => 'Pending review'],
             'status' => ReferenceInputStatus::Draft,

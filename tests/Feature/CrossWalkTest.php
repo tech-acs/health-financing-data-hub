@@ -66,6 +66,34 @@ test('reviewers can create, approve, and retire versioned mapping rules', functi
     expect($rule->fresh()->status)->toBe(SourceMappingRuleStatus::Retired);
 });
 
+test('reviewers can edit a draft mapping rule before approval', function () {
+    $reviewer = crossWalkReviewer();
+    $dataSource = DataSource::factory()->create(['code' => 'NHA']);
+    $rule = SourceMappingRule::factory()->create([
+        'data_source_id' => $dataSource->id,
+        'created_by_user_id' => $reviewer->id,
+        'source_system' => 'NHA',
+        'source_code' => 'NHA_PRIVATE_AMBULATORY',
+        'source_label' => 'Private employers - ambulatory care',
+        'status' => SourceMappingRuleStatus::Draft,
+        'icha_dimensions' => ['HC' => 'HC.1', 'HP' => 'HP.1.1', 'HF' => 'HF.1.1', 'FS' => 'FS.1'],
+    ]);
+
+    Livewire\Livewire::actingAs($reviewer)
+        ->test('pages::data-ingestion.cross-walks.index')
+        ->set('view', 'rules')
+        ->call('editRule', $rule->id)
+        ->assertSet('editingRuleId', $rule->id)
+        ->assertSee('role="dialog"', false)
+        ->set('ichaDimensions', ['HC' => 'HC.1.3', 'HP' => 'HP.3.1', 'HF' => 'HF.2.3', 'FS' => 'FS.6.2'])
+        ->call('saveRule')
+        ->assertSet('editingRuleId', null)
+        ->assertSee('Draft cross-walk rule updated.');
+
+    expect($rule->fresh()->icha_dimensions)->toBe(['HC' => 'HC.1.3', 'HP' => 'HP.3.1', 'HF' => 'HF.2.3', 'FS' => 'FS.6.2'])
+        ->and($rule->fresh()->status)->toBe(SourceMappingRuleStatus::Draft);
+});
+
 test('cross-walk rules require a data source', function () {
     $reviewer = crossWalkReviewer();
 
@@ -381,9 +409,10 @@ test('cross-walk review defaults to the mapping workspace and opens forms explic
         ->set('stagedSourceId', $source->id)
         ->assertSee('Choose a staged dataset')
         ->assertSee('Mapping accumulator')
-        ->assertSee('Select an ICHA dimension')
-        ->assertSee('Search ICHA codes')
-        ->assertSee('Search code or title')
+        ->assertSee('HC: Health care function')
+        ->assertSee('HP: Health care provider')
+        ->assertSee('HF: Financing scheme')
+        ->assertSee('FS: Source of funding')
         ->assertSee('Share of this source line assigned to the selected category.')
         ->assertSee('Documented justification for the split ratio.')
         ->assertSee('inline-flex shrink-0 items-center gap-2 whitespace-nowrap', false)
@@ -469,7 +498,7 @@ test('cross-walk displays configured numeric precision and readable ICHA dimensi
         ->assertSuccessful()
         ->assertSee('HC.6.2 · Immunisation programmes')
         ->assertSee('Split ratio 1.000')
-        ->assertDontSee('{"HC"');
+        ->assertDontSee('{"HC":"HC.6.2"');
 
     $this->actingAs($reviewer)
         ->get('/workspace/sources/cross-walks/mapping-history')

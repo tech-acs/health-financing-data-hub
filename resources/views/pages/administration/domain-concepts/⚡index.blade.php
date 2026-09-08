@@ -145,7 +145,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Ingestion controls'], ['label' => 'Domain concepts']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Reference catalogues'], ['label' => 'Domain concepts']]" />
     <x-layout.page-header eyebrow="System" title="Domain concepts" description="Maintain the controlled health-financing concepts available for source authorization.">
         <x-slot name="actions"><x-ui.button :href="route('administration.domain-concepts', ['modal' => 'create'])"><x-ui.icon name="plus" size="4" /> Add domain concept</x-ui.button></x-slot>
     </x-layout.page-header>

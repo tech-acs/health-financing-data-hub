@@ -62,7 +62,7 @@ new class extends Component
 ?>
 
 <div class="py-8"><div class="max-w-7xl mx-auto px-6 space-y-6">
-        <x-layout.breadcrumbs :items="[['label' => 'Administration'], ['label' => 'Report templates']]" />
+        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Presentation & exports'], ['label' => 'Report templates']]" />
         <x-layout.page-header eyebrow="Analytics & Publication" title="Versioned report templates" description="Create immutable chapter versions from approved publication queries." />
         <x-ui.panel title="Create template version" description="Narrative is plain text. Data blocks remain governed query references.">
             <form wire:submit="save" class="grid gap-4 md:grid-cols-2">

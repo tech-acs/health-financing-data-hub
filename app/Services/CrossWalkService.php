@@ -84,6 +84,31 @@ class CrossWalkService
         ]);
     }
 
+    /** @param array<string, mixed> $attributes */
+    public function updateDraftRule(SourceMappingRule $rule, User $reviewer, array $attributes): SourceMappingRule
+    {
+        Gate::forUser($reviewer)->authorize('update', $rule);
+
+        if ($rule->getRawOriginal('status') !== SourceMappingRuleStatus::Draft->value) {
+            throw ValidationException::withMessages(['rule' => 'Only draft mapping rules can be edited.']);
+        }
+
+        $validated = validator($attributes, [
+            'icha_dimensions' => ['required', 'array', 'min:1'],
+            'expenditure_type' => ['required', Rule::enum(ExpenditureType::class)],
+            'split_ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
+            'split_basis' => ['nullable', 'string', 'max:2000'],
+            'effective_from' => ['nullable', 'date'],
+            'effective_until' => ['nullable', 'date', 'after:effective_from'],
+        ])->validate();
+
+        $validated['icha_dimensions'] = $this->validatedIchaDimensions($validated['icha_dimensions']);
+
+        $rule->update($validated);
+
+        return $rule->refresh();
+    }
+
     /**
      * @param  array<string, string>  $dimensions
      * @return array<string, string>

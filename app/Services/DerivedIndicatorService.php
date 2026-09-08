@@ -378,7 +378,6 @@ class DerivedIndicatorService
                 $lineage['mapping_lineage'] = $dependency->shaAccount->getAttribute('mapping_lineage');
             } elseif ($dependency->referenceInput !== null) {
                 $lineage['source_path'] = $dependency->referenceInput->getAttribute('source_path');
-                $lineage['checksum'] = $dependency->referenceInput->getAttribute('checksum');
                 $lineage['reference_lineage'] = $dependency->referenceInput->getAttribute('lineage');
             }
 

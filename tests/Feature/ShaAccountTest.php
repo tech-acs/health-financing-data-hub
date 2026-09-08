@@ -167,6 +167,7 @@ test('assemble form pre-populates scope and version from approved canonical fact
         ->assertSet('geography', 'national')
         ->assertSet('version', 'sha-account-v1')
         ->assertSee('Assemble draft account')
+        ->assertSee('md:col-span-2 flex justify-end border-t border-border pt-5', false)
         ->call('assemble')
         ->assertSet('message', 'Draft SHA account assembled from approved canonical facts.')
         ->assertSet('view', 'index')

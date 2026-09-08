@@ -12,19 +12,11 @@ class ReleaseOutputService
 {
     public function __construct(private readonly StatisticalReleasePackageService $packageService) {}
 
-    public function packageFor(User $user, string $view): ?StatisticalReleasePackage
+    public function packageFor(User $user, StatisticalReleasePackage $package): StatisticalReleasePackage
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view:release-outputs'), 403);
-        $query = StatisticalReleasePackage::query()->with(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows'])->where('country_code', config('health_financing.instance.country_code'));
-        if ($view === 'published') {
-            $query->where('status', StatisticalReleasePackageStatus::Approved->value)->where('is_current', true);
-        } elseif ($view === 'review') {
-            $query->where('status', StatisticalReleasePackageStatus::Review->value);
-        } else {
-            $query->where('status', StatisticalReleasePackageStatus::Draft->value);
-        }
-
-        $package = $query->latest()->first();
+        abort_unless($package->country_code === config('health_financing.instance.country_code'), 404);
+        $package->load(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows']);
 
         $qualityAssessment = $package?->getAttribute('quality_assessment');
         $qualityAssessment = is_array($qualityAssessment) ? $qualityAssessment : [];
@@ -43,11 +35,18 @@ class ReleaseOutputService
         return StatisticalReleasePackage::query()->where('country_code', config('health_financing.instance.country_code'))->whereIn('status', [StatisticalReleasePackageStatus::Superseded->value, StatisticalReleasePackageStatus::Withdrawn->value])->latest()->limit(100)->get()->all();
     }
 
-    public function export(User $user): StreamedResponse
+    public function export(User $user, ?StatisticalReleasePackage $package = null): StreamedResponse
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('export:release-outputs'), 403);
-        $package = $this->packageFor($user, 'published');
+        $package ??= StatisticalReleasePackage::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', StatisticalReleasePackageStatus::Approved->value)
+            ->where('is_current', true)
+            ->latest()
+            ->first();
         abort_unless($package !== null, 404, 'No current approved statistical release is available.');
+        $package = $this->packageFor($user, $package);
+        abort_unless($package->status === StatisticalReleasePackageStatus::Approved && $package->is_current, 404, 'Only the current approved statistical release can be exported.');
         $rows = [['package_version', 'period', 'geography', 'geography_id', 'geography_name', 'geography_level', 'disease_code', 'disease_classification_version', 'output_type', 'output_code', 'output_version', 'value', 'unit', 'data_type', 'quality_status', 'lineage']];
         foreach ($package->items as $item) {
             if (! $item instanceof ReleasePackageItem) {

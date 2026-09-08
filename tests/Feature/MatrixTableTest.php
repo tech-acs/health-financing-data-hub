@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\MatrixTableService;
 use App\Services\PresentationModuleService;
 use Livewire\Livewire;
+use Spatie\SimpleExcel\SimpleExcelReader;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 function featuredMatrixPackage(array $manifest = []): StatisticalReleasePackage
@@ -190,6 +191,18 @@ test('matrix valuation rejects an incompatible approved dependency unit', functi
 test('matrix page restores navigable matrix, valuation, hierarchy, and cell state from the URL', function () {
     featuredMatrixPackage();
 
+    $this->get('/matrices')
+        ->assertSuccessful()
+        ->assertSee('matrix-print-page', false)
+        ->assertSee('@page { size: landscape;', false)
+        ->assertSee('overflow: visible !important', false)
+        ->assertSee('table-layout: fixed', false)
+        ->assertSee('Balance status', false)
+        ->assertSee('Geography: national', false)
+        ->assertDontSee('{&quot;geography&quot;', false)
+        ->assertDontSee('assessed_at', false)
+        ->assertSee('download="download"', false);
+
     Livewire::withQueryParams(['matrix' => 'hc_hp', 'valuation' => 'local', 'depth' => '1', 'row' => 'HC.1', 'column' => 'HP.1'])
         ->test('pages::presentation.matrices.index')
         ->assertSet('selectedMatrix', 'hc_hp')
@@ -201,13 +214,51 @@ test('matrix page restores navigable matrix, valuation, hierarchy, and cell stat
         ->assertSee('Hierarchy depth: 1');
 });
 
+test('matrix cell audit can be dismissed', function () {
+    featuredMatrixPackage();
+
+    Livewire::withQueryParams(['matrix' => 'hc_hp', 'valuation' => 'local'])
+        ->test('pages::presentation.matrices.index')
+        ->call('selectCell', 'HC.1', 'HP.1')
+        ->assertSet('selectedRow', 'HC.1')
+        ->assertSet('selectedColumn', 'HP.1')
+        ->call('closeCell')
+        ->assertSet('selectedRow', null)
+        ->assertSet('selectedColumn', null)
+        ->assertSet('audit', null)
+        ->assertDontSee('Cell audit');
+});
+
+test('matrix cell audit renders valuation dependencies as readable metadata', function () {
+    $fx = ReferenceInput::factory()->create(['series_key' => 'FX_USD_ETB', 'unit' => 'ETB_PER_USD', 'value' => 50, 'period' => '2024', 'status' => ReferenceInputStatus::Approved, 'version' => 'reference-fx-v1']);
+    featuredMatrixPackage([
+        ['type' => 'reference_input', 'id' => $fx->id, 'series_key' => $fx->series_key, 'version' => $fx->version, 'period' => $fx->period],
+    ]);
+
+    Livewire::withQueryParams(['matrix' => 'hc_hp', 'valuation' => 'usd'])
+        ->test('pages::presentation.matrices.index')
+        ->call('selectCell', 'HC.1', 'HP.1')
+        ->assertSee('Reference Input')
+        ->assertSee('Series Key')
+        ->assertSee('FX_USD_ETB')
+        ->assertSee('reference-fx-v1')
+        ->assertDontSee('{&quot;type&quot;', false);
+});
+
 test('matrix export is an Excel workbook with governed metadata', function () {
     featuredMatrixPackage();
 
-    $response = app(MatrixTableService::class)->export(null);
+    $response = $this->get('/matrices/export?matrix=hc_hp&valuation=local&depth=99');
+    $path = tempnam(sys_get_temp_dir(), 'matrix-export-test-').'.xlsx';
+    file_put_contents($path, $response->streamedContent());
+    $rows = SimpleExcelReader::create($path)->getRows()->toArray();
+    unlink($path);
 
     expect($response->headers->get('content-type'))->toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        ->and($response->headers->get('content-disposition'))->toContain('.xlsx');
+        ->and($response->headers->get('content-disposition'))->toContain('.xlsx')
+        ->and(array_values($rows[1])[0])->toBe('METADATA')
+        ->and(array_values($rows[1])[1])->toContain('Matrix: Health care function by Health care provider')
+        ->and(array_values($rows[2])[4])->toBe('20.00');
 });
 
 test('matrix generates usable parent totals when column classifications are hierarchical', function () {

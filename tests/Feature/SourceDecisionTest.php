@@ -5,28 +5,29 @@ use App\Enums\SourceDecisionStatus;
 use App\Models\RoleAssignment;
 use App\Models\SourceDecision;
 use App\Models\SourceDecisionCandidate;
+use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\SourceDecisionService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 function sourceDecisionCandidates(): array
 {
-    return StagedSource::factory()->count(2)->create()->pluck('id')->all();
+    return StagedSource::factory()->count(2)->create()->each(
+        fn (StagedSource $source) => SourceRow::factory()->for($source)->create()
+    )->pluck('id')->all();
 }
 
 function sourceDecisionAttributes(array $candidateIds): array
 {
     return [
-        'concept' => 'total_health_expenditure',
-        'period' => '2024',
-        'geography' => 'national',
+        'scope_source_row_id' => SourceRow::query()->where('staged_source_id', $candidateIds[0])->value('id'),
         'staged_source_ids' => $candidateIds,
-        'assessments' => [
-            $candidateIds[0] => ['authority' => 'high', 'authorization' => 'high', 'fit' => 'high', 'method' => 'high', 'completeness' => 'high', 'type' => 'high', 'uncertainty' => 'low', 'timeliness' => 'high', 'reproducibility' => 'high', 'notes' => 'Primary candidate.'],
-            $candidateIds[1] => ['authority' => 'medium', 'authorization' => 'medium', 'fit' => 'medium', 'method' => 'medium', 'completeness' => 'medium', 'type' => 'medium', 'uncertainty' => 'medium', 'timeliness' => 'medium', 'reproducibility' => 'medium', 'notes' => 'Corroborating candidate.'],
-        ],
+        'assessments' => collect($candidateIds)->mapWithKeys(fn (int $candidateId, int $index): array => [
+            $candidateId => ['authority' => $index === 0 ? 'high' : 'medium', 'authorization' => $index === 0 ? 'high' : 'medium', 'fit' => $index === 0 ? 'high' : 'medium', 'method' => $index === 0 ? 'high' : 'medium', 'completeness' => $index === 0 ? 'high' : 'medium', 'type' => $index === 0 ? 'high' : 'medium', 'uncertainty' => $index === 0 ? 'low' : 'medium', 'timeliness' => $index === 0 ? 'high' : 'medium', 'reproducibility' => $index === 0 ? 'high' : 'medium', 'notes' => $index === 0 ? 'Primary candidate.' : 'Corroborating candidate.'],
+        ])->all(),
         'discrepancy_type' => 'SOURCE',
         'decision_notes' => 'Compare candidates without blending values.',
         'limitations' => 'Coverage is national only.',
@@ -41,9 +42,91 @@ test('a reviewer can create a source decision with separately assessed candidate
     $decision = app(SourceDecisionService::class)->create($reviewer, sourceDecisionAttributes($candidateIds));
 
     expect($decision->status)->toBe(SourceDecisionStatus::Draft)
+        ->and($decision->concept)->toBe('total_health_expenditure')
+        ->and($decision->period)->toBe('2024')
+        ->and($decision->geography)->toBe('national')
         ->and($decision->candidates)->toHaveCount(2)
         ->and($decision->candidates->first()->assessment['authority'])->not->toBeNull()
+        ->and($decision->candidates->first()->value_snapshot['rows'])->toHaveCount(1)
+        ->and($decision->candidates->first()->value_snapshot['rows'][0]['value'])->toBe('10000000.00000000')
         ->and($decision->discrepancy_type->value)->toBe('SOURCE');
+});
+
+test('a draft source decision can be reopened to complete candidate assessments', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $candidateIds = sourceDecisionCandidates();
+    $attributes = sourceDecisionAttributes($candidateIds);
+    $attributes['assessments'] = [];
+    $decision = app(SourceDecisionService::class)->create($reviewer, $attributes);
+    $assessments = collect($candidateIds)->mapWithKeys(fn (int $candidateId): array => [$candidateId => collect(['authority', 'authorization', 'fit', 'method', 'completeness', 'type', 'uncertainty', 'timeliness', 'reproducibility'])->mapWithKeys(fn (string $criterion): array => [$criterion => 'medium'])->all()])->all();
+
+    Livewire::actingAs($reviewer)
+        ->test('pages::data-ingestion.sources.decisions.index')
+        ->call('editDraft', $decision->id)
+        ->assertSet('view', 'edit')
+        ->set('assessments', $assessments)
+        ->call('updateDecision')
+        ->assertSet('view', 'index')
+        ->assertSet('message', 'Source-of-record decision draft updated.')
+        ->assertDontSee('Complete assessment');
+
+    expect($decision->fresh()->candidates->every(fn (SourceDecisionCandidate $candidate): bool => $candidate->assessment['authority'] === 'medium'))->toBeTrue();
+
+    expect(fn () => app(SourceDecisionService::class)->submitForReview($decision->fresh(), $reviewer))->not->toThrow(ValidationException::class);
+});
+
+test('source decision scopes and compatible candidates derive from immutable source rows', function () {
+    $matchingSources = sourceDecisionCandidates();
+    $otherSource = StagedSource::factory()->create();
+    SourceRow::factory()->for($otherSource)->create(['concept' => 'population', 'value' => 5000000, 'unit' => 'people']);
+    $service = app(SourceDecisionService::class);
+    $scopeRow = SourceRow::query()->where('staged_source_id', $matchingSources[0])->firstOrFail();
+
+    $scope = $service->availableScopes()->firstWhere('id', $scopeRow->id);
+    $candidateIds = $service->candidateSourcesForScope($scopeRow->id)->pluck('id')->all();
+
+    expect($scope)->toMatchArray([
+        'concept' => 'total_health_expenditure',
+        'period' => '2024',
+        'geography' => 'national',
+        'unit' => 'ETB',
+        'candidate_count' => 2,
+    ])->and($candidateIds)->toEqualCanonicalizing($matchingSources)
+        ->and($candidateIds)->not->toContain($otherSource->id);
+});
+
+test('source decisions reject incompatible candidates and manually supplied source values', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $candidateIds = sourceDecisionCandidates();
+    $otherSource = StagedSource::factory()->create();
+    SourceRow::factory()->for($otherSource)->create(['period' => '2023']);
+    $service = app(SourceDecisionService::class);
+
+    expect(fn () => $service->create($reviewer, sourceDecisionAttributes([$candidateIds[0], $otherSource->id])))
+        ->toThrow(ValidationException::class);
+
+    $attributes = sourceDecisionAttributes($candidateIds);
+    $attributes['assessments'][$candidateIds[0]]['value'] = 999;
+
+    expect(fn () => $service->create($reviewer, $attributes))
+        ->toThrow(ValidationException::class);
+});
+
+test('candidate snapshots retain multiple upstream values without aggregating them', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $source = StagedSource::factory()->create();
+    $scopeRow = SourceRow::factory()->for($source)->create(['source_label' => 'Hospitals', 'value' => 600]);
+    SourceRow::factory()->for($source)->create(['source_label' => 'Clinics', 'value' => 400]);
+    $attributes = sourceDecisionAttributes([$source->id]);
+    $attributes['scope_source_row_id'] = $scopeRow->id;
+
+    $decision = app(SourceDecisionService::class)->create($reviewer, $attributes);
+    $snapshot = $decision->candidates->first()->value_snapshot;
+
+    expect($snapshot['value'])->toBeNull()
+        ->and($snapshot['unit'])->toBeNull()
+        ->and($snapshot['rows'])->toHaveCount(2)
+        ->and(collect($snapshot['rows'])->pluck('value')->all())->toEqualCanonicalizing(['600.00000000', '400.00000000']);
 });
 
 test('the source decision workspace is Ethiopia scoped and index first', function () {
@@ -156,7 +239,7 @@ test('decision register renders candidate currency at configured display precisi
     $reviewer = User::factory()->administrator()->create();
     $candidateIds = sourceDecisionCandidates();
     $decision = app(SourceDecisionService::class)->create($reviewer, sourceDecisionAttributes($candidateIds));
-    $decision->candidates()->first()->update(['value_snapshot' => ['value' => 2500000, 'unit' => 'ETB']]);
+    $decision->candidates()->first()->update(['value_snapshot' => ['value' => 2500000, 'unit' => 'ETB', 'rows' => [['source_label' => 'Hospital medicines', 'source_code' => 'MED-001', 'value' => 2500000, 'unit' => 'ETB']]]]);
 
     $this->actingAs($reviewer)
         ->get('/workspace/sources/decisions')

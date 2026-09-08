@@ -30,6 +30,10 @@ test('an explicit accounting round persists across navigation', function () {
         ->get(route('dashboard', ['round' => $round->id]))
         ->assertSuccessful()
         ->assertSessionHas('health_financing.accounting_round_id', $round->id)
+        ->assertSee('Working accounting round')
+        ->assertSee('data-sidebar-context', false)
+        ->assertSee('id="accounting-round-context"', false)
+        ->assertSee($round->name)
         ->assertSee(route('dashboard', ['round' => $round->id]), false);
 
     $this->actingAs($user)
@@ -84,7 +88,8 @@ test('an empty accounting round query clears the remembered round', function () 
         ->get(route('dashboard', ['round' => '']))
         ->assertSuccessful()
         ->assertSessionMissing('health_financing.accounting_round_id')
-        ->assertSee('Accounting round');
+        ->assertSee('Working accounting round')
+        ->assertSee('No round selected');
 });
 
 test('invalid remembered accounting rounds are discarded', function () {

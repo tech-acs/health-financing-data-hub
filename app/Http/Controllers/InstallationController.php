@@ -4,20 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\InstallApplicationRequest;
 use App\Models\ApplicationInstance;
+use App\Models\RoleAssignment;
 use App\Models\User;
 use App\Services\CountryCatalog;
+use App\Services\InstallationPrerequisiteService;
 use App\Services\InstanceContext;
-use App\Services\PresentationModuleService;
-use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
-use Database\Seeders\DataSourceSeeder;
-use Database\Seeders\DomainConceptSeeder;
-use Database\Seeders\GeographySeeder;
-use Database\Seeders\IchaCodeListSeeder;
-use Database\Seeders\IndicatorContractPresetSeeder;
-use Database\Seeders\PresentationModuleSeeder;
-use Database\Seeders\ReportingPeriodSeeder;
-use Database\Seeders\SourceIngestionPipelineSeeder;
-use Database\Seeders\SourceOwnerTypeSeeder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -27,17 +18,7 @@ class InstallationController extends Controller
 {
     public function __construct(
         private readonly InstanceContext $instanceContext,
-        private readonly ApplicationRolesAndPermissionsSeeder $rolesSeeder,
-        private readonly SourceOwnerTypeSeeder $ownerTypeSeeder,
-        private readonly DataSourceSeeder $dataSourceSeeder,
-        private readonly IchaCodeListSeeder $ichaCodeListSeeder,
-        private readonly DomainConceptSeeder $domainConceptSeeder,
-        private readonly GeographySeeder $geographySeeder,
-        private readonly ReportingPeriodSeeder $reportingPeriodSeeder,
-        private readonly IndicatorContractPresetSeeder $indicatorPresetSeeder,
-        private readonly SourceIngestionPipelineSeeder $pipelineSeeder,
-        private readonly PresentationModuleSeeder $presentationModuleSeeder,
-        private readonly PresentationModuleService $presentationModuleService,
+        private readonly InstallationPrerequisiteService $prerequisiteService,
     ) {}
 
     public function create(): View|RedirectResponse
@@ -49,12 +30,22 @@ class InstallationController extends Controller
         return view('installation.create', [
             'countries' => CountryCatalog::all(),
             'timezones' => timezone_identifiers_list(),
+            'missingPrerequisites' => $this->prerequisiteService->missing(),
         ]);
     }
 
     public function store(InstallApplicationRequest $request): RedirectResponse
     {
         abort_if($this->instanceContext->isConfigured() || User::query()->exists(), 404);
+
+        $request->validated();
+
+        if (($missingPrerequisites = $this->prerequisiteService->missing()) !== []) {
+            return redirect()
+                ->route('installation.create')
+                ->withInput($request->except(['password', 'password_confirmation']))
+                ->withErrors(['installation' => 'Required seed data is missing: '.implode(', ', $missingPrerequisites).'. Run php artisan db:seed, then reload this page.']);
+        }
 
         $instance = DB::transaction(function () use ($request): ApplicationInstance {
             if (ApplicationInstance::query()->lockForUpdate()->exists() || User::query()->lockForUpdate()->exists()) {
@@ -73,8 +64,6 @@ class InstallationController extends Controller
                 'installed_at' => now(),
             ]);
 
-            $this->callSharedSeeders();
-
             $administrator = User::create([
                 'name' => $request->validated('name'),
                 'email' => $request->validated('email'),
@@ -83,7 +72,16 @@ class InstallationController extends Controller
                 'email_verified_at' => now(),
             ]);
             $administrator->assignRole('administrator');
-            $this->pipelineSeeder->run($administrator);
+            RoleAssignment::create([
+                'user_id' => $administrator->id,
+                'assigned_by_user_id' => $administrator->id,
+                'country_code' => $countryCode,
+                'role' => 'administrator',
+                'actions' => null,
+                'effective_from' => now(),
+                'effective_until' => null,
+                'reason' => 'Initial administrator assigned during application installation.',
+            ]);
 
             return $instance;
         }, attempts: 3);
@@ -92,18 +90,5 @@ class InstallationController extends Controller
         Auth::loginUsingId(User::query()->where('email', $request->validated('email'))->value('id'));
 
         return redirect()->route('dashboard')->with('status', 'Installation complete. Configure your country data sources from Administration.');
-    }
-
-    private function callSharedSeeders(): void
-    {
-        $this->rolesSeeder->run();
-        $this->ownerTypeSeeder->run();
-        $this->dataSourceSeeder->run();
-        $this->ichaCodeListSeeder->run();
-        $this->domainConceptSeeder->run();
-        $this->reportingPeriodSeeder->run();
-        $this->geographySeeder->run();
-        $this->indicatorPresetSeeder->run();
-        $this->presentationModuleSeeder->run($this->presentationModuleService);
     }
 }

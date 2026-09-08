@@ -119,7 +119,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Source registry'], ['label' => 'Provider types']]" />
+        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Provider types']]" />
         <x-layout.page-header eyebrow="System" title="Provider types" description="Maintain the controlled categories used to classify providers.">
         <x-slot name="actions"><x-ui.button :href="route('administration.data-provider-types', ['modal' => 'create'])"><x-ui.icon name="plus" size="4" /> Add provider type</x-ui.button></x-slot>
     </x-layout.page-header>

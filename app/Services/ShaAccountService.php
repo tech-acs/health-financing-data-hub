@@ -40,6 +40,8 @@ class ShaAccountService
             'partial_scope' => ['nullable', 'array'],
             'limitations' => ['nullable', 'string', 'max:5000'],
             'accounting_round_id' => ['nullable', 'integer'],
+            'canonical_sha_fact_ids' => ['nullable', 'array', 'min:1'],
+            'canonical_sha_fact_ids.*' => ['integer'],
         ])->validate();
         $round = null;
         $inputs = collect();
@@ -49,10 +51,24 @@ class ShaAccountService
                 throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the selected period.']);
             }
             $inputs = AccountingRoundInput::query()->with('fact')->where('accounting_round_id', $round->id)->get();
-            $facts = $inputs->pluck('fact')->filter(function (CanonicalShaFact $fact) use ($validated): bool {
-                return $fact->period === $validated['period']
-                    && $fact->geography === $validated['geography'];
-            });
+            $facts = isset($validated['canonical_sha_fact_ids'])
+                ? CanonicalShaFact::query()
+                    ->where('country_code', config('health_financing.instance.country_code'))
+                    ->where('period', $validated['period'])
+                    ->where('geography', $validated['geography'])
+                    ->whereIn('id', $validated['canonical_sha_fact_ids'])
+                    ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED'))
+                    ->get()
+                : $inputs->pluck('fact')->filter(function (CanonicalShaFact $fact) use ($validated): bool {
+                    return $fact->period === $validated['period']
+                        && $fact->geography === $validated['geography'];
+                });
+            if (isset($validated['canonical_sha_fact_ids']) && $facts->count() !== count(array_unique($validated['canonical_sha_fact_ids']))) {
+                throw ValidationException::withMessages(['canonical_sha_fact_ids' => 'Every selected fact must belong to this deployment.']);
+            }
+            if (isset($validated['canonical_sha_fact_ids'])) {
+                $inputs = collect();
+            }
         } else {
             $facts = CanonicalShaFact::query()
                 ->where('country_code', config('health_financing.instance.country_code'))
@@ -77,6 +93,17 @@ class ShaAccountService
         $expectedTotal = isset($attributes['expected_total']) ? (float) $attributes['expected_total'] : null;
 
         return DB::transaction(function () use ($analyst, $validated, $facts, $inputs, $round, $expectedTotal): ShaAccount {
+            if ($round !== null && isset($validated['canonical_sha_fact_ids'])) {
+                foreach ($facts as $fact) {
+                    AccountingRoundInput::firstOrCreate([
+                        'accounting_round_id' => $round->id,
+                        'canonical_sha_fact_id' => $fact->id,
+                    ], [
+                        'source_decision_id' => is_numeric(data_get($fact->getAttribute('lineage'), 'source_decision_id')) ? (int) data_get($fact->getAttribute('lineage'), 'source_decision_id') : null,
+                        'selected_by_user_id' => $analyst->id,
+                    ]);
+                }
+            }
             $account = ShaAccount::create([
                 'account_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),

@@ -59,10 +59,43 @@ test('rounds index opens the create form without leaving the active submenu', fu
         ->call('create')
         ->assertSet('roundView', 'create')
         ->assertSee('Open a round')
+        ->assertSee('lg:grid-cols-2', false)
+        ->assertSee('lg:grid-cols-3', false)
+        ->assertSee('lg:col-span-2', false)
         ->assertDontSee('Available rounds')
         ->call('index')
         ->assertSet('roundView', 'index')
         ->assertSee('Available rounds');
+});
+
+test('round form uses controlled methodology and currency options and cancel returns to the index', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Editable round'), [$period->id]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::health-accounts.rounds.index')
+        ->call('editRound', $round->id)
+        ->assertSee('SHA 2011')
+        ->assertSee('ETB')
+        ->assertSee('EUR')
+        ->call('cancelEdit')
+        ->assertSet('roundView', 'index')
+        ->assertSee('Available rounds');
+});
+
+test('accounting round metadata rejects unsupported methodology and currency', function () {
+    $administrator = accountingRoundAdmin();
+
+    expect(fn () => app(AccountingRoundService::class)->create($administrator, [
+        ...accountingRoundMetadata('Invalid metadata'),
+        'methodology_version' => 'Unsupported methodology',
+    ], [accountingPeriod()->id]))->toThrow(ValidationException::class);
+
+    expect(fn () => app(AccountingRoundService::class)->create($administrator, [
+        ...accountingRoundMetadata('Invalid currency'),
+        'reporting_currency' => 'GBP',
+    ], [accountingPeriod()->id]))->toThrow(ValidationException::class);
 });
 
 test('administrators can keep independent rounds open for the same period', function () {
@@ -107,6 +140,43 @@ test('round-selected facts do not cross into another round account', function ()
             'geography' => 'national',
             'version' => 'sha-account-research-v1',
         ]))->toThrow(ValidationException::class);
+});
+
+test('account assembly records facts selected in the account form', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Form selection round'), [$period->id]);
+    $fact = CanonicalShaFact::factory()->create([
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+    ]);
+
+    $account = app(ShaAccountService::class)->assemble($administrator, [
+        'accounting_round_id' => $round->id,
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+        'version' => 'sha-account-form-selection-v1',
+        'canonical_sha_fact_ids' => [$fact->id],
+    ]);
+
+    expect($account->rows)->toHaveCount(1)
+        ->and($round->fresh()->inputs)->toHaveCount(1)
+        ->and($round->fresh()->inputs->first()->canonical_sha_fact_id)->toBe($fact->id);
+});
+
+test('account assembly rejects selected facts outside its scope', function () {
+    $administrator = accountingRoundAdmin();
+    $period = accountingPeriod();
+    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Scoped form round'), [$period->id]);
+    $fact = CanonicalShaFact::factory()->create(['period' => 'FY 2023/24', 'geography' => 'national']);
+
+    expect(fn () => app(ShaAccountService::class)->assemble($administrator, [
+        'accounting_round_id' => $round->id,
+        'period' => 'FY 2024/25',
+        'geography' => 'national',
+        'version' => 'sha-account-invalid-selection-v1',
+        'canonical_sha_fact_ids' => [$fact->id],
+    ]))->toThrow(ValidationException::class);
 });
 
 test('closed rounds reject further fact selection', function () {

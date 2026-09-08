@@ -16,7 +16,7 @@ class SourceOwner extends Model
 
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'source_owner_type_id', 'name', 'contact', 'provenance_uri', 'evidence_reference'];
+    protected $fillable = ['country_code', 'source_owner_type_id', 'name', 'contact'];
 
     public function type(): BelongsTo
     {

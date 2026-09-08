@@ -9,13 +9,18 @@ use App\Enums\SourceDecisionDiscrepancyType;
 use App\Enums\SourceDecisionStatus;
 use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
+use App\Models\DomainConcept;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecision;
 use App\Models\SourceDecisionCandidate;
 use App\Models\SourceOwner;
+use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -28,56 +33,125 @@ class SourceDecisionService
     ) {}
 
     /**
+     * @return Collection<int, array{id: int, concept: string, concept_name: string, period: string, geography: string, unit: string, candidate_count: int}>
+     */
+    public function availableScopes(?int $accountingRoundId = null): Collection
+    {
+        $query = SourceRow::query()
+            ->where('country_code', config('health_financing.instance.country_code'));
+
+        if ($accountingRoundId !== null) {
+            $round = AccountingRound::query()
+                ->where('country_code', config('health_financing.instance.country_code'))
+                ->where('status', 'OPEN')
+                ->find($accountingRoundId);
+
+            if ($round === null) {
+                return collect();
+            }
+
+            $query->whereIn('period', $round->periods()->pluck('label'));
+        }
+
+        $scopes = $query
+            ->selectRaw('MIN(id) as id, concept, period, geography, unit, COUNT(DISTINCT staged_source_id) as candidate_count')
+            ->groupBy('concept', 'period', 'geography', 'unit')
+            ->orderBy('concept')
+            ->orderBy('period')
+            ->orderBy('geography')
+            ->get();
+        $conceptNames = DomainConcept::query()
+            ->whereIn('code', $scopes->pluck('concept')->unique())
+            ->pluck('name', 'code');
+
+        return $scopes->map(fn (SourceRow $scope): array => [
+            'id' => $scope->id,
+            'concept' => $scope->concept,
+            'concept_name' => (string) ($conceptNames[$scope->concept] ?? str($scope->concept)->replace('_', ' ')->headline()),
+            'period' => $scope->period,
+            'geography' => $scope->geography,
+            'unit' => $scope->unit,
+            'candidate_count' => (int) $scope->getAttribute('candidate_count'),
+        ])->values();
+    }
+
+    /** @return Collection<int, StagedSource> */
+    public function candidateSourcesForScope(?int $scopeSourceRowId): Collection
+    {
+        if ($scopeSourceRowId === null) {
+            return collect();
+        }
+
+        $scope = $this->findScope($scopeSourceRowId);
+
+        if ($scope === null) {
+            return collect();
+        }
+
+        return $this->candidateSourceQuery($scope)
+            ->latest('staged_at')
+            ->get();
+    }
+
+    /**
      * @param  array<string, mixed>  $attributes
      */
     public function create(User $reviewer, array $attributes): SourceDecision
     {
         Gate::forUser($reviewer)->authorize('create', SourceDecision::class);
         $validated = validator($attributes, [
-            'concept' => ['required', 'string', 'max:255'],
+            'scope_source_row_id' => ['required', 'integer'],
+            'concept' => ['prohibited'],
             'accounting_round_id' => ['nullable', 'integer'],
-            'period' => ['required', 'string', 'max:50'],
-            'geography' => ['required', 'string', 'max:100'],
+            'period' => ['prohibited'],
+            'geography' => ['prohibited'],
             'staged_source_ids' => ['required', 'array', 'min:1'],
             'staged_source_ids.*' => ['required', 'integer'],
             'assessments' => ['array'],
+            'assessments.*' => ['array'],
+            'assessments.*.authority' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.authorization' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.fit' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.method' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.completeness' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.type' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.uncertainty' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.timeliness' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.reproducibility' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.discrepancy_type' => ['nullable', 'string'],
+            'assessments.*.notes' => ['nullable', 'string', 'max:5000'],
+            'assessments.*.value' => ['prohibited'],
             'discrepancy_type' => ['required', 'string'],
             'decision_notes' => ['nullable', 'string', 'max:5000'],
             'limitations' => ['nullable', 'string', 'max:5000'],
             'dissent' => ['nullable', 'string', 'max:5000'],
         ])->validate();
+        $scope = $this->findScope($validated['scope_source_row_id']);
+        if ($scope === null) {
+            throw ValidationException::withMessages(['scope_source_row_id' => 'Select a decision scope from the available staged source evidence.']);
+        }
         $round = null;
         if ($validated['accounting_round_id'] ?? null) {
             $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
-            if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $validated['period'])->exists()) {
+            if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $scope->period)->exists()) {
                 throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the decision period.']);
             }
         }
-        $sources = StagedSource::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
+        $sources = $this->candidateSourceQuery($scope)
             ->whereIn('id', $validated['staged_source_ids'])
             ->get();
         if ($sources->count() !== count(array_unique($validated['staged_source_ids']))) {
-            throw ValidationException::withMessages(['staged_source_ids' => 'Every candidate must be an Ethiopia-scoped staged source.']);
-        }
-        foreach ($sources as $source) {
-            $payloadManifest = $source->getAttribute('payload_manifest');
-            $payloadManifest = is_array($payloadManifest) ? $payloadManifest : [];
-            $metadata = is_array($payloadManifest['metadata'] ?? null) ? $payloadManifest['metadata'] : [];
-            $concepts = $metadata['concepts'] ?? [];
-            if (! is_array($concepts) || ! in_array($validated['concept'], $concepts, true) || ($metadata['period'] ?? null) !== $validated['period'] || ($metadata['geography'] ?? null) !== $validated['geography']) {
-                throw ValidationException::withMessages(['staged_source_ids' => 'Every candidate must cover the requested concept, period, and geography.']);
-            }
+            throw ValidationException::withMessages(['staged_source_ids' => 'Every candidate must contain staged source rows for the selected concept, period, geography, and unit.']);
         }
 
-        return DB::transaction(function () use ($reviewer, $validated, $sources, $round): SourceDecision {
+        return DB::transaction(function () use ($reviewer, $validated, $sources, $round, $scope): SourceDecision {
             $decision = SourceDecision::create([
                 'decision_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
                 'accounting_round_id' => $round?->id,
-                'concept' => $validated['concept'],
-                'period' => $validated['period'],
-                'geography' => $validated['geography'],
+                'concept' => $scope->concept,
+                'period' => $scope->period,
+                'geography' => $scope->geography,
                 'status' => SourceDecisionStatus::Draft,
                 'created_by_user_id' => $reviewer->id,
                 'reviewer_user_id' => $reviewer->id,
@@ -88,15 +162,24 @@ class SourceDecisionService
                 'dissent' => $validated['dissent'] ?? null,
             ]);
             foreach ($sources as $source) {
-                $assessment = $validated['assessments'][$source->id] ?? [];
-                $payloadManifest = $source->getAttribute('payload_manifest');
-                $payloadManifest = is_array($payloadManifest) ? $payloadManifest : [];
-                $metadata = is_array($payloadManifest['metadata'] ?? null) ? $payloadManifest['metadata'] : [];
+                $assessment = Arr::except(($validated['assessments'] ?? [])[$source->id] ?? [], ['value']);
+                $singleRow = $source->rows->count() === 1 ? $source->rows->first() : null;
                 SourceDecisionCandidate::create([
                     'source_decision_id' => $decision->id,
                     'staged_source_id' => $source->id,
                     'classification' => SourceDecisionCandidateClassification::Candidate,
-                    'value_snapshot' => ['value' => $assessment['value'] ?? ($metadata['value'] ?? null), 'unit' => $metadata['units'] ?? null],
+                    'value_snapshot' => [
+                        'value' => $singleRow?->value,
+                        'unit' => $singleRow?->unit,
+                        'rows' => $source->rows->map(fn (SourceRow $row): array => [
+                            'source_row_id' => $row->source_row_id,
+                            'source_code' => $row->source_code,
+                            'source_label' => $row->source_label,
+                            'value' => $row->value,
+                            'unit' => $row->unit,
+                            'payload_locator' => $row->payload_locator,
+                        ])->all(),
+                    ],
                     'assessment' => $assessment,
                     'discrepancy_type' => SourceDecisionDiscrepancyType::tryFrom((string) ($assessment['discrepancy_type'] ?? '')) ?? SourceDecisionDiscrepancyType::from($validated['discrepancy_type']),
                     'assessment_notes' => $assessment['notes'] ?? null,
@@ -105,6 +188,36 @@ class SourceDecisionService
 
             return $decision->load('candidates.stagedSource');
         });
+    }
+
+    private function findScope(int $scopeSourceRowId): ?SourceRow
+    {
+        return SourceRow::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->find($scopeSourceRowId);
+    }
+
+    /** @return Builder<StagedSource> */
+    private function candidateSourceQuery(SourceRow $scope): Builder
+    {
+        $constrainRows = function ($query) use ($scope): void {
+            $query->where('concept', $scope->concept)
+                ->where('period', $scope->period)
+                ->where('geography', $scope->geography)
+                ->where('unit', $scope->unit);
+        };
+
+        return StagedSource::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->whereHas('rows', $constrainRows)
+            ->with([
+                'submission',
+                'dataSource.provider',
+                'rows' => function ($query) use ($constrainRows): void {
+                    $constrainRows($query);
+                    $query->orderBy('id');
+                },
+            ]);
     }
 
     public function submitForReview(SourceDecision $decision, User $reviewer): SourceDecision
@@ -135,6 +248,56 @@ class SourceDecisionService
     /**
      * @param  array{outcome: string, selected_staged_source_id?: int|null, corroborating_staged_source_ids?: array<int>, blocked_reason?: string|null}  $attributes
      */
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function updateDraft(SourceDecision $decision, User $reviewer, array $attributes): SourceDecision
+    {
+        Gate::forUser($reviewer)->authorize('update', $decision);
+        $validated = validator($attributes, [
+            'assessments' => ['array'],
+            'assessments.*' => ['array'],
+            'assessments.*.authority' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.authorization' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.fit' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.method' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.completeness' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.type' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.uncertainty' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.timeliness' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.reproducibility' => ['nullable', 'in:high,medium,low'],
+            'assessments.*.discrepancy_type' => ['nullable', 'string'],
+            'assessments.*.notes' => ['nullable', 'string', 'max:5000'],
+            'decision_notes' => ['nullable', 'string', 'max:5000'],
+            'limitations' => ['nullable', 'string', 'max:5000'],
+            'dissent' => ['nullable', 'string', 'max:5000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($decision, $validated): SourceDecision {
+            $decision = SourceDecision::query()->lockForUpdate()->with('candidates')->findOrFail($decision->id);
+            if ($decision->getRawOriginal('status') !== SourceDecisionStatus::Draft->value) {
+                throw ValidationException::withMessages(['decision' => 'Only draft source decisions can be edited.']);
+            }
+
+            foreach ($decision->candidates as $candidate) {
+                $assessment = Arr::except(($validated['assessments'] ?? [])[$candidate->staged_source_id] ?? [], ['value']);
+                $candidate->update([
+                    'assessment' => $assessment,
+                    'discrepancy_type' => SourceDecisionDiscrepancyType::tryFrom((string) ($assessment['discrepancy_type'] ?? '')) ?? $decision->discrepancy_type,
+                    'assessment_notes' => $assessment['notes'] ?? null,
+                ]);
+            }
+
+            $decision->update([
+                'decision_notes' => $validated['decision_notes'] ?? null,
+                'limitations' => $validated['limitations'] ?? null,
+                'dissent' => $validated['dissent'] ?? null,
+            ]);
+
+            return $decision->refresh()->load('candidates.stagedSource');
+        });
+    }
+
     public function decide(SourceDecision $decision, User $approver, array $attributes): SourceDecision
     {
         Gate::forUser($approver)->authorize('update', $decision);
@@ -187,12 +350,18 @@ class SourceDecisionService
     private function validateAssessments(SourceDecision $decision): void
     {
         $criteria = ['authority', 'authorization', 'fit', 'method', 'completeness', 'type', 'uncertainty', 'timeliness', 'reproducibility'];
+        $missing = [];
+
         foreach ($decision->candidates as $candidate) {
             foreach ($criteria as $criterion) {
                 if (! in_array($candidate->assessment[$criterion] ?? null, ['high', 'medium', 'low'], true)) {
-                    throw ValidationException::withMessages(['assessments' => 'Every candidate must have a high, medium, or low assessment for '.$criterion.'.']);
+                    $missing[] = $candidate->staged_source_id.': '.str($criterion)->headline();
                 }
             }
+        }
+
+        if ($missing !== []) {
+            throw ValidationException::withMessages(['assessments' => 'Complete the missing candidate assessments: '.implode(', ', $missing).'.']);
         }
     }
 

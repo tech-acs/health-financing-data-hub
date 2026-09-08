@@ -95,7 +95,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Ingestion controls'], ['label' => 'Reporting periods']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Reference catalogues'], ['label' => 'Reporting periods']]" />
     <x-layout.page-header eyebrow="System" title="Reporting periods" description="Maintain the canonical time periods used by source authorizations and accounting rounds.">
         <x-slot name="actions"><x-ui.button :href="route('administration.reporting-periods', ['modal' => 'create'])"><x-ui.icon name="plus" size="4" /> Add reporting period</x-ui.button></x-slot>
     </x-layout.page-header>

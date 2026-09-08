@@ -349,7 +349,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Ingestion pipelines', 'url' => route('administration.ingestion-pipelines')], ...($view === 'create' ? [['label' => 'Create pipeline']] : []), ...($view === 'show' && $this->viewingPipeline ? [['label' => $this->viewingPipeline->name]] : [])]" />
+        <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Ingestion pipelines', 'url' => route('administration.ingestion-pipelines')], ...($view === 'create' ? [['label' => 'Create pipeline']] : []), ...($view === 'show' && $this->viewingPipeline ? [['label' => $this->viewingPipeline->name]] : [])]" />
     <x-layout.page-header eyebrow="System" title="Ingestion pipelines" description="Configure versioned ingestion pipelines for source systems. Creating a new version retires the previous active version automatically.">
         <x-slot name="actions">@if ($view === 'index')<x-ui.button :href="route('administration.ingestion-pipelines.create')"><x-ui.icon name="plus" size="4" /> Add pipeline</x-ui.button>@elseif ($view === 'show')<x-ui.button :href="route('administration.ingestion-pipelines')" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to pipelines</x-ui.button>@else<x-ui.button :href="route('administration.ingestion-pipelines')" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to pipelines</x-ui.button>@endif</x-slot>
     </x-layout.page-header>

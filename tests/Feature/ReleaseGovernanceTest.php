@@ -24,7 +24,7 @@ function governanceAccount(string $version = 'sha-account-v1'): ShaAccount
 function governancePackage(User $steward, string $version): StatisticalReleasePackage
 {
     $account = governanceAccount('sha-'.$version);
-    $package = app(StatisticalReleasePackageService::class)->assemble($steward, ['reference_period' => '2024', 'reference_periods' => ['2024'], 'version' => $version, 'scope' => ['geography' => 'national'], 'quality_assessment' => ['status' => 'PASS']], [['type' => 'sha_account', 'id' => $account->id]]);
+    $package = app(StatisticalReleasePackageService::class)->assemble($steward, ['reference_period' => '2024', 'version' => $version, 'scope' => ['geography' => 'national'], 'quality_assessment' => ['status' => 'PASS']], [['type' => 'sha_account', 'id' => $account->id]]);
     $service = app(StatisticalReleasePackageService::class);
     $service->submitForReview($package, $steward);
     $approver = User::factory()->create();
@@ -82,7 +82,6 @@ test('release rejection requires a reason in the governance workspace', function
     $account = governanceAccount('sha-release-review');
     $package = app(StatisticalReleasePackageService::class)->assemble($reviewer, [
         'reference_period' => '2024',
-        'reference_periods' => ['2024'],
         'version' => 'release-review',
         'scope' => ['geography' => 'national'],
         'quality_assessment' => ['status' => 'PASS'],

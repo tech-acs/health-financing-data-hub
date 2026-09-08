@@ -1,4 +1,14 @@
-@props(['title', 'description' => null, 'closeUrl' => null, 'closeAction' => null])
+@props(['title', 'description' => null, 'closeUrl' => null, 'closeAction' => null, 'size' => 'xl'])
+
+@php
+    $widths = [
+        'md' => 'sm:max-w-md',
+        'lg' => 'sm:max-w-lg',
+        'xl' => 'sm:max-w-xl',
+        '2xl' => 'sm:max-w-2xl',
+        '3xl' => 'sm:max-w-3xl',
+    ];
+@endphp
 
 <div
     class="fixed !mt-0 inset-0 z-50 flex items-end justify-center bg-foreground/40 p-0 sm:items-center sm:p-6"
@@ -8,7 +18,7 @@
     tabindex="-1"
     @if ($closeAction) wire:keydown.escape="{{ $closeAction }}" wire:click.self="{{ $closeAction }}" @endif
 >
-    <div class="max-h-[90vh] w-full overflow-y-auto rounded-t-lg border border-border bg-surface shadow-xl sm:max-w-xl sm:rounded-lg">
+    <div class="max-h-[90vh] w-full overflow-y-auto rounded-t-lg border border-border bg-surface shadow-xl {{ $widths[$size] ?? $widths['xl'] }} sm:rounded-lg">
         <div class="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
             <div>
                 <h2 id="{{ $attributes->get('id', 'modal-title') }}" class="text-base font-semibold text-foreground">{{ $title }}</h2>

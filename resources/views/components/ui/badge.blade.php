@@ -1,4 +1,4 @@
-@props(['variant' => 'neutral'])
+@props(['variant' => 'neutral', 'size' => 'default'])
 
 @php
     $variants = [
@@ -11,6 +11,8 @@
     ];
 @endphp
 
-<span {{ $attributes->merge(['class' => 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold '.$variants[$variant]]) }}>
+@php($sizes = ['default' => 'px-2.5 py-1 leading-4', 'compact' => 'px-2 py-0.5 leading-4'])
+
+<span {{ $attributes->merge(['class' => 'inline-flex shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full text-xs font-semibold '.$sizes[$size].' '.$variants[$variant]]) }}>
     {{ $slot }}
 </span>

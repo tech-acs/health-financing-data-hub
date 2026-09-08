@@ -126,7 +126,8 @@ test('the explorer page and export preserve active query state', function () {
     $this->get('/data-explorer?period=2024&geography=national&indicators[]='.$indicator->code)
         ->assertSuccessful()
         ->assertSee($indicator->code)
-        ->assertSee('Excel');
+        ->assertSee('Excel')
+        ->assertSee('id="indicator-results" class="w-full min-w-[60rem]', false);
 
     $this->get('/data-explorer/export?format=json&period=2024')
         ->assertSuccessful()

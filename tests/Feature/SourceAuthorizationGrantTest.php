@@ -30,6 +30,7 @@ test('an administrator can create a draft source authorization grant in Livewire
         ->set('operations', ['access', 'staging', 'review'])
         ->set('authorizedUserIds', [$submitter->id])
         ->set('dataUsageTerms', 'Retain for seven years. Internal Ethiopia analytical reuse. No publication without owner clearance.')
+        ->set('evidenceReference', 'Grant agreement GRANT-001')
         ->set('effectiveFrom', '2024-01-01')
         ->set('effectiveUntil', '2026-12-31')
         ->call('createGrant')
@@ -61,6 +62,7 @@ test('a draft grant can be created before its source system has an active pipeli
         'operations' => ['staging'],
         'authorized_user_ids' => [$administrator->id],
         'data_usage_terms' => 'Internal use.',
+        'evidence_reference' => 'Grant agreement GRANT-002',
         'effective_from' => '2024-01-01',
         'effective_until' => '2026-12-31',
     ]);
@@ -70,10 +72,10 @@ test('a draft grant can be created before its source system has an active pipeli
         ->toThrow(ValidationException::class);
 });
 
-test('a grant cannot enter review without source-owner evidence', function () {
+test('a grant cannot enter review without supporting evidence', function () {
     $administrator = User::factory()->administrator()->create();
     $grant = SourceAuthorizationGrant::factory()->create(['created_by_user_id' => $administrator->id]);
-    $grant->sourceOwner()->update(['evidence_reference' => null]);
+    $grant->update(['evidence_reference' => null]);
     SourceIngestionPipeline::factory()->create([
         'data_source_id' => $grant->data_source_id,
         'status' => 'ACTIVE',
@@ -230,7 +232,7 @@ test('grant creation presents provider as a readonly field', function () {
         ->assertDontSee('Derived from source system');
 });
 
-test('source data and system submenus follow the ingestion lifecycle', function () {
+test('system submenus follow setup dependency order', function () {
     $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
@@ -239,25 +241,38 @@ test('source data and system submenus follow the ingestion lifecycle', function 
         ->assertSeeInOrder([
             'Source datasets',
             'Source-of-record decisions',
-            'Source registry',
+            'SHA accounts',
+            'Derived indicators',
+            'Reference inputs',
+            'Access control',
+            'Users',
+            'Roles',
+            'Authorization & audit',
+            'Reference catalogues',
+            'Domain concepts',
+            'Geographies',
+            'Reporting periods',
+            'Sources & ingestion',
             'Provider types',
             'Providers',
             'Source systems',
-            'Source authorization grants',
             'Ingestion pipelines',
-            'Access control',
-            'Users',
-            'Authorization & audit',
+            'Source authorization grants',
+            'Presentation & exports',
+            'SDMX mapping profiles',
+            'WHO GHED profiles',
         ])
         ->assertSee('aria-label="Toggle Sources submenu"', false)
         ->assertSee('aria-controls="sidebar-sources-children"', false)
-        ->assertSee('aria-label="Toggle Source registry submenu"', false)
-        ->assertSee('M9 7V3m6 4V3', false)
-        ->assertSee('aria-controls="sidebar-system-source-registry-children"', false)
-        ->assertSee('aria-label="Toggle Ingestion controls submenu"', false)
-        ->assertSee('aria-controls="sidebar-system-ingestion-controls-children"', false)
+        ->assertSee('aria-label="Toggle Reference catalogues submenu"', false)
+        ->assertSee('M12 15.5a3.5', false)
+        ->assertSee('aria-controls="sidebar-system-reference-catalogues-children"', false)
+        ->assertSee('aria-label="Toggle Sources &amp; ingestion submenu"', false)
+        ->assertSee('aria-controls="sidebar-system-sources-ingestion-children"', false)
         ->assertSee('aria-label="Toggle Access control submenu"', false)
-        ->assertSee('aria-controls="sidebar-system-access-children"', false);
+        ->assertSee('aria-controls="sidebar-system-access-children"', false)
+        ->assertSee('aria-label="Toggle Presentation &amp; exports submenu"', false)
+        ->assertSee('aria-controls="sidebar-system-presentation-exports-children"', false);
 });
 
 test('the system submenus auto-expand for the active section', function () {
@@ -266,14 +281,22 @@ test('the system submenus auto-expand for the active section', function () {
     $this->actingAs($administrator)
         ->get('/administration/ingestion-pipelines')
         ->assertSuccessful()
-        ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'system-ingestion-controls\') expanded = false"', false)
+        ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'system-sources-ingestion\') expanded = false"', false)
         ->assertSee('x-data="{ expanded: false }" @sidebar-menu-open.window="if ($event.detail !== \'system-access\') expanded = false"', false);
 
     $this->actingAs($administrator)
         ->get('/administration/roles')
         ->assertSuccessful()
-        ->assertSee('x-data="{ expanded: false }" @sidebar-menu-open.window="if ($event.detail !== \'system-ingestion-controls\') expanded = false"', false)
+        ->assertSee('x-data="{ expanded: false }" @sidebar-menu-open.window="if ($event.detail !== \'system-sources-ingestion\') expanded = false"', false)
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'system-access\') expanded = false"', false);
+
+    $this->actingAs($administrator)
+        ->get('/administration/sdmx-mapping-profiles')
+        ->assertSuccessful()
+        ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'system-presentation-exports\') expanded = false"', false)
+        ->assertSee('System')
+        ->assertSee('Presentation &amp; exports', false)
+        ->assertSee('SDMX mapping profiles');
 });
 
 test('parent product menus stay expanded on nested create routes', function () {

@@ -102,7 +102,7 @@ test('release manifests retain the regional geography identity and lineage', fun
     $indicator = DerivedIndicator::factory()->create(['indicator_contract_id' => $contract->id, 'geography' => $region->code, 'geography_id' => $region->id, 'period' => '2024']);
 
     $package = app(StatisticalReleasePackageService::class)->assemble($administrator, [
-        'reference_period' => '2024', 'reference_periods' => ['2024'], 'version' => 'regional-v1',
+        'reference_period' => '2024', 'version' => 'regional-v1',
         'scope' => ['geography' => $region->code], 'quality_assessment' => ['status' => 'PASS'],
     ], [['type' => 'derived_indicator', 'id' => $indicator->id]]);
 

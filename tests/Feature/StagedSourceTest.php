@@ -1,7 +1,9 @@
 <?php
 
 use App\Enums\SourceSubmissionStatus;
+use App\Models\DomainConcept;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceSubmission;
 use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\SourceSubmissionService;
@@ -65,6 +67,20 @@ test('valid submissions create immutable staged source artifacts with pinned ver
         ->and($stagedSource->validation_version)->toBe('source-validation-v1')
         ->and($stagedSource->authorization_snapshot['grant_id'])->toBe($grant->id)
         ->and($stagedSource->payload_manifest['submission_id'])->toBe($submission->submission_id);
+});
+
+test('staged source labels use governed concepts instead of filenames', function () {
+    $concept = DomainConcept::query()->updateOrCreate(
+        ['country_code' => config('health_financing.instance.country_code'), 'code' => 'donor_expenditure'],
+        ['name' => 'Donor expenditure'],
+    );
+    $stagedSource = StagedSource::factory()->create([
+        'original_filename' => 'opaque-upload.csv',
+        'source_submission_id' => SourceSubmission::factory()->state(['concepts' => [$concept->code]]),
+    ]);
+    $stagedSource->load('submission');
+
+    expect($stagedSource->displayLabel())->toBe('Donor expenditure');
 });
 
 test('quarantined submissions never create staged source artifacts', function () {

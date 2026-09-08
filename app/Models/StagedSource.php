@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class StagedSource extends Model
 {
@@ -43,6 +44,27 @@ class StagedSource extends Model
     public function submission(): BelongsTo
     {
         return $this->belongsTo(SourceSubmission::class, 'source_submission_id');
+    }
+
+    public function displayLabel(): string
+    {
+        $concepts = $this->submission?->getAttribute('concepts');
+        $concepts = is_array($concepts) ? array_values(array_filter($concepts, 'is_string')) : [];
+
+        if ($concepts !== []) {
+            $names = DomainConcept::query()
+                ->where('country_code', $this->country_code)
+                ->whereIn('code', $concepts)
+                ->pluck('name', 'code');
+            $labels = collect($concepts)->map(fn (string $code): string => (string) ($names[$code] ?? Str::headline($code)))->all();
+
+            return implode(', ', $labels);
+        }
+
+        return $this->dataSource?->getAttribute('name')
+            ?? $this->submission?->getAttribute('source_name')
+            ?? $this->original_filename
+            ?? 'Staged source dataset';
     }
 
     public function dataSource(): BelongsTo

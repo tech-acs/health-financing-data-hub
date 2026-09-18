@@ -11,6 +11,7 @@ use App\Models\IchaCode;
 use App\Models\ReferenceInput;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
+use App\Models\ShaAccountRowDimension;
 use App\Models\ShaBalancingAdjustment;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -24,26 +25,18 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MatrixTableService
 {
-    /** @var array<string, array{row: string, column: string, row_label: string, column_label: string}> */
-    private const MATRICES = [
-        'hc_hp' => ['row' => 'hc', 'column' => 'hp', 'row_label' => 'Health care function', 'column_label' => 'Health care provider'],
-        'hp_hf' => ['row' => 'hp', 'column' => 'hf', 'row_label' => 'Health care provider', 'column_label' => 'Health financing agent'],
-        'hc_hf' => ['row' => 'hc', 'column' => 'hf', 'row_label' => 'Health care function', 'column_label' => 'Health financing agent'],
-        'fs_hf' => ['row' => 'fs', 'column' => 'hf', 'row_label' => 'Scheme revenue', 'column_label' => 'Health financing agent'],
-    ];
-
     public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules) {}
 
     public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, ?string $diseaseCode = null): MatrixGridResult
     {
-        $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
+        $definition = $this->definition($matrix);
         abort_unless(in_array($valuation, ['local', 'usd', 'che_percent', 'gdp_percent'], true), 404, 'The selected valuation is not supported.');
         $displayPrecision = in_array($valuation, ['local', 'usd'], true) ? (int) config('health_financing.display.currency_decimal_places', 2) : (int) config('health_financing.display.decimal_places', 3);
         $release = $this->evidence->resolve($user, PresentationModule::MatrixTables, $releaseVersion);
         if (! $release->available) {
             return new MatrixGridResult(false, $release->reason, $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }
-        if (! ($this->modules->matrixViews()[$matrix] ?? false)) {
+        if (($this->modules->matrixViews()[$matrix] ?? true) === false) {
             return new MatrixGridResult(false, 'This matrix is not available for publication.', $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }
 
@@ -51,7 +44,12 @@ class MatrixTableService
         if ($accountIds->isEmpty()) {
             return new MatrixGridResult(false, 'The selected release contains no released SHA accounts for this matrix.', $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);
         }
-        $rows = ShaAccountRow::query()->with('account.accountingRound')->whereIn('sha_account_id', $accountIds)->when($diseaseCode === null, fn ($query) => $query->whereNull('disease_code'), fn ($query) => $query->where('disease_code', $diseaseCode))->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))->get();
+        $rows = ShaAccountRow::query()
+            ->with(['account.accountingRound', 'dimensions.classification', 'dimensions.code'])
+            ->whereIn('sha_account_id', $accountIds)
+            ->when($diseaseCode !== null, fn ($query) => $query->whereHas('dimensions', fn ($query) => $query->whereHas('classification', fn ($query) => $query->where('dimension', 'DIS'))->whereHas('code', fn ($query) => $query->where('code', $diseaseCode))))
+            ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))
+            ->get();
         $preparedRows = $rows->map(fn (ShaAccountRow $row): array => ['row' => $row, ...$this->valueFor($row, $valuation, $release->package, $rows)]);
         $dependencies = $preparedRows->pluck('dependency')->filter()->unique(fn (array $dependency): string => ($dependency['id'] ?? '').':'.($dependency['version'] ?? ''))->values()->all();
         $unavailableReasons = $preparedRows->pluck('reason')->filter()->unique()->values()->all();
@@ -99,10 +97,10 @@ class MatrixTableService
 
             return $parents;
         })->all()])->unique()->sort()->values()->all();
-        $labels = $this->labels(array_keys($cells), $definition['row']);
+        $labels = $this->labels(array_keys($cells), $definition['row'], $rows);
         $hierarchy = collect(array_keys($cells))->sort()->map(fn (string $code): array => ['code' => $code, 'label' => $labels[$code] ?? ($code === 'UNAVAILABLE' ? 'Unavailable' : $code), 'parent' => $this->parentCode($code), 'level' => $code === 'UNAVAILABLE' ? 1 : substr_count($code, '.') + 1])->all();
 
-        return new MatrixGridResult(true, null, $release->package, $hierarchy, $columns, $cells, $matrix, $definition['row_label'], $definition['column_label'], $valuation, $dependencies, $unavailableReasons, $displayPrecision, $this->labels($columns, $definition['column']));
+        return new MatrixGridResult(true, null, $release->package, $hierarchy, $columns, $cells, $matrix, $definition['row_label'], $definition['column_label'], $valuation, $dependencies, $unavailableReasons, $displayPrecision, $this->labels($columns, $definition['column'], $rows));
     }
 
     /** @return array<string, mixed> */
@@ -111,11 +109,11 @@ class MatrixTableService
         Gate::forUser($user)->authorize('view:matrix-audit-lineage');
         $grid = $this->grid($user, $matrix, $valuation, $releaseVersion);
         abort_unless($grid->available, 404, $grid->reason);
-        $definition = self::MATRICES[$matrix] ?? abort(404, 'The selected matrix is not supported.');
+        $definition = $this->definition($matrix);
         $accountIds = collect($grid->package?->items)->filter(fn (mixed $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
         $rowValue = $row === 'UNAVAILABLE' ? null : $row;
         $columnValue = $column === 'UNAVAILABLE' ? null : $column;
-        $rows = ShaAccountRow::query()->with(['canonicalFact', 'sourceDecision'])->whereIn('sha_account_id', $accountIds)->where(function (Builder $query) use ($definition, $rowValue, $row): void {
+        $rows = ShaAccountRow::query()->with(['canonicalFact', 'sourceDecision', 'dimensions.classification', 'dimensions.code'])->whereIn('sha_account_id', $accountIds)->where(function (Builder $query) use ($definition, $rowValue, $row): void {
             $this->applyCoordinateFilter($query, $definition['row'], $rowValue, $row);
         })->where(function (Builder $query) use ($definition, $columnValue, $column): void {
             $this->applyCoordinateFilter($query, $definition['column'], $columnValue, $column);
@@ -131,15 +129,14 @@ class MatrixTableService
     {
         $grid = $this->grid($user, $matrix, $valuation, $releaseVersion, $diseaseCode);
         abort_unless($grid->available, 404, $grid->reason);
-        $definition = self::MATRICES[$matrix];
 
-        return response()->streamDownload(function () use ($grid, $definition, $hierarchyDepth, $diseaseCode): void {
+        return response()->streamDownload(function () use ($grid, $hierarchyDepth, $diseaseCode): void {
             $path = tempnam(sys_get_temp_dir(), 'matrix-').'.xlsx';
             $writer = SimpleExcelWriter::create($path);
             $writer->addRow(['Row code', 'Row label', 'Column code', 'Column label', 'Value', 'Underlying value', 'Unit', 'Valuation', 'Value type', 'Coverage', 'Release', 'Dependencies', 'Unavailable reasons', 'Disease']);
             $writer->addRow(['METADATA', 'Matrix: '.$grid->rowLabel.' by '.$grid->columnLabel, 'Period: '.($grid->package->reference_period ?? 'Not stated'), 'Scope: '.json_encode($grid->package->scope), null, null, null, 'Valuation: '.$grid->valuation, null, 'Balance status: '.json_encode($grid->package->quality_assessment), 'Release: '.($grid->package->version ?? 'Not stated'), 'Provenance: '.json_encode($grid->package->provenance), 'Limitations: '.json_encode($grid->package->limitations), $diseaseCode ?? 'Unscoped SHA rows']);
-            $rowLabels = $this->labels(array_column($grid->rows, 'code'), $definition['row']);
-            $columnLabels = $this->labels($grid->columns, $definition['column']);
+            $rowLabels = collect($grid->rows)->pluck('label', 'code')->all();
+            $columnLabels = $grid->columnLabels;
             foreach ($grid->cells as $row => $cells) {
                 if (($grid->rows[array_search($row, array_column($grid->rows, 'code'), true)]['level'] ?? 1) > $hierarchyDepth) {
                     continue;
@@ -160,32 +157,86 @@ class MatrixTableService
 
     private function coordinate(ShaAccountRow $row, string $axis): string
     {
-        return (string) ($row->getAttribute($axis) ?: 'UNAVAILABLE');
+        return (string) ($row->coordinate($axis) ?: 'UNAVAILABLE');
+    }
+
+    /** @return array<string, string> */
+    public function availableAxes(?User $user, ?string $releaseVersion = null): array
+    {
+        $release = $this->evidence->resolve($user, PresentationModule::MatrixTables, $releaseVersion);
+        if (! $release->available) {
+            return [];
+        }
+
+        $accountIds = collect($release->package?->items)
+            ->filter(fn (mixed $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)
+            ->pluck('sha_account_id');
+
+        return ShaAccountRowDimension::query()
+            ->with('classification')
+            ->whereHas('row', fn (Builder $query) => $query->whereIn('sha_account_id', $accountIds))
+            ->get()
+            ->pluck('classification')
+            ->filter()
+            ->unique('dimension')
+            ->sortBy('sort_order')
+            ->mapWithKeys(fn (mixed $classification): array => [strtolower($classification->dimension) => $classification->title])
+            ->all();
+    }
+
+    /** @return array{row: string, column: string, row_label: string, column_label: string} */
+    private function definition(string $matrix): array
+    {
+        if (preg_match('/^([a-z]+)_([a-z]+)$/', $matrix, $matches) !== 1) {
+            abort(404, 'The selected matrix is not supported.');
+        }
+
+        $axes = collect([$matches[1], $matches[2]])
+            ->mapWithKeys(fn (string $axis): array => [$axis => IchaCode::query()
+                ->whereHas('classification', fn (Builder $query) => $query->where('dimension', strtoupper($axis))->where('verification_status', 'VERIFIED'))
+                ->with('classification')
+                ->first()?->classification?->title]);
+        if ($axes->contains(null)) {
+            abort(404, 'The selected matrix is not supported.');
+        }
+
+        return ['row' => $matches[1], 'column' => $matches[2], 'row_label' => $axes[$matches[1]], 'column_label' => $axes[$matches[2]]];
     }
 
     /** @param array<int, string> $codes @return array<string, string> */
-    private function labels(array $codes, string $axis): array
+    private function labels(array $codes, string $axis, Collection $rows): array
     {
         if ($codes === []) {
             return [];
         }
 
-        return IchaCode::query()->whereIn('code', $codes)->whereHas('classification', fn (Builder $query) => $query->where('dimension', strtoupper($axis)))->pluck('title', 'code')->all();
+        $classificationIds = $rows
+            ->flatMap(fn (ShaAccountRow $row): Collection => $row->dimensions)
+            ->filter(fn (ShaAccountRowDimension $dimension): bool => $dimension->classification->dimension === strtoupper($axis))
+            ->pluck('icha_classification_id')
+            ->unique();
+
+        return IchaCode::query()->whereIn('icha_classification_id', $classificationIds)->whereIn('code', $codes)->pluck('title', 'code')->all();
     }
 
     private function applyCoordinateFilter(Builder $query, string $axis, ?string $value, string $displayValue): void
     {
         if ($value === null) {
-            $query->whereNull($axis);
+            $query->whereDoesntHave('dimensions', fn (Builder $dimensionQuery) => $dimensionQuery->whereHas('classification', fn (Builder $classificationQuery) => $classificationQuery->where('dimension', strtoupper($axis))));
 
             return;
         }
 
         $query->where(function (Builder $coordinateQuery) use ($axis, $value, $displayValue): void {
-            $coordinateQuery->where($axis, $value);
-            if ($displayValue !== 'UNAVAILABLE') {
-                $coordinateQuery->orWhere($axis, 'like', $value.'.%');
-            }
+            $coordinateQuery->whereHas('dimensions', function (Builder $dimensionQuery) use ($axis, $value, $displayValue): void {
+                $dimensionQuery->whereHas('classification', fn (Builder $classificationQuery) => $classificationQuery->where('dimension', strtoupper($axis)))
+                    ->whereHas('code', function (Builder $codeQuery) use ($value, $displayValue): void {
+                        $codeQuery->where('code', $value);
+                        if ($displayValue !== 'UNAVAILABLE') {
+                            $codeQuery->orWhere('code', 'like', $value.'.%');
+                        }
+                    });
+            });
         });
     }
 

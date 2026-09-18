@@ -10,6 +10,10 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property int $staged_source_id
+ * @property array<string, mixed> $assessment
+ */
 class SourceDecisionCandidate extends Model
 {
     /** @use HasFactory<SourceDecisionCandidateFactory> */
@@ -46,6 +50,7 @@ class SourceDecisionCandidate extends Model
         return $this->belongsTo(SourceDecision::class, 'source_decision_id');
     }
 
+    /** @return BelongsTo<StagedSource, $this> */
     public function stagedSource(): BelongsTo
     {
         return $this->belongsTo(StagedSource::class);

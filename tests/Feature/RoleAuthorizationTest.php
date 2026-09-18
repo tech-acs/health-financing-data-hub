@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\AuthorizationEvent;
 use App\Models\RoleAssignment;
@@ -10,6 +11,23 @@ use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
+
+function roleAuthorizationActiveRound(User $creator): AccountingRound
+{
+    return AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'Role authorization test round',
+        'purpose' => 'Exercise round-scoped authorization.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'OPEN',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+}
 
 test('an administrator can assign a time scoped role whose permissions come from the role', function () {
     $administrator = User::factory()->administrator()->create();
@@ -329,6 +347,7 @@ test('the assignment role select excludes the administrator role and the users p
 test('approval workspaces require a current assignment for the matching action', function () {
     $administrator = User::factory()->administrator()->create();
     $packageApprover = User::factory()->create();
+    $round = roleAuthorizationActiveRound($administrator);
 
     RoleAssignment::factory()->create([
         'user_id' => $packageApprover->id,
@@ -340,10 +359,12 @@ test('approval workspaces require a current assignment for the matching action',
     $packageApprover->assignRole('approver');
 
     $this->actingAs($packageApprover)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/releases')
         ->assertSuccessful();
 
     $this->actingAs($packageApprover)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/sources/cross-walks')
         ->assertSuccessful();
 
@@ -352,10 +373,12 @@ test('approval workspaces require a current assignment for the matching action',
         ->update(['effective_until' => now()->subMinute()]);
 
     $this->actingAs($packageApprover->fresh())
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/releases')
         ->assertSuccessful();
 
     $this->actingAs($packageApprover->fresh())
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/releases/create')
         ->assertForbidden();
 });
@@ -364,12 +387,15 @@ test('read permission does not grant release package mutation access', function 
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     $reader = User::factory()->create();
     $reader->givePermissionTo('view:release-packages');
+    $round = roleAuthorizationActiveRound($reader);
 
     $this->actingAs($reader)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/releases')
         ->assertSuccessful();
 
     $this->actingAs($reader)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/releases/create')
         ->assertForbidden();
 });

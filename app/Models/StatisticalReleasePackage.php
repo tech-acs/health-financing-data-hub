@@ -44,6 +44,7 @@ class StatisticalReleasePackage extends Model
         return ['status' => StatisticalReleasePackageStatus::class, 'reference_periods' => 'array', 'scope' => 'array', 'is_partial' => 'boolean', 'included_outputs' => 'array', 'excluded_outputs' => 'array', 'domain_gaps' => 'array', 'quality_assessment' => 'array', 'limitations' => 'array', 'methods' => 'array', 'adjustments' => 'array', 'provenance' => 'array', 'dependency_manifest' => 'array', 'is_current' => 'boolean', 'decided_at' => 'datetime', 'withdrawn_at' => 'datetime', 'withdrawal_scope' => 'array', 'affected_dependencies' => 'array'];
     }
 
+    /** @return HasMany<ReleasePackageItem, $this> */
     public function items(): HasMany
     {
         return $this->hasMany(ReleasePackageItem::class);

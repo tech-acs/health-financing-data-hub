@@ -20,6 +20,25 @@ class AccountingRound extends Model
         'status', 'created_by_user_id', 'opened_at', 'closed_at',
     ];
 
+    protected static function booted(): void
+    {
+        static::updating(function (AccountingRound $round): void {
+            if ($round->getRawOriginal('status') === 'DRAFT') {
+                return;
+            }
+
+            $frozen = [
+                'name', 'description', 'purpose', 'analytical_scope', 'methodology_version',
+                'reporting_currency', 'currency_basis', 'exchange_rate_basis',
+                'classification_versions', 'assumptions', 'limitations', 'preparation_notes',
+            ];
+
+            if ($round->isDirty($frozen)) {
+                throw new \LogicException('Accounting round metadata is immutable after activation.');
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [
@@ -35,10 +54,20 @@ class AccountingRound extends Model
         return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
-    /** @return BelongsToMany<ReportingPeriod, $this> */
+    /** @return BelongsToMany<ReportingPeriod, $this, AccountingRoundReportingPeriod, 'pivot'> */
     public function periods(): BelongsToMany
     {
-        return $this->belongsToMany(ReportingPeriod::class, 'accounting_round_reporting_period');
+        return $this->belongsToMany(ReportingPeriod::class, 'accounting_round_reporting_period')
+            ->using(AccountingRoundReportingPeriod::class);
+    }
+
+    /** @return BelongsToMany<IchaClassification, $this, AccountingRoundClassification, 'pivot'> */
+    public function classifications(): BelongsToMany
+    {
+        return $this->belongsToMany(IchaClassification::class, 'accounting_round_classification')
+            ->using(AccountingRoundClassification::class)
+            ->withPivot('maximum_level')
+            ->withTimestamps();
     }
 
     public function inputs(): HasMany
@@ -67,6 +96,6 @@ class AccountingRound extends Model
             ? $this->shaAccounts->isNotEmpty()
             : ($this->getAttribute('sha_accounts_count') ?? $this->shaAccounts()->exists());
 
-        return $this->getRawOriginal('status') === 'OPEN' && ! $hasShaAccounts;
+        return $this->getRawOriginal('status') === 'DRAFT' && ! $hasShaAccounts;
     }
 }

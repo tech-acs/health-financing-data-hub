@@ -32,7 +32,7 @@ class PolicyDashboardService
         $featuredIndicatorId = $this->modules->setting(PresentationModule::ExecutivePolicyDashboard)->featured_indicator_id;
         $indicator = null;
         foreach ($items as $item) {
-            $candidate = $item instanceof ReleasePackageItem ? $item->getRelationValue('derivedIndicator') : null;
+            $candidate = $item->getRelationValue('derivedIndicator');
             if ($candidate instanceof DerivedIndicator && ($featuredIndicatorId === null || $item->derived_indicator_id === $featuredIndicatorId)) {
                 $indicator = $candidate;
 
@@ -41,7 +41,7 @@ class PolicyDashboardService
         }
         if (! $indicator instanceof DerivedIndicator) {
             foreach ($items as $item) {
-                $candidate = $item instanceof ReleasePackageItem ? $item->getRelationValue('derivedIndicator') : null;
+                $candidate = $item->getRelationValue('derivedIndicator');
                 if ($candidate instanceof DerivedIndicator) {
                     $indicator = $candidate;
 
@@ -49,9 +49,9 @@ class PolicyDashboardService
                 }
             }
         }
-        $accountIds = $items->filter(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
+        $accountIds = $items->filter(fn (ReleasePackageItem $item): bool => $item->output_type === 'sha_account' && $item->sha_account_id !== null)->pluck('sha_account_id');
         $referencePeriods = $package->reference_periods ?: [$package->reference_period];
-        $rows = ShaAccountRow::query()->with('account')->whereIn('sha_account_id', $accountIds)->whereHas('account', function ($query) use ($referencePeriods): void {
+        $rows = ShaAccountRow::query()->with(['account', 'dimensions.classification', 'dimensions.code'])->whereIn('sha_account_id', $accountIds)->whereHas('account', function ($query) use ($referencePeriods): void {
             $query->where('country_code', config('health_financing.instance.country_code'))
                 ->where('status', ShaAccountStatus::Approved)
                 ->whereIn('period', $referencePeriods);
@@ -66,21 +66,25 @@ class PolicyDashboardService
         $incompleteFlows = 0;
         $incompleteFlowDetails = [];
         foreach ($rows as $row) {
+            $fs = $row->coordinate('FS');
+            $hf = $row->coordinate('HF');
+            $hp = $row->coordinate('HP');
+            $hc = $row->coordinate('HC');
             if ($row->value === null || blank($row->getAttribute('expenditure_type'))) {
                 $incompleteFlows++;
-                $incompleteFlowDetails[] = ['fs' => $row->fs, 'hf' => $row->hf, 'hp' => $row->hp, 'hc' => $row->hc, 'value' => $row->value, 'reason' => 'Value or expenditure type is unavailable.'];
+                $incompleteFlowDetails[] = ['fs' => $fs, 'hf' => $hf, 'hp' => $hp, 'hc' => $hc, 'value' => $row->value, 'reason' => 'Value or expenditure type is unavailable.'];
 
                 continue;
             }
-            if (blank($row->fs) || blank($row->hf) || blank($row->hp) || blank($row->hc)) {
+            if (blank($fs) || blank($hf) || blank($hp) || blank($hc)) {
                 $incompleteFlows++;
-                $incompleteFlowDetails[] = ['fs' => $row->fs, 'hf' => $row->hf, 'hp' => $row->hp, 'hc' => $row->hc, 'value' => $row->value, 'reason' => 'One or more flow axes are unavailable.'];
+                $incompleteFlowDetails[] = ['fs' => $fs, 'hf' => $hf, 'hp' => $hp, 'hc' => $hc, 'value' => $row->value, 'reason' => 'One or more flow axes are unavailable.'];
 
                 continue;
             }
             $value = BigDecimal::of((string) $row->value);
-            $fundFlow[$row->fs][$row->hf][$row->hp][$row->hc] = $this->add($fundFlow[$row->fs][$row->hf][$row->hp][$row->hc] ?? null, $value);
-            $heatmap[$row->hc][$row->hp] = $this->add($heatmap[$row->hc][$row->hp] ?? null, $value);
+            $fundFlow[$fs][$hf][$hp][$hc] = $this->add($fundFlow[$fs][$hf][$hp][$hc] ?? null, $value);
+            $heatmap[$hc][$hp] = $this->add($heatmap[$hc][$hp] ?? null, $value);
             $period = $row->account?->getAttribute('period') ?? 'unknown';
             $type = $row->expenditure_type ?? 'CURRENT';
             $trend[$period][$type] = $this->add($trend[$period][$type] ?? null, $value);

@@ -16,6 +16,7 @@ use App\Models\DataSource;
 use App\Models\DerivedIndicator;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
+use App\Models\ReportingPeriod;
 use App\Models\RoleAssignment;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecisionCandidate;
@@ -23,6 +24,7 @@ use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use App\Services\AccountingRoundService;
 use App\Services\CrossWalkService;
 use App\Services\DerivedIndicatorService;
 use App\Services\DisclosureClearanceService;
@@ -110,6 +112,26 @@ test('the Ethiopia product contract runs from authorized source to published rel
     $approver = tracerApprover(['approve:source', 'approve:review', 'approve:reference', 'approve:indicator', 'approve:package']);
     $analyst->givePermissionTo(['view:release-outputs', 'export:release-outputs']);
 
+    $period = ReportingPeriod::query()->create([
+        'period_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'label' => '2024',
+        'period_type' => 'calendar_year',
+        'starts_on' => '2024-01-01',
+        'ends_on' => '2024-12-31',
+        'is_active' => true,
+    ]);
+    $roundService = app(AccountingRoundService::class);
+    $round = $roundService->create($analyst, [
+        'name' => '2024 tracer round',
+        'purpose' => 'Exercise the first-release product contract.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+    ], [$period->id]);
+    $round = $roundService->activate($analyst, $round);
+
     $grant = SourceAuthorizationGrant::factory()->create([
         'status' => 'ACTIVE',
         'effective_from' => now()->subDay(),
@@ -149,7 +171,10 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($ifmisStaged->authorization_snapshot['grant_id'])->toBe($grant->id);
 
     $decisionService = app(SourceDecisionService::class);
-    $decision = $decisionService->create($reviewer, tracerDecisionAttributes([$ifmisStaged->id, $dhisStaged->id]));
+    $decision = $decisionService->create($reviewer, [
+        ...tracerDecisionAttributes([$ifmisStaged->id, $dhisStaged->id]),
+        'accounting_round_id' => $round->id,
+    ]);
     $decisionService->submitForReview($decision, $reviewer);
     $decisionService->decide($decision, $approver, [
         'outcome' => 'approved',
@@ -167,19 +192,26 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'source_label' => 'Hospital medicines',
         'source_code' => 'MEDICINES',
         'expenditure_type' => 'CURRENT',
-        'icha_dimensions' => ['health_care_function' => 'medicines', 'expenditure_type' => 'CURRENT'],
+        'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
     ]);
     $crossWalk->approveRule($rule, $mappingReviewer);
     $row = $ifmisStaged->rows()->sole();
-    $fact = $crossWalk->mapRow($row, $rule->fresh(), $mappingReviewer);
+    $fact = $crossWalk->mapRow($row, $rule->fresh(), $mappingReviewer, $round);
 
     expect($fact)->toBeInstanceOf(CanonicalShaFact::class)
         ->and($fact->fact_type)->toBe(CanonicalShaFactType::Observed)
         ->and($fact->lineage['source_decision_id'])->toBe($decision->decision_id);
 
     $accountService = app(ShaAccountService::class);
-    $account = $accountService->assemble($analyst, ['period' => '2024', 'geography' => 'national', 'version' => 'sha-account-tracer-v1']);
+    $account = $accountService->assemble($analyst, [
+        'accounting_round_id' => $round->id,
+        'canonical_sha_fact_ids' => [$fact->id],
+        'period' => '2024',
+        'geography' => 'national',
+        'version' => 'sha-account-tracer-v1',
+    ]);
     $accountService->submitForReview($account, $analyst);
     $account = $accountService->approveAccount($account, $approver);
 
@@ -224,7 +256,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     ]);
     $indicatorService->submitContractForReview($contract, $analyst);
     $contract = $indicatorService->approveContract($contract, $approver);
-    $indicator = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national');
+    $indicator = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', $round);
 
     expect($contract->status)->toBe(IndicatorContractStatus::Approved)
         ->and($indicator->dependency_manifest)->toHaveCount(2);
@@ -236,6 +268,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'scope' => ['geography' => 'national', 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
         'limitations' => ['statement' => 'Tracer-bullet acceptance fixture.'],
+        'accounting_round_id' => $round->id,
     ], [
         ['type' => 'sha_account', 'id' => $account->id],
         ['type' => 'derived_indicator', 'id' => $indicator->id],
@@ -300,6 +333,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'version' => 'release-tracer-v2',
         'scope' => ['geography' => 'national', 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
+        'accounting_round_id' => $round->id,
     ], [
         ['type' => 'sha_account', 'id' => $account->id],
         ['type' => 'derived_indicator', 'id' => $indicator->id],
@@ -334,14 +368,16 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
         ->and(StagedSource::query()->where('source_submission_id', $quarantined->id)->exists())->toBeFalse();
 
     $admin = tracerAdmin();
+    $round = testActiveAccountingRound($admin, 'Restricted release tracer round');
     $contract = IndicatorContract::factory()->create(['status' => IndicatorContractStatus::Approved]);
-    $restricted = DerivedIndicator::factory()->create(['indicator_contract_id' => $contract->id, 'is_restricted' => true]);
+    $restricted = DerivedIndicator::factory()->create(['accounting_round_id' => $round->id, 'indicator_contract_id' => $contract->id, 'is_restricted' => true]);
     $packageService = app(StatisticalReleasePackageService::class);
     $draft = $packageService->assemble($admin, [
         'reference_period' => $restricted->period,
         'version' => 'release-restricted-tracer-v1',
         'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
+        'accounting_round_id' => $round->id,
     ], [['type' => 'derived_indicator', 'id' => $restricted->id]]);
     $packageService->submitForReview($draft, $admin);
     $approver = tracerApprover(['approve:package']);
@@ -367,6 +403,7 @@ test('the tracer rejects malformed and uncleared restricted outputs without publ
         'version' => 'release-restricted-tracer-v2',
         'scope' => ['geography' => $restricted->geography, 'audience' => 'private'],
         'quality_assessment' => ['status' => 'PASS'],
+        'accounting_round_id' => $round->id,
     ], [['type' => 'derived_indicator', 'id' => $restricted->id]]);
     $packageService->submitForReview($clearedPackage, $admin);
     $clearedPackage = $packageService->approve($clearedPackage, $approver);

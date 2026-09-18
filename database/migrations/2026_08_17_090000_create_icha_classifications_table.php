@@ -36,6 +36,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['icha_classification_id', 'code']);
+            $table->unique(['id', 'icha_classification_id'], 'icha_code_classification_unique');
             $table->index(['icha_classification_id', 'parent_code']);
         });
     }

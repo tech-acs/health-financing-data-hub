@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ShaReconciliationStatus;
+use App\Http\Middleware\PersistAccountingRound;
 use App\Models\AccountingRound;
 use App\Models\CanonicalShaFact;
 use App\Models\ShaAccount;
@@ -69,22 +70,26 @@ new class extends Component
     {
         $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
-        $this->selectedFactIds = [];
+        $this->preselectFacts();
     }
 
     public function updatedGeography(): void
     {
         $this->version = $this->nextVersion();
-        $this->selectedFactIds = [];
+        $this->preselectFacts();
     }
 
     public function updatedRound(): void
     {
         $round = $this->accountingRounds->firstWhere('id', (int) $this->round);
+        if ($round === null) {
+            throw ValidationException::withMessages(['round' => 'Select an open accounting round.']);
+        }
+        session()->put(PersistAccountingRound::SESSION_KEY, $round->id);
         $this->period = $round?->periods->first()?->label ?? '';
         $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
-        $this->selectedFactIds = [];
+        $this->preselectFacts();
     }
 
     public function boot(ShaAccountService $accountService): void
@@ -112,7 +117,7 @@ new class extends Component
             'geography' => $this->geography,
             'version' => $this->version,
             'expected_total' => $this->expectedTotal,
-            'accounting_round_id' => $this->round !== '' ? (int) $this->round : null,
+            'accounting_round_id' => $this->activeRoundId(),
             'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds,
         ]);
         $this->message = 'Draft SHA account assembled from approved canonical facts.';
@@ -121,7 +126,7 @@ new class extends Component
 
     public function reconcile(int $accountId): void
     {
-        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $account = $this->account($accountId);
         $this->authorize('update', $account);
         $this->accountService->reconcile($account, $this->expectedTotal !== null ? (float) $this->expectedTotal : null);
         $this->message = 'Read-only reconciliation check refreshed.';
@@ -129,7 +134,7 @@ new class extends Component
 
     public function submitForReview(int $accountId): void
     {
-        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $account = $this->account($accountId);
         $this->authorize('update', $account);
         $this->accountService->submitForReview($account, auth()->user());
         $this->message = 'SHA account submitted for quality review.';
@@ -137,14 +142,14 @@ new class extends Component
 
     public function approve(int $accountId): void
     {
-        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $account = $this->account($accountId);
         $this->accountService->approveAccount($account, auth()->user());
         $this->message = 'SHA account approved.';
     }
 
     public function reject(int $accountId): void
     {
-        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($accountId);
+        $account = $this->account($accountId);
         $this->accountService->rejectAccount($account, auth()->user(), $this->rejectionReason);
         $this->rejectionReason = '';
         $this->message = 'SHA account rejected and preserved for rerun.';
@@ -162,7 +167,7 @@ new class extends Component
             throw ValidationException::withMessages(['adjustmentAccountId' => 'Select an account with a failed reconciliation check.']);
         }
 
-        $account = ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($this->adjustmentAccountId);
+        $account = $this->account($this->adjustmentAccountId);
         $this->authorize('update', $account);
         $this->accountService->addAdjustment($account, auth()->user(), [
             'value' => $this->adjustmentValue,
@@ -178,6 +183,7 @@ new class extends Component
     {
         $adjustment = ShaBalancingAdjustment::query()
             ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))
+            ->whereHas('account', fn ($query) => $query->where('accounting_round_id', $this->activeRoundId()))
             ->findOrFail($adjustmentId);
         $this->authorize('update', $adjustment->account);
         $this->accountService->approveAdjustment($adjustment, auth()->user());
@@ -189,9 +195,9 @@ new class extends Component
     public function accounts()
     {
         return ShaAccount::query()
-            ->with(['rows', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])
+            ->with(['rows.dimensions.classification', 'rows.dimensions.code', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->latest()
             ->limit(50)
             ->get();
@@ -227,7 +233,7 @@ new class extends Component
     {
         return ShaReconciliationCheck::query()
             ->with('account')
-            ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))
+            ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId()))
             ->latest()
             ->limit(100)
             ->get();
@@ -238,7 +244,7 @@ new class extends Component
     {
         return ShaBalancingAdjustment::query()
             ->with('account')
-            ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))
+            ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId()))
             ->latest()
             ->limit(100)
             ->get();
@@ -249,6 +255,7 @@ new class extends Component
     {
         return ShaAccount::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->whereHas('reconciliationChecks', fn ($query) => $query->where('status', ShaReconciliationStatus::Fail))
             ->latest()
             ->limit(100)
@@ -259,8 +266,9 @@ new class extends Component
     public function releaseAccounts()
     {
         return ShaAccount::query()
-            ->with(['rows', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])
+            ->with(['rows.dimensions.classification', 'rows.dimensions.code', 'reconciliationChecks', 'balancingAdjustments', 'qualityFindings'])
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->where('status', 'APPROVED')
             ->latest()
             ->limit(100)
@@ -314,17 +322,41 @@ new class extends Component
         $this->period = $this->period !== '' ? $this->period : $first->period;
         $this->geography = $first->geography;
         $this->version = $this->nextVersion();
+        $this->preselectFacts();
+    }
+
+    private function preselectFacts(): void
+    {
+        $this->selectedFactIds = $this->eligibleFacts->modelKeys();
     }
 
     private function nextVersion(): string
     {
         $existing = ShaAccount::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->where('period', $this->period)
             ->where('geography', $this->geography)
             ->count();
 
         return 'sha-account-v'.($existing + 1);
+    }
+
+    private function activeRoundId(): int
+    {
+        return AccountingRound::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'OPEN')
+            ->findOrFail((int) session(PersistAccountingRound::SESSION_KEY))
+            ->id;
+    }
+
+    private function account(int $accountId): ShaAccount
+    {
+        return ShaAccount::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
+            ->findOrFail($accountId);
     }
 
     private function resetAdjustmentForm(): void
@@ -460,7 +492,7 @@ new class extends Component
                         <div class="mt-4 grid gap-3 text-xs sm:grid-cols-4"><div><dt class="text-muted">Rows</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->rows->count() }}</dd></div><div><dt class="text-muted">Current</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CURRENT')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Capital</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CAPITAL')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Reconciliation</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->reconciliationChecks->last()?->status->value ?? 'Not run' }}</dd></div></div>
                         @if ($account->qualityFindings->isNotEmpty())<details class="mt-4 border-t border-border pt-4"><summary class="cursor-pointer text-xs font-semibold text-warning">{{ $account->qualityFindings->count() }} quality finding(s)</summary><ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-warning">@foreach ($account->qualityFindings as $finding)<li>{{ $finding->message }}</li>@endforeach</ul></details>@endif
                         <div class="mt-4 flex flex-wrap justify-end gap-2">@if ($account->status->value === 'DRAFT')<x-ui.button size="sm" variant="secondary" type="button" wire:click="submitForReview({{ $account->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $account->id }})"><span wire:loading.remove wire:target="submitForReview({{ $account->id }})">Submit for review</span><span wire:loading wire:target="submitForReview({{ $account->id }})">Submitting...</span></x-ui.button>@elseif ($account->status->value === 'REVIEW')<x-ui.button size="sm" type="button" wire:click="approve({{ $account->id }})" wire:loading.attr="disabled" wire:target="approve({{ $account->id }})"><span wire:loading.remove wire:target="approve({{ $account->id }})">Approve</span><span wire:loading wire:target="approve({{ $account->id }})">Approving...</span></x-ui.button><x-ui.input aria-label="Rejection reason for {{ $account->version }}" placeholder="Rejection reason" wire:model="rejectionReason" /><x-ui.button size="sm" variant="danger" type="button" wire:click="reject({{ $account->id }})" wire:loading.attr="disabled" wire:target="reject({{ $account->id }})"><span wire:loading.remove wire:target="reject({{ $account->id }})">Reject</span><span wire:loading wire:target="reject({{ $account->id }})">Rejecting...</span></x-ui.button>@endif<x-ui.button size="sm" variant="secondary" type="button" wire:click="reconcile({{ $account->id }})" wire:loading.attr="disabled" wire:target="reconcile({{ $account->id }})"><span wire:loading.remove wire:target="reconcile({{ $account->id }})">Refresh reconciliation</span><span wire:loading wire:target="reconcile({{ $account->id }})">Refreshing...</span></x-ui.button></div>
-                        <details class="mt-4 border-t border-border pt-4"><summary class="cursor-pointer text-xs font-semibold text-primary">View account rows and lineage</summary><div class="mt-3 overflow-x-auto"><table class="min-w-full text-left text-xs"><thead class="bg-surface-muted"><tr><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HC</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HP</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HF</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">FS</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Type</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Value</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Coverage</th></tr></thead><tbody>@foreach ($account->rows as $row)<tr class="border-b border-border"><td class="px-2 py-2">{{ $row->hc ?? '—' }}</td><td class="px-2 py-2">{{ $row->hp ?? '—' }}</td><td class="px-2 py-2">{{ $row->hf ?? '—' }}</td><td class="px-2 py-2">{{ $row->fs ?? '—' }}</td><td class="px-2 py-2">{{ $row->expenditure_type }} · {{ $row->value_type->value }}</td><td class="px-2 py-2">{{ $row->value !== null ? Number::format((float) $row->value, precision: $currencyPlaces) : '—' }} {{ $row->unit }}</td><td class="px-2 py-2">{{ $row->coverage_status->value }}</td></tr>@endforeach</tbody></table></div></details>
+                        <details class="mt-4 border-t border-border pt-4"><summary class="cursor-pointer text-xs font-semibold text-primary">View account rows and lineage</summary><div class="mt-3 overflow-x-auto"><table class="min-w-full text-left text-xs"><thead class="bg-surface-muted"><tr><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HC</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HP</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">HF</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">FS</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Type</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Value</th><th class="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted">Coverage</th></tr></thead><tbody>@foreach ($account->rows as $row)<tr class="border-b border-border"><td class="px-2 py-2">{{ $row->coordinate('HC') ?? '—' }}</td><td class="px-2 py-2">{{ $row->coordinate('HP') ?? '—' }}</td><td class="px-2 py-2">{{ $row->coordinate('HF') ?? '—' }}</td><td class="px-2 py-2">{{ $row->coordinate('FS') ?? '—' }}</td><td class="px-2 py-2">{{ $row->expenditure_type }} · {{ $row->value_type->value }}</td><td class="px-2 py-2">{{ $row->value !== null ? Number::format((float) $row->value, precision: $currencyPlaces) : '—' }} {{ $row->unit }}</td><td class="px-2 py-2">{{ $row->coverage_status->value }}</td></tr>@endforeach</tbody></table></div></details>
                     </article>
                 @empty
                     <x-ui.empty-state title="No SHA accounts yet" description="Assemble an account after canonical SHA facts have been produced." icon="accounts" />

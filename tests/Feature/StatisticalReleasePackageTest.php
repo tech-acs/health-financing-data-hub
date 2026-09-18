@@ -3,6 +3,7 @@
 use App\Enums\DisclosureClearanceDecision;
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
+use App\Models\AccountingRound;
 use App\Models\DerivedIndicator;
 use App\Models\RoleAssignment;
 use App\Models\ShaAccount;
@@ -15,6 +16,25 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+
+beforeEach(function () {
+    $creator = User::factory()->administrator()->create();
+    $this->activeRound = AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'Release package test round',
+        'purpose' => 'Exercise release package workflows.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'OPEN',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+
+    $this->withSession(['health_financing.accounting_round_id' => $this->activeRound->id]);
+});
 
 function packageApprover(): User
 {
@@ -30,12 +50,19 @@ function packageAttributes(array $overrides = []): array
     return array_merge([
         'reference_period' => '2024', 'version' => 'release-v1',
         'scope' => ['geography' => 'national'], 'is_partial' => false, 'quality_assessment' => ['status' => 'PASS'],
+        'accounting_round_id' => AccountingRound::query()->where('status', 'OPEN')->firstOrFail()->id,
     ], $overrides);
 }
 
 function packageAccount(array $overrides = []): ShaAccount
 {
-    $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024', 'geography' => 'national', ...$overrides]);
+    $account = ShaAccount::factory()->create([
+        'accounting_round_id' => AccountingRound::query()->where('status', 'OPEN')->firstOrFail()->id,
+        'status' => ShaAccountStatus::Approved,
+        'period' => '2024',
+        'geography' => 'national',
+        ...$overrides,
+    ]);
     ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null]);
 
     return $account;
@@ -43,7 +70,7 @@ function packageAccount(array $overrides = []): ShaAccount
 
 function packageIndicator(array $overrides = []): DerivedIndicator
 {
-    $indicator = DerivedIndicator::factory()->create(['period' => '2024', 'geography' => 'national', ...$overrides]);
+    $indicator = DerivedIndicator::factory()->create(['accounting_round_id' => AccountingRound::query()->where('status', 'OPEN')->firstOrFail()->id, 'period' => '2024', 'geography' => 'national', ...$overrides]);
     $indicator->contract->update(['status' => 'APPROVED']);
 
     return $indicator->refresh();
@@ -204,6 +231,32 @@ test('release package service rejects caller-declared period collections', funct
         ->toThrow(ValidationException::class);
 });
 
+test('release packages reject outputs from another accounting round', function () {
+    $steward = User::factory()->administrator()->create();
+    $selectedRoundId = AccountingRound::query()->where('status', 'OPEN')->firstOrFail()->id;
+    $otherRound = testActiveAccountingRound($steward, 'Other release round');
+    $account = packageAccount(['accounting_round_id' => $otherRound->id]);
+
+    expect(fn () => app(StatisticalReleasePackageService::class)->assemble(
+        $steward,
+        packageAttributes(['accounting_round_id' => $selectedRoundId]),
+        [['type' => 'sha_account', 'id' => $account->id]],
+    ))->toThrow(ValidationException::class, 'Every SHA account must belong to the selected round');
+});
+
+test('package approval revalidates pinned output round ownership', function () {
+    $steward = User::factory()->administrator()->create();
+    $account = packageAccount();
+    $service = app(StatisticalReleasePackageService::class);
+    $package = $service->assemble($steward, packageAttributes(), [['type' => 'sha_account', 'id' => $account->id]]);
+    $service->submitForReview($package, $steward);
+    $otherRound = testActiveAccountingRound($steward, 'Mutated release output round');
+    $account->update(['accounting_round_id' => $otherRound->id]);
+
+    expect(fn () => $service->approve($package, packageApprover()))
+        ->toThrow(ValidationException::class, 'Every included output must remain approved');
+});
+
 test('release creation suggests the next available version for a reference period', function () {
     $administrator = User::factory()->administrator()->create();
     packageAccount();
@@ -228,12 +281,13 @@ test('duplicate release versions produce a validation error', function () {
 test('release register uses one status filter and exposes package manifests inline', function () {
     $administrator = User::factory()->administrator()->create();
     $current = StatisticalReleasePackage::factory()->create([
+        'accounting_round_id' => $this->activeRound->id,
         'status' => StatisticalReleasePackageStatus::Approved,
         'is_current' => true,
         'version' => 'release-current',
         'dependency_manifest' => [['type' => 'sha_account', 'version' => 'sha-account-v1', 'period' => '2024', 'geography' => 'ETH']],
     ]);
-    StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Draft, 'version' => 'release-draft']);
+    StatisticalReleasePackage::factory()->create(['accounting_round_id' => $this->activeRound->id, 'status' => StatisticalReleasePackageStatus::Draft, 'version' => 'release-draft']);
 
     Livewire::actingAs($administrator)
         ->test('pages::analytics.releases.packages.index')

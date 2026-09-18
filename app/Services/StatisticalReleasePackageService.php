@@ -12,8 +12,8 @@ use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
-use App\Models\DiseaseClassification;
 use App\Models\Geography;
+use App\Models\IchaClassification;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
 use App\Models\ReleaseSupersession;
@@ -50,14 +50,11 @@ class StatisticalReleasePackageService
             'limitations' => ['nullable', 'array'],
             'methods' => ['nullable', 'array'],
             'adjustments' => ['nullable', 'array'],
-            'accounting_round_id' => ['nullable', 'integer'],
+            'accounting_round_id' => ['required', 'integer'],
         ])->validate();
-        $round = null;
-        if ($validated['accounting_round_id'] ?? null) {
-            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
-            if ($round->getRawOriginal('status') !== 'OPEN') {
-                throw ValidationException::withMessages(['accounting_round_id' => 'Only open accounting rounds can receive new release packages.']);
-            }
+        $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
+        if ($round->getRawOriginal('status') !== 'OPEN') {
+            throw ValidationException::withMessages(['accounting_round_id' => 'Only open accounting rounds can receive new release packages.']);
         }
         if (StatisticalReleasePackage::query()
             ->where('country_code', config('health_financing.instance.country_code'))
@@ -75,7 +72,7 @@ class StatisticalReleasePackageService
                 ...$validated,
                 'package_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
-                'accounting_round_id' => $round?->id,
+                'accounting_round_id' => $round->id,
                 'reference_periods' => [$validated['reference_period']],
                 'is_partial' => (bool) ($validated['is_partial'] ?? false),
                 'included_outputs' => $resolvedItems->map(fn (array $item): array => $item['output'])->values()->all(),
@@ -131,7 +128,7 @@ class StatisticalReleasePackageService
         return DB::transaction(function () use ($package, $approver): StatisticalReleasePackage {
             $package = StatisticalReleasePackage::query()->with(['items.shaAccount.reconciliationChecks', 'items.shaAccount.rows', 'items.derivedIndicator.contract'])->lockForUpdate()->findOrFail($package->id);
             foreach ($package->items as $item) {
-                if (! $item instanceof ReleasePackageItem || ! $this->itemIsEligible($item, $package)) {
+                if (! $this->itemIsEligible($item, $package)) {
                     throw ValidationException::withMessages(['items' => 'Every included output must remain approved, Ethiopia-scoped, and aligned to the package period and scope.']);
                 }
             }
@@ -204,7 +201,7 @@ class StatisticalReleasePackageService
     }
 
     /** @param array<int, array{type: string, id: int}> $items @return Collection<int, array{record: array<string, mixed>, output: array<string, mixed>, manifest: array<string, mixed>}> */
-    private function resolveItems(array $items, string $period, array $scope, ?AccountingRound $round = null): Collection
+    private function resolveItems(array $items, string $period, array $scope, AccountingRound $round): Collection
     {
         if ($items === []) {
             throw ValidationException::withMessages(['items' => 'Select at least one approved account or derived indicator.']);
@@ -216,15 +213,15 @@ class StatisticalReleasePackageService
             }
             if ($item['type'] === 'sha_account') {
                 $account = ShaAccount::query()->with('rows')->where('country_code', config('health_financing.instance.country_code'))->find($item['id']);
-                if ($account === null || ($round !== null && $account->accounting_round_id !== $round->id) || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== ($scope['geography'] ?? $account->getAttribute('geography'))) {
-                    throw ValidationException::withMessages(['items' => 'Every SHA account must match the Ethiopia package period and geography.']);
+                if ($account === null || $account->accounting_round_id !== $round->id || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== ($scope['geography'] ?? $account->getAttribute('geography'))) {
+                    throw ValidationException::withMessages(['items' => 'Every SHA account must belong to the selected round and match the Ethiopia package period and geography.']);
                 }
                 $resolved->push($this->resolvedAccount($account));
             } else {
                 $indicator = DerivedIndicator::query()->where('country_code', config('health_financing.instance.country_code'))->find($item['id']);
                 $contract = $indicator?->contract;
-                if ($indicator === null || ! $contract instanceof IndicatorContract || ($round !== null && $indicator->accounting_round_id !== $round->id) || $indicator->getAttribute('period') !== $period || $indicator->getAttribute('geography') !== ($scope['geography'] ?? $indicator->getAttribute('geography')) || ! $this->geographyScopeMatches($indicator, $contract) || ! $this->diseaseScopeMatches($indicator)) {
-                    throw ValidationException::withMessages(['items' => 'Every derived indicator must match the Ethiopia package period and geography.']);
+                if ($indicator === null || ! $contract instanceof IndicatorContract || $indicator->accounting_round_id !== $round->id || $indicator->getAttribute('period') !== $period || $indicator->getAttribute('geography') !== ($scope['geography'] ?? $indicator->getAttribute('geography')) || ! $this->geographyScopeMatches($indicator, $contract) || ! $this->diseaseScopeMatches($indicator)) {
+                    throw ValidationException::withMessages(['items' => 'Every derived indicator must belong to the selected round and match the Ethiopia package period and geography.']);
                 }
                 $resolved->push($this->resolvedIndicator($indicator));
             }
@@ -261,7 +258,7 @@ class StatisticalReleasePackageService
         return $indicator->disease_code !== null
             && $indicator->disease_classification_version === $contract->disease_classification_version
             && in_array($indicator->disease_code, $contract->disease_scope ?? [], true)
-            && DiseaseClassification::query()->where('dimension', 'disease')->where('version', $contract->disease_classification_version)->where('verification_status', 'VERIFIED')->whereHas('codes', fn ($query) => $query->where('code', $indicator->disease_code)->where('is_selectable', true))->exists();
+            && IchaClassification::query()->where('dimension', 'DIS')->where('version', $contract->disease_classification_version)->where('verification_status', 'VERIFIED')->whereHas('codes', fn ($query) => $query->where('code', $indicator->disease_code)->where('is_selectable', true))->exists();
     }
 
     private function geographyScopeMatches(DerivedIndicator $indicator, ?IndicatorContract $contract): bool
@@ -285,7 +282,7 @@ class StatisticalReleasePackageService
             $scope = $package->getAttribute('scope');
             $scope = is_array($scope) ? $scope : [];
 
-            return $account instanceof ShaAccount && $account->getAttribute('country_code') === $package->getAttribute('country_code') && $account->getRawOriginal('status') === ShaAccountStatus::Approved->value && $account->getAttribute('period') === $package->getAttribute('reference_period') && $account->getAttribute('geography') === ($scope['geography'] ?? $account->getAttribute('geography')) && $account->rows()->exists() && ! $account->qualityFindings()->where('severity', 'CRITICAL')->where('resolved', false)->exists();
+            return $account instanceof ShaAccount && $account->getAttribute('accounting_round_id') === $package->getAttribute('accounting_round_id') && $account->getAttribute('version') === $item->getAttribute('output_version') && $account->getAttribute('country_code') === $package->getAttribute('country_code') && $account->getRawOriginal('status') === ShaAccountStatus::Approved->value && $account->getAttribute('period') === $package->getAttribute('reference_period') && $account->getAttribute('geography') === ($scope['geography'] ?? $account->getAttribute('geography')) && $account->rows()->exists() && ! $account->qualityFindings()->where('severity', 'CRITICAL')->where('resolved', false)->exists();
         }
         $indicator = $item->derivedIndicator;
         if (! $indicator instanceof DerivedIndicator) {
@@ -306,7 +303,7 @@ class StatisticalReleasePackageService
             return false;
         }
 
-        return $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && $this->geographyScopeMatches($indicator, $contract) && $this->diseaseScopeMatches($indicator) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
+        return $indicator->getAttribute('accounting_round_id') === $package->getAttribute('accounting_round_id') && $indicator->getAttribute('result_version') === $item->getAttribute('output_version') && $indicator->getAttribute('country_code') === $package->getAttribute('country_code') && $indicator->getAttribute('period') === $package->getAttribute('reference_period') && $indicator->getAttribute('geography') === ($scope['geography'] ?? $indicator->getAttribute('geography')) && $this->geographyScopeMatches($indicator, $contract) && $this->diseaseScopeMatches($indicator) && ((bool) $package->getAttribute('is_partial') || $indicator->getAttribute('quality_status') !== DerivedIndicatorQualityStatus::Partial);
     }
 
     /**
@@ -318,10 +315,6 @@ class StatisticalReleasePackageService
         $outputs = [];
 
         foreach ($package->items as $item) {
-            if (! $item instanceof ReleasePackageItem) {
-                continue;
-            }
-
             $outputStatus = 'PASS';
 
             if ($item->output_type === 'sha_account' && $item->shaAccount instanceof ShaAccount) {
@@ -357,8 +350,8 @@ class StatisticalReleasePackageService
         $limitations = $package->getAttribute('limitations');
         $limitations = is_array($limitations) ? $limitations : [];
         foreach ($package->items as $item) {
-            $indicator = $item instanceof ReleasePackageItem ? $item->derivedIndicator : null;
-            if (! $item instanceof ReleasePackageItem || $item->output_type !== 'derived_indicator' || ! $indicator instanceof DerivedIndicator || ! $indicator->getAttribute('is_restricted')) {
+            $indicator = $item->derivedIndicator;
+            if ($item->output_type !== 'derived_indicator' || ! $indicator instanceof DerivedIndicator || ! $indicator->getAttribute('is_restricted')) {
                 continue;
             }
             $scope = $package->getAttribute('scope');

@@ -1,5 +1,8 @@
 <?php
 
+use App\Models\AccountingRound;
+use App\Models\ReportingPeriod;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -44,7 +47,33 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+function testActiveAccountingRound(User $creator, string $name = 'Test accounting round'): AccountingRound
 {
-    // ..
+    $round = AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => $name,
+        'purpose' => 'Exercise an active round-scoped workflow.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'DRAFT',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+    $periods = collect(['2024', 'FY 2024/25'])->map(fn (string $label): ReportingPeriod => ReportingPeriod::query()->firstOrCreate(
+        ['country_code' => config('health_financing.instance.country_code'), 'label' => $label],
+        [
+            'period_id' => (string) str()->uuid(),
+            'period_type' => str_starts_with($label, 'FY') ? 'fiscal_year' : 'calendar_year',
+            'starts_on' => '2024-01-01',
+            'ends_on' => '2024-12-31',
+            'is_active' => true,
+        ],
+    ));
+    $round->periods()->sync($periods->pluck('id')->all());
+    $round->update(['status' => 'OPEN', 'opened_at' => now()]);
+
+    return $round;
 }

@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class PersistAccountingRound
 {
-    private const SESSION_KEY = 'health_financing.accounting_round_id';
+    public const SESSION_KEY = 'health_financing.accounting_round_id';
 
     public function handle(Request $request, Closure $next): Response
     {

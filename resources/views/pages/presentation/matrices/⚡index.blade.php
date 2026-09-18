@@ -82,6 +82,12 @@ new #[Layout('layouts.public')] class extends Component
     {
         return $this->matrixService->grid(auth()->user(), $this->selectedMatrix, $this->selectedValuation, $this->selectedRelease ?: null);
     }
+
+    #[Computed]
+    public function axes(): array
+    {
+        return $this->matrixService->availableAxes(auth()->user(), $this->selectedRelease ?: null);
+    }
 };
 ?>
 
@@ -110,14 +116,8 @@ new #[Layout('layouts.public')] class extends Component
             <x-slot name="actions"><div class="flex flex-wrap gap-2"><x-ui.button :href="route('presentation.matrices.export', ['matrix' => $selectedMatrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth])" :navigate="false" download variant="secondary"><x-ui.icon name="download" size="4" /> Export Excel</x-ui.button><x-ui.button type="button" variant="secondary" x-on:click="window.print()"><x-ui.icon name="printer" size="4" /> Print</x-ui.button></div></x-slot>
         </x-layout.page-header></div>
         <div class="matrix-print-hidden flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
-            <nav aria-label="Matrix views" class="flex flex-1 flex-wrap gap-2">
-            @foreach (['hc_hp' => 'HC by HP', 'hp_hf' => 'HP by HF', 'hc_hf' => 'HC by HF', 'fs_hf' => 'FS by HF (scheme revenue)'] as $matrix => $label)
-                @if (app(\App\Services\PresentationModuleService::class)->matrixViews()[$matrix] ?? false)
-                    <a href="{{ route('presentation.matrices', ['matrix' => $matrix, 'valuation' => $selectedValuation, 'release' => $selectedRelease, 'depth' => $hierarchyDepth, 'row' => $selectedRow, 'column' => $selectedColumn]) }}" class="rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary {{ $selectedMatrix === $matrix ? 'bg-primary text-white' : 'text-muted hover:bg-surface-muted hover:text-foreground' }}" @if ($selectedMatrix === $matrix) aria-current="page" @endif>{{ $label }}</a>
-                @endif
-            @endforeach
-            </nav>
-            <form method="get" action="{{ route('presentation.matrices') }}" class="flex w-full items-end gap-3 sm:w-auto"><input type="hidden" name="matrix" value="{{ $selectedMatrix }}"><input type="hidden" name="release" value="{{ $selectedRelease }}"><input type="hidden" name="depth" value="{{ $hierarchyDepth }}"><input type="hidden" name="row" value="{{ $selectedRow }}"><input type="hidden" name="column" value="{{ $selectedColumn }}"><x-ui.select id="valuation" name="valuation" class="min-w-52" label="Valuation"><option value="local" @selected($selectedValuation === 'local')>Local currency</option><option value="usd" @selected($selectedValuation === 'usd')>USD</option><option value="che_percent" @selected($selectedValuation === 'che_percent')>Percentage of CHE</option><option value="gdp_percent" @selected($selectedValuation === 'gdp_percent')>Percentage of GDP</option></x-ui.select><x-ui.button type="submit">Apply</x-ui.button></form>
+            @php([$selectedRowAxis, $selectedColumnAxis] = array_pad(explode('_', $selectedMatrix, 2), 2, ''))
+            <form method="get" action="{{ route('presentation.matrices') }}" class="grid w-full items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_13rem_auto]"><input type="hidden" name="release" value="{{ $selectedRelease }}"><input type="hidden" name="depth" value="{{ $hierarchyDepth }}"><x-ui.select id="matrix-row-axis" name="row_axis" label="Row classification" x-ref="rowAxis" x-on:change="$refs.matrixKey.value = $event.target.value + '_' + $refs.columnAxis.value"><option value="">Select rows</option>@foreach ($this->axes as $axis => $label)<option value="{{ $axis }}" @selected($selectedRowAxis === $axis)>{{ strtoupper($axis) }} · {{ $label }}</option>@endforeach</x-ui.select><x-ui.select id="matrix-column-axis" name="column_axis" label="Column classification" x-ref="columnAxis" x-on:change="$refs.matrixKey.value = $refs.rowAxis.value + '_' + $event.target.value"><option value="">Select columns</option>@foreach ($this->axes as $axis => $label)<option value="{{ $axis }}" @selected($selectedColumnAxis === $axis)>{{ strtoupper($axis) }} · {{ $label }}</option>@endforeach</x-ui.select><input x-ref="matrixKey" type="hidden" name="matrix" value="{{ $selectedMatrix }}"><x-ui.select id="valuation" name="valuation" label="Valuation"><option value="local" @selected($selectedValuation === 'local')>Local currency</option><option value="usd" @selected($selectedValuation === 'usd')>USD</option><option value="che_percent" @selected($selectedValuation === 'che_percent')>Percentage of CHE</option><option value="gdp_percent" @selected($selectedValuation === 'gdp_percent')>Percentage of GDP</option></x-ui.select><x-ui.button type="submit">Apply</x-ui.button></form>
         </div>
         <div class="matrix-print-hidden flex flex-wrap items-center gap-2" aria-label="Hierarchy controls"><span class="mr-2 text-sm font-semibold text-foreground">Hierarchy depth: {{ $hierarchyDepth === 99 ? 'All' : $hierarchyDepth }}</span><x-ui.button type="button" variant="secondary" wire:click="expandHierarchy" aria-label="Expand row and column hierarchies">Expand rows and columns</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="collapseHierarchy" aria-label="Collapse row and column hierarchies">Collapse rows and columns</x-ui.button></div>
         @php($matrixReason = $this->grid->reason ?? 'No eligible evidence is available.')

@@ -7,6 +7,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property string $code
+ * @property string $title
+ * @property int $level
+ * @property bool $is_selectable
+ */
 class IchaCode extends Model
 {
     use HasFactory;
@@ -20,6 +26,7 @@ class IchaCode extends Model
         return ['is_selectable' => 'boolean'];
     }
 
+    /** @return BelongsTo<IchaClassification, $this> */
     public function classification(): BelongsTo
     {
         return $this->belongsTo(IchaClassification::class, 'icha_classification_id');

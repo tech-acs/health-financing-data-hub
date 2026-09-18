@@ -31,8 +31,12 @@ class InstallationPrerequisiteService
             $missing[] = 'Source owner types';
         }
 
-        if (IchaClassification::query()->where('version', 'SHA-2011')->whereIn('dimension', ['HC', 'HP', 'HF', 'FS'])->count() !== 4) {
-            $missing[] = 'SHA 2011 ICHA classifications';
+        if (IchaClassification::query()
+            ->where('verification_status', 'VERIFIED')
+            ->whereIn('dimension', ['HC', 'HP', 'HF', 'FS', 'FA', 'FP', 'AGE', 'SEX', 'SES', 'DIS', 'HK'])
+            ->distinct('dimension')
+            ->count('dimension') !== 11) {
+            $missing[] = 'SHA 2011 health-account classifications';
         }
 
         if (! IndicatorContractPreset::query()->exists()) {

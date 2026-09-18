@@ -10,9 +10,8 @@ use App\Enums\ShaAccountStatus;
 use App\Enums\ShaValueType;
 use App\Models\AccountingRound;
 use App\Models\DerivedIndicator;
-use App\Models\DiseaseClassification;
-use App\Models\DiseaseCode;
 use App\Models\Geography;
+use App\Models\IchaClassification;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\ShaAccount;
@@ -44,7 +43,7 @@ class DerivedIndicatorService
     /**
      * Calculate a new immutable result from one approved contract version.
      */
-    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography, ?AccountingRound $round = null, ?string $diseaseCode = null): DerivedIndicator
+    public function calculate(User $analyst, IndicatorContract $contract, string $period, string $geography, AccountingRound $round, ?string $diseaseCode = null): DerivedIndicator
     {
         Gate::forUser($analyst)->authorize('calculate', $contract);
         $this->assertApprovedContract($contract);
@@ -53,8 +52,8 @@ class DerivedIndicatorService
             if ($diseaseCode === null) {
                 throw ValidationException::withMessages(['disease_code' => 'A disease-specific indicator requires a disease code.']);
             }
-            $classification = DiseaseClassification::query()->where('dimension', 'disease')->where('version', $diseaseClassificationVersion)->first();
-            if ($classification === null || ! $classification->isVerified() || ! in_array($diseaseCode, $contract->disease_scope ?? [], true) || ! DiseaseCode::query()->where('disease_classification_id', $classification->id)->where('code', $diseaseCode)->where('is_selectable', true)->exists()) {
+            $classification = IchaClassification::query()->where('dimension', 'DIS')->where('version', $diseaseClassificationVersion)->first();
+            if ($classification === null || ! $classification->isVerified() || ! in_array($diseaseCode, $contract->disease_scope ?? [], true) || ! $classification->codes()->where('code', $diseaseCode)->where('is_selectable', true)->exists()) {
                 throw ValidationException::withMessages(['disease_code' => 'The disease code must be selectable in the verified contract classification.']);
             }
         } elseif ($diseaseCode !== null) {
@@ -73,11 +72,11 @@ class DerivedIndicatorService
         if ($geographyLevel !== GeographyLevel::National && $contract->geography_aggregation === null) {
             throw ValidationException::withMessages(['geography_aggregation' => 'Regional indicators must declare aggregation behavior.']);
         }
-        if ($round !== null && ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $period)->exists())) {
+        if ($round->country_code !== config('health_financing.instance.country_code') || $round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $period)->exists()) {
             throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the indicator period.']);
         }
-        $dependencies = $contract->dependencies()->with(['shaAccount.rows', 'referenceInput'])->get();
-        $this->assertDependencies($dependencies, $period, $geography);
+        $dependencies = $contract->dependencies()->with(['shaAccount.rows.dimensions.classification', 'shaAccount.rows.dimensions.code', 'referenceInput'])->get();
+        $this->assertDependencies($dependencies, $period, $geography, $round);
 
         $diseaseAggregation = $contract->disease_aggregation ?? 'sum';
         $diseaseFilters = $contract->disease_applicability === 'specific'
@@ -113,7 +112,7 @@ class DerivedIndicatorService
             ->where('period', $period)
             ->where('geography', $geography)
             ->where('disease_code', $diseaseCode)
-            ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
+            ->where('accounting_round_id', $round->id)
             ->oldest('id')
             ->first();
 
@@ -131,7 +130,7 @@ class DerivedIndicatorService
                 ->where('period', $period)
                 ->where('geography', $geography)
                 ->where('disease_code', $diseaseCode)
-                ->when($round !== null, fn ($query) => $query->where('accounting_round_id', $round->id))
+                ->where('accounting_round_id', $round->id)
                 ->oldest('id')
                 ->first();
 
@@ -150,7 +149,7 @@ class DerivedIndicatorService
             return DerivedIndicator::create([
                 'derived_indicator_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
-                'accounting_round_id' => $round?->id,
+                'accounting_round_id' => $round->id,
                 'indicator_contract_id' => $contract->id,
                 'contract_version' => $contract->version,
                 'code' => $contract->code,
@@ -204,7 +203,7 @@ class DerivedIndicatorService
         }
     }
 
-    private function assertDependencies(Collection $dependencies, string $period, string $geography): void
+    private function assertDependencies(Collection $dependencies, string $period, string $geography, AccountingRound $round): void
     {
         if ($dependencies->isEmpty()) {
             throw ValidationException::withMessages(['dependencies' => 'An approved contract must have pinned dependencies.']);
@@ -215,8 +214,8 @@ class DerivedIndicatorService
             }
             if ($dependency->dependency_type === 'sha_account') {
                 $account = $dependency->shaAccount;
-                if (! $account instanceof ShaAccount || $account->getAttribute('country_code') !== config('health_financing.instance.country_code') || $account->getRawOriginal('status') !== ShaAccountStatus::Approved->value || $account->getAttribute('version') !== $dependency->version_snapshot || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== $geography) {
-                    throw ValidationException::withMessages(['dependencies' => 'Every SHA account dependency must be approved, Ethiopia-scoped, version-matched, and aligned to the requested period and geography.']);
+                if (! $account instanceof ShaAccount || $account->accounting_round_id !== $round->id || $account->getAttribute('country_code') !== config('health_financing.instance.country_code') || $account->getRawOriginal('status') !== ShaAccountStatus::Approved->value || $account->getAttribute('version') !== $dependency->version_snapshot || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== $geography) {
+                    throw ValidationException::withMessages(['dependencies' => 'Every SHA account dependency must belong to the selected round and be approved, Ethiopia-scoped, version-matched, and aligned to the requested period and geography.']);
                 }
                 if (! $account->rows()->exists() || $account->qualityFindings()->where('severity', 'CRITICAL')->where('resolved', false)->exists() || $account->rows()->where('value_type', ShaValueType::Unknown->value)->exists()) {
                     throw ValidationException::withMessages(['quality' => 'Critical or unknown SHA account quality issues block calculation.']);
@@ -261,7 +260,12 @@ class DerivedIndicatorService
         $values = [];
         foreach ($account->rows as $row) {
             foreach ($rowFilters as $attribute => $expected) {
-                if ($row->getAttribute($attribute) !== $expected) {
+                $actual = match ($attribute) {
+                    'disease_code' => $row->coordinate('DIS'),
+                    'disease_classification_version' => $row->coordinateVersion('DIS'),
+                    default => $row->getAttribute($attribute),
+                };
+                if ($actual !== $expected) {
                     continue 2;
                 }
             }

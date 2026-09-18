@@ -20,7 +20,7 @@ class CanonicalShaFact extends Model
 
     protected $fillable = [
         'fact_id', 'source_row_id', 'staged_source_id', 'mapping_rule_id', 'country_code', 'period', 'geography',
-        'fact_type', 'value', 'unit', 'icha_dimensions', 'expenditure_type', 'split_ratio', 'split_basis', 'lineage',
+        'fact_type', 'value', 'unit', 'icha_dimensions', 'icha_classification_versions', 'expenditure_type', 'split_ratio', 'split_basis', 'lineage',
     ];
 
     protected static function booted(): void
@@ -31,7 +31,7 @@ class CanonicalShaFact extends Model
 
     protected function casts(): array
     {
-        return ['fact_type' => CanonicalShaFactType::class, 'expenditure_type' => ExpenditureType::class, 'value' => 'decimal:8', 'split_ratio' => 'decimal:8', 'icha_dimensions' => 'array', 'lineage' => 'array'];
+        return ['fact_type' => CanonicalShaFactType::class, 'expenditure_type' => ExpenditureType::class, 'value' => 'decimal:8', 'split_ratio' => 'decimal:8', 'icha_dimensions' => 'array', 'icha_classification_versions' => 'array', 'lineage' => 'array'];
     }
 
     public function sourceRow(): BelongsTo

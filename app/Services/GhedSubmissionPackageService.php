@@ -111,7 +111,7 @@ class GhedSubmissionPackageService
         if ($profile->questionnaire_identity === '' || ! Storage::disk('local')->exists($profile->questionnaire_identity) || hash_file('sha256', Storage::disk('local')->path($profile->questionnaire_identity)) !== $profile->questionnaire_checksum) {
             $errors[] = 'The active GHED questionnaire is missing or has failed its checksum check.';
         }
-        $rows = ShaAccountRow::query()->with('account')->where('sha_account_id', $profile->sha_account_id)->whereNull('disease_code')->get();
+        $rows = ShaAccountRow::query()->with(['account', 'dimensions.classification', 'dimensions.code'])->where('sha_account_id', $profile->sha_account_id)->whereDoesntHave('dimensions.classification', fn ($query) => $query->where('dimension', 'DIS'))->get();
         foreach ($profile->mappingDefinitions() as $mapping) {
             if (($mapping['source'] ?? null) === 'TOTAL' && empty($mapping['components'])) {
                 $errors[] = "Total {$mapping['target']} must identify at least one component.";
@@ -128,7 +128,7 @@ class GhedSubmissionPackageService
             $units = $rows->filter(function (ShaAccountRow $row) use ($mapping, $period): bool {
                 $account = $row->getRelationValue('account');
 
-                return $account instanceof ShaAccount && (string) $account->getAttribute('period') === $period && $row->getAttribute(strtolower((string) $mapping['source'])) === $mapping['source_code'];
+                return $account instanceof ShaAccount && (string) $account->getAttribute('period') === $period && $row->coordinate((string) $mapping['source']) === $mapping['source_code'];
             })->pluck('unit')->filter()->unique()->all();
             foreach ($units as $unit) {
                 if ($unit !== $mapping['unit']) {
@@ -184,7 +184,7 @@ class GhedSubmissionPackageService
     /** @return array<string, string> */
     private function files(GhedExportProfile $profile, StatisticalReleasePackage $release): array
     {
-        $rows = ShaAccountRow::query()->with('account')->where('sha_account_id', $profile->sha_account_id)->whereNull('disease_code')->get();
+        $rows = ShaAccountRow::query()->with(['account', 'dimensions.classification', 'dimensions.code'])->where('sha_account_id', $profile->sha_account_id)->whereDoesntHave('dimensions.classification', fn ($query) => $query->where('dimension', 'DIS'))->get();
         $mappings = $profile->mappingDefinitions();
         $values = [];
         foreach ($mappings as $mapping) {
@@ -196,8 +196,8 @@ class GhedSubmissionPackageService
                 return $period === '' || ($account instanceof ShaAccount && (string) $account->getAttribute('period') === $period);
             });
             if (($mapping['source'] ?? null) !== 'TOTAL') {
-                $axis = strtolower((string) $mapping['source']);
-                $matching = $matching->where($axis, $mapping['source_code']);
+                $axis = (string) $mapping['source'];
+                $matching = $matching->filter(fn (ShaAccountRow $row): bool => $row->coordinate($axis) === $mapping['source_code']);
             }
             $values[$target] = $matching->pluck('value')->filter(fn (mixed $value): bool => $value !== null)->reduce(fn (?BigDecimal $total, mixed $value): BigDecimal => ($total ?? BigDecimal::zero())->plus((string) $value), null)?->__toString();
         }

@@ -28,7 +28,7 @@ function registerGhedProfile(User $administrator, array $overrides = []): GhedEx
     $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved]);
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'derived_indicator_id' => null]);
-    ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'fs' => 'FS.1', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1']);
+    ShaAccountRow::factory()->withCoordinates(['FS' => 'FS.1', 'HF' => 'HF.1', 'HP' => 'HP.1', 'HC' => 'HC.1'])->create(['sha_account_id' => $account->id]);
 
     return app(GhedExportProfileService::class)->register($administrator, UploadedFile::fake()->create('ghed-questionnaire.xlsx', 10, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), array_merge([
         'name' => 'WHO GHED questionnaire', 'version' => '2024-v1', 'source' => 'WHO GHED', 'edition' => '2024', 'effective_from' => '2024-01-01', 'effective_until' => '2024-12-31', 'statistical_release_package_id' => $package->id, 'sha_account_id' => $account->id, 'required_cells' => ['A1', 'A2', 'TOTAL'], 'mappings' => ghedMapping(),

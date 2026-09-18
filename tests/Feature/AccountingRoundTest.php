@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\AccountingRound;
 use App\Models\CanonicalShaFact;
+use App\Models\IchaClassification;
 use App\Models\ReportingPeriod;
 use App\Models\User;
 use App\Services\AccountingRoundService;
@@ -44,6 +46,14 @@ function accountingRoundMetadata(string $name): array
     ];
 }
 
+function activeAccountingRound(User $administrator, string $name): AccountingRound
+{
+    $service = app(AccountingRoundService::class);
+    $round = $service->create($administrator, accountingRoundMetadata($name), [accountingPeriod()->id]);
+
+    return $service->activate($administrator, $round);
+}
+
 test('rounds index opens the create form without leaving the active submenu', function () {
     $administrator = accountingRoundAdmin();
 
@@ -51,14 +61,14 @@ test('rounds index opens the create form without leaving the active submenu', fu
         ->get('/workspace/statistical-accounts/rounds')
         ->assertSuccessful()
         ->assertSee('Available rounds')
-        ->assertSee('Open round')
+        ->assertSee('Create draft round')
         ->assertDontSee('Round name');
 
     Livewire::actingAs($administrator)
         ->test('pages::health-accounts.rounds.index')
         ->call('create')
         ->assertSet('roundView', 'create')
-        ->assertSee('Open a round')
+        ->assertSee('Create a draft round')
         ->assertSee('lg:grid-cols-2', false)
         ->assertSee('lg:grid-cols-3', false)
         ->assertSee('lg:col-span-2', false)
@@ -98,13 +108,19 @@ test('accounting round metadata rejects unsupported methodology and currency', f
     ], [accountingPeriod()->id]))->toThrow(ValidationException::class);
 });
 
-test('administrators can keep independent rounds open for the same period', function () {
+test('administrators explicitly activate independent rounds for the same period', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
     $service = app(AccountingRoundService::class);
 
     $official = $service->create($administrator, accountingRoundMetadata('Official estimate'), [$period->id]);
     $research = $service->create($administrator, accountingRoundMetadata('Research scenario'), [$period->id]);
+
+    expect($official->status)->toBe('DRAFT')
+        ->and($research->status)->toBe('DRAFT');
+
+    $official = $service->activate($administrator, $official);
+    $research = $service->activate($administrator, $research);
 
     expect($official->status)->toBe('OPEN')
         ->and($research->status)->toBe('OPEN')
@@ -116,8 +132,8 @@ test('round-selected facts do not cross into another round account', function ()
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
     $roundService = app(AccountingRoundService::class);
-    $official = $roundService->create($administrator, accountingRoundMetadata('Official estimate'), [$period->id]);
-    $research = $roundService->create($administrator, accountingRoundMetadata('Research scenario'), [$period->id]);
+    $official = activeAccountingRound($administrator, 'Official estimate');
+    $research = activeAccountingRound($administrator, 'Research scenario');
     $fact = CanonicalShaFact::factory()->create([
         'period' => 'FY 2024/25',
         'geography' => 'national',
@@ -145,7 +161,7 @@ test('round-selected facts do not cross into another round account', function ()
 test('account assembly records facts selected in the account form', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
-    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Form selection round'), [$period->id]);
+    $round = activeAccountingRound($administrator, 'Form selection round');
     $fact = CanonicalShaFact::factory()->create([
         'period' => 'FY 2024/25',
         'geography' => 'national',
@@ -167,7 +183,7 @@ test('account assembly records facts selected in the account form', function () 
 test('account assembly rejects selected facts outside its scope', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
-    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Scoped form round'), [$period->id]);
+    $round = activeAccountingRound($administrator, 'Scoped form round');
     $fact = CanonicalShaFact::factory()->create(['period' => 'FY 2023/24', 'geography' => 'national']);
 
     expect(fn () => app(ShaAccountService::class)->assemble($administrator, [
@@ -183,7 +199,7 @@ test('closed rounds reject further fact selection', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
     $roundService = app(AccountingRoundService::class);
-    $round = $roundService->create($administrator, accountingRoundMetadata('Closed round'), [$period->id]);
+    $round = activeAccountingRound($administrator, 'Closed round');
     $fact = CanonicalShaFact::factory()->create();
     $roundService->close($administrator, $round);
 
@@ -191,18 +207,45 @@ test('closed rounds reject further fact selection', function () {
         ->toThrow(ValidationException::class);
 });
 
-test('round metadata is persisted with verified classification snapshots', function () {
+test('round activation freezes verified classification snapshots', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
 
     $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Metadata round'), [$period->id]);
 
+    expect($round->classification_versions)->toBeNull();
+
+    $round = app(AccountingRoundService::class)->activate($administrator, $round);
+
     expect($round->purpose)->toBe('Produce the official national health accounts estimate.')
         ->and($round->currency_basis->value)->toBe('current_local_currency')
-        ->and($round->classification_versions)->toMatchArray(['HC' => 'SHA-2011', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011', 'FS' => 'SHA-2011']);
+        ->and($round->classification_versions)->toBe(['HC' => 'SHA-2011', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011']);
 });
 
-test('round metadata can be updated before an account exists and locks after assembly', function () {
+test('rounds select exactly one verified version for each core classification', function () {
+    $administrator = accountingRoundAdmin();
+    $alternateHc = IchaClassification::query()->create([
+        'dimension' => 'HC', 'version' => 'SHA-2011-NATIONAL', 'title' => 'National health care functions',
+        'source_name' => 'National authority', 'source_uri' => 'https://example.test/hc', 'source_published_year' => 2024,
+        'verification_status' => 'VERIFIED', 'verified_at' => now(),
+        'framework_role' => 'CORE', 'classification_group' => 'CORE', 'sort_order' => 10,
+    ]);
+    $classificationIds = IchaClassification::query()
+        ->whereIn('dimension', ['HP', 'HF'])
+        ->where('verification_status', 'VERIFIED')
+        ->get()
+        ->unique('dimension')
+        ->pluck('id')
+        ->push($alternateHc->id)
+        ->all();
+
+    $round = app(AccountingRoundService::class)->create($administrator, accountingRoundMetadata('Versioned core round'), [accountingPeriod()->id], $classificationIds);
+    $round = app(AccountingRoundService::class)->activate($administrator, $round);
+
+    expect($round->classification_versions)->toMatchArray(['HC' => 'SHA-2011-NATIONAL', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011']);
+});
+
+test('round metadata can be updated while draft and locks at activation', function () {
     $administrator = accountingRoundAdmin();
     $period = accountingPeriod();
     $service = app(AccountingRoundService::class);
@@ -212,21 +255,21 @@ test('round metadata can be updated before an account exists and locks after ass
 
     expect($updated->name)->toBe('Updated round')
         ->and($updated->metadataIsEditable())->toBeTrue()
-        ->and($updated->classification_versions)->toMatchArray(['HC' => 'SHA-2011', 'HP' => 'SHA-2011', 'HF' => 'SHA-2011', 'FS' => 'SHA-2011']);
+        ->and($updated->classification_versions)->toBeNull();
 
-    $fact = CanonicalShaFact::factory()->create([
-        'period' => 'FY 2024/25',
-        'geography' => 'national',
-    ]);
-    $service->selectFact($administrator, $updated, $fact);
-    app(ShaAccountService::class)->assemble($administrator, [
-        'accounting_round_id' => $updated->id,
-        'period' => 'FY 2024/25',
-        'geography' => 'national',
-        'version' => 'sha-account-metadata-v1',
-    ]);
+    $service->activate($administrator, $updated);
 
     expect($updated->refresh()->metadataIsEditable())->toBeFalse()
         ->and(fn () => $service->updateMetadata($administrator, $updated, accountingRoundMetadata('Locked update')))
-        ->toThrow(ValidationException::class);
+        ->toThrow(ValidationException::class)
+        ->and(fn () => $updated->update(['purpose' => 'Changed outside the governed service.']))
+        ->toThrow(LogicException::class, 'Accounting round metadata is immutable after activation.')
+        ->and(fn () => $updated->classifications()->detach($updated->classifications()->firstOrFail()->id))
+        ->toThrow(LogicException::class, 'Accounting round classifications are immutable after activation.')
+        ->and(fn () => $updated->periods()->detach($updated->periods()->firstOrFail()->id))
+        ->toThrow(LogicException::class, 'Accounting round reporting periods are immutable after activation.')
+        ->and(fn () => $updated->classifications()->firstOrFail()->accountingRounds()->detach($updated->id))
+        ->toThrow(LogicException::class, 'Accounting round classifications are immutable after activation.')
+        ->and(fn () => $updated->periods()->firstOrFail()->rounds()->detach($updated->id))
+        ->toThrow(LogicException::class, 'Accounting round reporting periods are immutable after activation.');
 });

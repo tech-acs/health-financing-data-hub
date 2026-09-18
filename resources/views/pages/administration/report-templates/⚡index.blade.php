@@ -73,7 +73,7 @@ new class extends Component
                 <x-ui.textarea wire:model="methodology" label="Methodology" />
                 <x-ui.textarea wire:model="policyAnalysis" label="Policy analysis" />
                 <x-ui.textarea wire:model="approvedData" label="Approved data notes" />
-                <x-ui.textarea wire:model="annexConfiguration" label="Matrix annexes JSON" hint="Use matrix hc_hp, hp_hf, hc_hf, or fs_hf with order, hierarchy_depth, valuation, and notes." />
+                <x-ui.textarea wire:model="annexConfiguration" label="Matrix annexes JSON" hint="Use a supported core or extended matrix key with order, hierarchy_depth, valuation, and notes." />
                 <div><x-ui.button type="submit">Publish version</x-ui.button></div>
             </form>
         </x-ui.panel>

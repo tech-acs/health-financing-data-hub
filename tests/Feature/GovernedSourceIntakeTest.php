@@ -164,7 +164,9 @@ test('revoked transformation authorization blocks canonical facts while preservi
     ]);
     app(SourceAuthorizationGrantService::class)->revoke($grant, $analyst, 'Transformation permission withdrawn.');
 
-    expect(fn () => app(CrossWalkService::class)->mapRow(SourceRow::query()->sole(), $rule, $analyst))
+    $round = testActiveAccountingRound($analyst, 'Revoked transformation round');
+
+    expect(fn () => app(CrossWalkService::class)->mapRow(SourceRow::query()->sole(), $rule, $analyst, $round))
         ->toThrow(AuthorizationException::class)
         ->and(SourceRow::query()->count())->toBe(1)
         ->and(CanonicalShaFact::query()->count())->toBe(0);

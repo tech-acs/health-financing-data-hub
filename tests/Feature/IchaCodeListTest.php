@@ -8,10 +8,10 @@ use App\Services\CrossWalkService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Validation\ValidationException;
 
-test('the SHA 2011 seed contains all four ICHA dimensions with hierarchical codes', function () {
-    expect(IchaClassification::query()->pluck('dimension')->sort()->values()->all())->toBe(['FS', 'HC', 'HF', 'HP']);
+test('the SHA 2011 seed contains core and extended classifications with hierarchical codes', function () {
+    expect(IchaClassification::query()->distinct()->pluck('dimension')->sort()->values()->all())->toBe(['AGE', 'DIS', 'FA', 'FP', 'FS', 'HC', 'HF', 'HK', 'HP', 'SES', 'SEX']);
     expect(IchaCode::query()->where('code', 'HC.5.1.1')->value('parent_code'))->toBe('HC.5.1');
-    expect(IchaCode::query()->where('code', 'HP.3.1')->value('level'))->toBe(3);
+    expect(IchaCode::query()->where('code', 'HP.3.1')->value('level'))->toBe(2);
 });
 
 test('the ICHA seed is idempotent and preserves provenance metadata', function () {
@@ -37,11 +37,37 @@ test('verified FS codes can be used in a mapping rule', function () {
         'source_label' => 'Government health funding',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['FS' => 'FS.1'],
+        'icha_classification_versions' => ['FS' => 'SHA-2011'],
         'split_ratio' => 1,
     ]);
 
     expect($rule->icha_dimensions)->toBe(['FS' => 'FS.1']);
 });
+
+test('disease mappings explicitly target either adapted GBD or ICD-10 classifications', function (string $sourceLabel, string $targetCode, string $targetVersion) {
+    $reviewer = User::factory()->administrator()->create();
+    $dataSource = DataSource::factory()->create(['code' => 'HIS']);
+
+    $rule = app(CrossWalkService::class)->createRule($reviewer, [
+        'source_system' => 'HIS',
+        'data_source_id' => $dataSource->id,
+        'source_label' => $sourceLabel,
+        'expenditure_type' => 'CURRENT',
+        'icha_dimensions' => ['DIS' => $targetCode],
+        'icha_classification_versions' => ['DIS' => $targetVersion],
+        'source_classification' => 'ICD-10',
+        'source_classification_version' => '2004',
+        'split_ratio' => 1,
+    ]);
+
+    expect($rule->icha_dimensions)->toBe(['DIS' => $targetCode])
+        ->and($rule->icha_classification_versions)->toBe(['DIS' => $targetVersion])
+        ->and($rule->source_classification)->toBe('ICD-10')
+        ->and($rule->source_classification_version)->toBe('2004');
+})->with([
+    'adapted GBD target' => ['Cardiovascular programme', 'GBD.2.7', 'SHA-2011-GBD'],
+    'ICD-10 chapter target' => ['Circulatory diagnosis', 'ICD10.IX', 'ICD-10-2004-CHAPTERS'],
+]);
 
 test('mapping rules reject codes outside the selected SHA 2011 classification', function () {
     $reviewer = User::factory()->administrator()->create();
@@ -52,6 +78,7 @@ test('mapping rules reject codes outside the selected SHA 2011 classification', 
         'source_label' => 'Unknown classification value',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.999'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
     ]))->toThrow(ValidationException::class);
 });

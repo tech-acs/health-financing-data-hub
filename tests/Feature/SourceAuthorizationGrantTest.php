@@ -2,6 +2,7 @@
 
 use App\Enums\SourceAuthorizationGrantStatus;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
+use App\Models\AccountingRound;
 use App\Models\DataSource;
 use App\Models\RoleAssignment;
 use App\Models\SourceAuthorizationGrant;
@@ -13,6 +14,23 @@ use App\Services\SourceAuthorizationGrantService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+
+function sourceAuthorizationActiveRound(User $creator): AccountingRound
+{
+    return AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'Navigation test round',
+        'purpose' => 'Exercise round-scoped navigation.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'OPEN',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+}
 
 test('an administrator can create a draft source authorization grant in Livewire', function () {
     $administrator = User::factory()->administrator()->create();
@@ -301,8 +319,10 @@ test('the system submenus auto-expand for the active section', function () {
 
 test('parent product menus stay expanded on nested create routes', function () {
     $administrator = User::factory()->administrator()->create();
+    $round = sourceAuthorizationActiveRound($administrator);
 
     $this->actingAs($administrator)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/statistical-accounts/create')
         ->assertSuccessful()
         ->assertSee('x-data="{ expanded: true }" @sidebar-menu-open.window="if ($event.detail !== \'statistical-accounts\') expanded = false"', false)
@@ -330,8 +350,10 @@ test('parent product menus stay expanded on nested create routes', function () {
 
 test('base product routes highlight their default sidebar children', function () {
     $administrator = User::factory()->administrator()->create();
+    $round = sourceAuthorizationActiveRound($administrator);
 
     $this->actingAs($administrator)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get('/workspace/sources/cross-walks')
         ->assertSee('aria-current="page"', false);
 

@@ -108,3 +108,36 @@ test('invalid remembered accounting rounds are discarded', function () {
         ->assertSuccessful()
         ->assertSessionMissing('health_financing.accounting_round_id');
 });
+
+test('statistical workflows require an active accounting round', function () {
+    $user = User::factory()->administrator()->create();
+    $draftRound = accountingRoundContextRound($user, 'Draft round', 'DRAFT');
+
+    $this->actingAs($user)
+        ->get(route('workspace.sources.decisions'))
+        ->assertRedirectToRoute('workspace.sha.rounds')
+        ->assertSessionHas('warning');
+
+    $this->actingAs($user)
+        ->withSession(['health_financing.accounting_round_id' => $draftRound->id])
+        ->get(route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-workspace']))
+        ->assertRedirectToRoute('workspace.sha.rounds')
+        ->assertSessionMissing('health_financing.accounting_round_id');
+
+    $this->actingAs($user)
+        ->get(route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history']))
+        ->assertRedirectToRoute('workspace.sha.rounds');
+
+    $this->actingAs($user)
+        ->get(route('workspace.analytics.indicators.view', ['indicatorView' => 'derived-results']))
+        ->assertRedirectToRoute('workspace.sha.rounds');
+});
+
+test('reusable cross walk rules remain available without an active round', function () {
+    $user = User::factory()->administrator()->create();
+
+    $this->actingAs($user)
+        ->get(route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules']))
+        ->assertSuccessful()
+        ->assertSee('Cross-walk rules');
+});

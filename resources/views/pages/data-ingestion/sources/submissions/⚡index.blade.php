@@ -9,6 +9,8 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceSubmission;
 use App\Models\StagedSource;
+use App\Models\AccountingRound;
+use App\Http\Middleware\PersistAccountingRound;
 use App\Services\CrossWalkService;
 use App\Services\SourceIngestionPipelineService;
 use App\Services\SourceSubmissionService;
@@ -165,7 +167,8 @@ new class extends Component
         $stagedSource = StagedSource::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->findOrFail($stagedSourceId);
-        $result = $this->crossWalkService->transformDataset($stagedSource, auth()->user());
+        $round = AccountingRound::query()->where('status', 'OPEN')->findOrFail((int) session(PersistAccountingRound::SESSION_KEY));
+        $result = $this->crossWalkService->transformDataset($stagedSource, auth()->user(), $round);
 
         $this->transformationMessage = $result['facts_created'].' canonical fact(s) created from '.$result['rows_mapped'].' mapped row(s).';
         $this->transformationErrors = $result['errors'];

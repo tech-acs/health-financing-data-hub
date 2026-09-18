@@ -113,6 +113,7 @@ test('unsupported indicator contract codes are rejected before calculation', fun
 
 test('indicator workspace is country scoped and exposes the contract registry', function () {
     $user = User::factory()->administrator()->create();
+    $round = testActiveAccountingRound($user, 'Indicator registry round');
 
     $this->actingAs($user)->get('/workspace/indicators/catalogue')
         ->assertSuccessful()
@@ -131,7 +132,9 @@ test('indicator workspace is country scoped and exposes the contract registry', 
         ->assertSuccessful()
         ->assertSee('Reference data');
 
-    $this->actingAs($user)->get('/workspace/indicators/derived-results')
+    $this->actingAs($user)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
+        ->get('/workspace/indicators/derived-results')
         ->assertSuccessful()
         ->assertSee('Indicators');
 

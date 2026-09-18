@@ -20,7 +20,8 @@ new class extends Component
 
     public function mount(): void
     {
-        if (! in_array($this->dimension, ['all', 'HC', 'HP', 'HF', 'FS'], true)) {
+        $dimensions = IchaClassification::query()->where('verification_status', 'VERIFIED')->pluck('dimension')->all();
+        if ($this->dimension !== 'all' && ! in_array($this->dimension, $dimensions, true)) {
             $this->dimension = 'all';
         }
     }
@@ -37,9 +38,9 @@ new class extends Component
         return IchaClassification::query()
             ->select(['id', 'dimension', 'version', 'title', 'source_name', 'source_uri', 'verification_status', 'notes'])
             ->withCount('codes')
-            ->where('version', 'SHA-2011')
             ->where('verification_status', 'VERIFIED')
-            ->orderByRaw("CASE dimension WHEN 'HC' THEN 1 WHEN 'HP' THEN 2 WHEN 'HF' THEN 3 WHEN 'FS' THEN 4 ELSE 5 END")
+            ->orderBy('sort_order')
+            ->orderBy('dimension')
             ->get();
     }
 
@@ -47,14 +48,13 @@ new class extends Component
     public function codes(): Collection
     {
         $search = trim($this->search);
-        $dimension = in_array($this->dimension, ['HC', 'HP', 'HF', 'FS'], true) ? $this->dimension : null;
+        $dimension = $this->dimension !== 'all' ? $this->dimension : null;
 
         return IchaCode::query()
             ->select(['id', 'icha_classification_id', 'code', 'title', 'level', 'parent_code', 'is_selectable', 'source_reference'])
             ->with(['classification:id,dimension,version,title,source_name,source_uri,verification_status,notes'])
             ->whereHas('classification', function (Builder $query) use ($dimension): void {
-                $query->where('version', 'SHA-2011')
-                    ->where('verification_status', 'VERIFIED')
+                $query->where('verification_status', 'VERIFIED')
                     ->when($dimension !== null, fn (Builder $query): Builder => $query->where('dimension', $dimension));
             })
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -72,7 +72,7 @@ new class extends Component
     <x-layout.page-header eyebrow="Classification reference" title="ICHA Codes" description="Search the verified SHA 2011 classifications currently supported by this application." />
 
     <x-ui.alert variant="info" title="Supported catalogue">
-        This reference contains the core tri-axial classifications HC, HP, and HF, plus the core FS revenue branch. Complementary classifications and the FS.RI memorandum branch are not included in this deployment.
+        Every round uses the core HC, HP, and HF classifications. Verified extended classifications can be selected when the account's evidence supports them.
     </x-ui.alert>
 
     <section aria-labelledby="classification-overview">
@@ -85,7 +85,13 @@ new class extends Component
                         'HP' => 'Who delivers the health care goods and services.',
                         'HF' => 'Through which scheme the care is financed.',
                         'FS' => 'Where financing schemes receive their revenues.',
-                        default => '',
+                        'FA' => 'Which institutional units manage financing schemes.',
+                        'FP' => 'Which production inputs providers use.',
+                        'AGE', 'SEX' => 'Which demographic groups benefit from spending.',
+                        'SES' => 'Which socioeconomic groups benefit from spending.',
+                        'DIS' => 'For which disease or condition resources are used.',
+                        'HK' => 'Which capital assets and investments are acquired.',
+                        default => 'An extended health-account classification.',
                     };
                 @endphp
                 <button type="button" wire:click="$set('dimension', '{{ $classification->dimension }}')" @class([

@@ -8,8 +8,7 @@ use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaValueType;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DerivedIndicator;
-use App\Models\DiseaseClassification;
-use App\Models\DiseaseCode;
+use App\Models\IchaClassification;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\PresentationIndicatorFeature;
@@ -32,8 +31,13 @@ beforeEach(function (): void {
 
 function governedDisease(): array
 {
-    $classification = DiseaseClassification::factory()->create(['version' => 'SHA-DIS-TEST']);
-    $code = DiseaseCode::factory()->create(['disease_classification_id' => $classification->id, 'code' => 'DIS.MALARIA', 'title' => 'Malaria']);
+    $classification = IchaClassification::query()->create([
+        'dimension' => 'DIS', 'version' => 'GBD-DIS-TEST', 'title' => 'Adapted GBD disease classification',
+        'source_name' => 'IHME', 'source_uri' => 'https://www.healthdata.org/', 'source_published_year' => 2021,
+        'verification_status' => 'VERIFIED', 'verified_at' => now(), 'framework_role' => 'EXTENDED',
+        'classification_group' => 'BENEFICIARY', 'sort_order' => 90,
+    ]);
+    $code = $classification->codes()->create(['code' => 'DIS.MALARIA', 'title' => 'Malaria', 'level' => 1, 'is_selectable' => true]);
 
     return [$classification, $code];
 }
@@ -43,7 +47,7 @@ test('disease classifications provide verified hierarchical selectable codes', f
 
     expect($classification->isVerified())->toBeTrue()
         ->and($classification->codes)->toHaveCount(1)
-        ->and($code->classification->version)->toBe('SHA-DIS-TEST')
+        ->and($code->classification->version)->toBe('GBD-DIS-TEST')
         ->and($code->is_selectable)->toBeTrue();
 });
 
@@ -67,29 +71,37 @@ test('disease-specific calculations pin disease identity and reject ungoverned c
     $analyst = User::factory()->administrator()->create();
     $contract = IndicatorContract::factory()->create(['status' => IndicatorContractStatus::Approved, 'disease_applicability' => 'specific', 'disease_classification_version' => $classification->version, 'disease_aggregation' => 'sum', 'disease_scope' => [$code->code]]);
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024', 'geography' => 'national']);
-    ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null, 'disease_code' => $code->code, 'disease_classification_version' => $classification->version, 'value' => 100, 'value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete]);
+    $row = ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null, 'value' => 100, 'value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete]);
+    $row->dimensions()->create(['icha_classification_id' => $classification->id, 'icha_code_id' => $code->id]);
     $reference = ReferenceInput::factory()->create(['status' => ReferenceInputStatus::Approved, 'period' => '2024', 'value' => 1]);
     IndicatorContractDependency::create(['indicator_contract_id' => $contract->id, 'sha_account_id' => $account->id, 'dependency_type' => 'sha_account', 'dependency_role' => 'numerator', 'version_snapshot' => $account->version, 'required' => true, 'lineage' => ['pinned' => true]]);
     IndicatorContractDependency::create(['indicator_contract_id' => $contract->id, 'reference_input_id' => $reference->id, 'dependency_type' => 'reference_input', 'dependency_role' => 'denominator', 'version_snapshot' => $reference->version, 'required' => true, 'lineage' => ['pinned' => true]]);
+    $round = testActiveAccountingRound($analyst, 'Disease indicator round');
+    $account->update(['accounting_round_id' => $round->id]);
 
-    $result = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', null, $code->code);
+    $result = app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', $round, $code->code);
 
     expect($result->disease_code)->toBe($code->code)
         ->and($result->disease_classification_version)->toBe($classification->version)
         ->and($result->lineage['disease_code'])->toBe($code->code)
-        ->and(fn () => app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', null, 'DIS.UNKNOWN'))->toThrow(ValidationException::class);
+        ->and(fn () => app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', $round, 'DIS.UNKNOWN'))->toThrow(ValidationException::class);
 });
 
 test('unscoped calculations exclude disease-coded account rows', function () {
+    [$classification, $code] = governedDisease();
     $analyst = User::factory()->administrator()->create();
     $contract = IndicatorContract::factory()->create(['status' => IndicatorContractStatus::Approved]);
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024', 'geography' => 'national']);
-    ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null, 'value' => 100, 'disease_code' => 'DIS.MALARIA', 'disease_classification_version' => 'SHA-DIS-2011', 'value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete]);
+    $row = ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null, 'value' => 100, 'value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete]);
+    $row->dimensions()->create(['icha_classification_id' => $classification->id, 'icha_code_id' => $code->id]);
     $reference = ReferenceInput::factory()->create(['status' => ReferenceInputStatus::Approved, 'period' => '2024', 'value' => 1]);
     IndicatorContractDependency::create(['indicator_contract_id' => $contract->id, 'sha_account_id' => $account->id, 'dependency_type' => 'sha_account', 'dependency_role' => 'numerator', 'version_snapshot' => $account->version, 'required' => true, 'lineage' => ['pinned' => true]]);
     IndicatorContractDependency::create(['indicator_contract_id' => $contract->id, 'reference_input_id' => $reference->id, 'dependency_type' => 'reference_input', 'dependency_role' => 'denominator', 'version_snapshot' => $reference->version, 'required' => true, 'lineage' => ['pinned' => true]]);
 
-    expect(fn () => app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national'))->toThrow(ValidationException::class);
+    $round = testActiveAccountingRound($analyst, 'Unscoped disease indicator round');
+    $account->update(['accounting_round_id' => $round->id]);
+
+    expect(fn () => app(DerivedIndicatorService::class)->calculate($analyst, $contract, '2024', 'national', $round))->toThrow(ValidationException::class);
 });
 
 test('non-disease indicators remain explicitly unscoped', function () {

@@ -21,7 +21,6 @@ class DatabaseSeeder extends Seeder
             SourceOwnerTypeSeeder::class,
             DomainConceptSeeder::class,
             IchaCodeListSeeder::class,
-            DiseaseClassificationSeeder::class,
             IndicatorContractPresetSeeder::class,
         ]);
     }

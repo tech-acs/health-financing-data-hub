@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\StatisticalReleasePackageStatus;
-use App\Models\ReleasePackageItem;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -18,10 +17,10 @@ class ReleaseOutputService
         abort_unless($package->country_code === config('health_financing.instance.country_code'), 404);
         $package->load(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows']);
 
-        $qualityAssessment = $package?->getAttribute('quality_assessment');
+        $qualityAssessment = $package->getAttribute('quality_assessment');
         $qualityAssessment = is_array($qualityAssessment) ? $qualityAssessment : [];
 
-        if ($package !== null && ($qualityAssessment['status'] ?? 'PENDING') === 'PENDING') {
+        if (($qualityAssessment['status'] ?? 'PENDING') === 'PENDING') {
             $package->setAttribute('quality_assessment', $this->packageService->qualityAssessment($package));
         }
 
@@ -38,20 +37,19 @@ class ReleaseOutputService
     public function export(User $user, ?StatisticalReleasePackage $package = null): StreamedResponse
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('export:release-outputs'), 403);
-        $package ??= StatisticalReleasePackage::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('status', StatisticalReleasePackageStatus::Approved->value)
-            ->where('is_current', true)
-            ->latest()
-            ->first();
-        abort_unless($package !== null, 404, 'No current approved statistical release is available.');
+        if ($package === null) {
+            $package = StatisticalReleasePackage::query()
+                ->where('country_code', config('health_financing.instance.country_code'))
+                ->where('status', StatisticalReleasePackageStatus::Approved->value)
+                ->where('is_current', true)
+                ->latest()
+                ->first();
+        }
+        abort_unless($package instanceof StatisticalReleasePackage, 404, 'No current approved statistical release is available.');
         $package = $this->packageFor($user, $package);
-        abort_unless($package->status === StatisticalReleasePackageStatus::Approved && $package->is_current, 404, 'Only the current approved statistical release can be exported.');
+        abort_unless(StatisticalReleasePackageStatus::tryFrom((string) $package->getRawOriginal('status')) === StatisticalReleasePackageStatus::Approved && $package->is_current, 404, 'Only the current approved statistical release can be exported.');
         $rows = [['package_version', 'period', 'geography', 'geography_id', 'geography_name', 'geography_level', 'disease_code', 'disease_classification_version', 'output_type', 'output_code', 'output_version', 'value', 'unit', 'data_type', 'quality_status', 'lineage']];
         foreach ($package->items as $item) {
-            if (! $item instanceof ReleasePackageItem) {
-                continue;
-            }
             $indicator = $item->derivedIndicator;
             if ($indicator !== null) {
                 $lineage = is_array($indicator->getAttribute('lineage')) ? $indicator->getAttribute('lineage') : [];

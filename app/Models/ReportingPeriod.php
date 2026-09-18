@@ -17,8 +17,10 @@ class ReportingPeriod extends Model
         return ['starts_on' => 'date', 'ends_on' => 'date', 'is_active' => 'boolean'];
     }
 
+    /** @return BelongsToMany<AccountingRound, $this, AccountingRoundReportingPeriod, 'pivot'> */
     public function rounds(): BelongsToMany
     {
-        return $this->belongsToMany(AccountingRound::class, 'accounting_round_reporting_period');
+        return $this->belongsToMany(AccountingRound::class, 'accounting_round_reporting_period')
+            ->using(AccountingRoundReportingPeriod::class);
     }
 }

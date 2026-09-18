@@ -13,9 +13,9 @@ use App\Services\StatisticalReleasePackageService;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
-function governanceAccount(string $version = 'sha-account-v1'): ShaAccount
+function governanceAccount(string $version = 'sha-account-v1', ?int $accountingRoundId = null): ShaAccount
 {
-    $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024', 'geography' => 'national', 'version' => $version]);
+    $account = ShaAccount::factory()->create(['accounting_round_id' => $accountingRoundId, 'status' => ShaAccountStatus::Approved, 'period' => '2024', 'geography' => 'national', 'version' => $version]);
     ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'canonical_sha_fact_id' => null]);
 
     return $account;
@@ -23,8 +23,9 @@ function governanceAccount(string $version = 'sha-account-v1'): ShaAccount
 
 function governancePackage(User $steward, string $version): StatisticalReleasePackage
 {
-    $account = governanceAccount('sha-'.$version);
-    $package = app(StatisticalReleasePackageService::class)->assemble($steward, ['reference_period' => '2024', 'version' => $version, 'scope' => ['geography' => 'national'], 'quality_assessment' => ['status' => 'PASS']], [['type' => 'sha_account', 'id' => $account->id]]);
+    $round = testActiveAccountingRound($steward, 'Governance '.$version);
+    $account = governanceAccount('sha-'.$version, $round->id);
+    $package = app(StatisticalReleasePackageService::class)->assemble($steward, ['reference_period' => '2024', 'version' => $version, 'scope' => ['geography' => 'national'], 'quality_assessment' => ['status' => 'PASS'], 'accounting_round_id' => $round->id], [['type' => 'sha_account', 'id' => $account->id]]);
     $service = app(StatisticalReleasePackageService::class);
     $service->submitForReview($package, $steward);
     $approver = User::factory()->create();
@@ -79,12 +80,14 @@ test('supersession requires a distinct approved package for the same period', fu
 
 test('release rejection requires a reason in the governance workspace', function () {
     $reviewer = User::factory()->administrator()->create();
-    $account = governanceAccount('sha-release-review');
+    $round = testActiveAccountingRound($reviewer, 'Release review round');
+    $account = governanceAccount('sha-release-review', $round->id);
     $package = app(StatisticalReleasePackageService::class)->assemble($reviewer, [
         'reference_period' => '2024',
         'version' => 'release-review',
         'scope' => ['geography' => 'national'],
         'quality_assessment' => ['status' => 'PASS'],
+        'accounting_round_id' => $round->id,
     ], [['type' => 'sha_account', 'id' => $account->id]]);
     app(StatisticalReleasePackageService::class)->submitForReview($package, $reviewer);
 

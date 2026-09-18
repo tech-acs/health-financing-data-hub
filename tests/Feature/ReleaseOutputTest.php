@@ -2,6 +2,7 @@
 
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
+use App\Models\AccountingRound;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccount;
 use App\Models\StatisticalReleasePackage;
@@ -9,6 +10,25 @@ use App\Models\User;
 use App\Services\ReleaseOutputService;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+
+beforeEach(function () {
+    $creator = User::factory()->administrator()->create();
+    $this->activeRound = AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'Release output test round',
+        'purpose' => 'Exercise release outputs.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'OPEN',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+
+    $this->withSession(['health_financing.accounting_round_id' => $this->activeRound->id]);
+});
 
 test('release package outputs read only the explicitly selected package', function () {
     $user = User::factory()->administrator()->create();
@@ -24,9 +44,10 @@ test('release package outputs read only the explicitly selected package', functi
 
 test('published release outputs show included SHA accounts separately from indicators', function () {
     $user = User::factory()->administrator()->create();
-    $package = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    $package = StatisticalReleasePackage::factory()->create(['accounting_round_id' => $this->activeRound->id, 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     $account = ShaAccount::factory()->create([
         'account_id' => 'sha-account-public',
+        'accounting_round_id' => $this->activeRound->id,
         'status' => ShaAccountStatus::Approved,
         'version' => 'sha-account-v2',
     ]);
@@ -71,6 +92,7 @@ test('release output export requires an explicit current approved package', func
 test('release package outputs show one selected package without status tabs', function () {
     $user = User::factory()->administrator()->create();
     $package = StatisticalReleasePackage::factory()->create([
+        'accounting_round_id' => $this->activeRound->id,
         'status' => StatisticalReleasePackageStatus::Review,
         'version' => 'release-review',
     ]);

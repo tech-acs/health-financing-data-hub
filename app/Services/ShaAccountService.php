@@ -14,11 +14,14 @@ use App\Models\AccountingRound;
 use App\Models\AccountingRoundInput;
 use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
+use App\Models\IchaClassification;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountQualityFinding;
 use App\Models\ShaAccountRow;
 use App\Models\ShaBalancingAdjustment;
 use App\Models\ShaReconciliationCheck;
+use App\Models\SourceDecision;
+use App\Models\SourceMappingRule;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -39,29 +42,44 @@ class ShaAccountService
             'is_partial' => ['nullable', 'boolean'],
             'partial_scope' => ['nullable', 'array'],
             'limitations' => ['nullable', 'string', 'max:5000'],
-            'accounting_round_id' => ['nullable', 'integer'],
+            'accounting_round_id' => ['required', 'integer'],
             'canonical_sha_fact_ids' => ['nullable', 'array', 'min:1'],
             'canonical_sha_fact_ids.*' => ['integer'],
         ])->validate();
         $round = null;
         $inputs = collect();
+        $facts = collect();
         if ($validated['accounting_round_id'] ?? null) {
-            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->with('periods')->findOrFail($validated['accounting_round_id']);
-            if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains(fn ($period): bool => $period->label === $validated['period'])) {
+            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->with(['periods', 'classifications.codes'])->findOrFail($validated['accounting_round_id']);
+            $reportingPeriod = $round->periods->firstWhere('label', $validated['period']);
+            if ($round->getRawOriginal('status') !== 'OPEN' || $reportingPeriod === null) {
                 throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the selected period.']);
             }
-            $inputs = AccountingRoundInput::query()->with('fact')->where('accounting_round_id', $round->id)->get();
+            $periodStart = CarbonImmutable::parse($reportingPeriod->starts_on)->startOfDay();
+            $periodEnd = CarbonImmutable::parse($reportingPeriod->ends_on)->endOfDay();
+            $inputs = AccountingRoundInput::query()->with('fact.mappingRule')->where('accounting_round_id', $round->id)->get();
             $facts = isset($validated['canonical_sha_fact_ids'])
                 ? CanonicalShaFact::query()
+                    ->with('mappingRule')
                     ->where('country_code', config('health_financing.instance.country_code'))
                     ->where('period', $validated['period'])
                     ->where('geography', $validated['geography'])
                     ->whereIn('id', $validated['canonical_sha_fact_ids'])
-                    ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED'))
+                    ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED')
+                        ->where(fn ($query) => $query->whereNull('effective_from')->orWhere('effective_from', '<=', $periodStart))
+                        ->where(fn ($query) => $query->whereNull('effective_until')->orWhere('effective_until', '>=', $periodEnd)))
                     ->get()
-                : $inputs->pluck('fact')->filter(function (CanonicalShaFact $fact) use ($validated): bool {
+                : $inputs->pluck('fact')->filter(function (CanonicalShaFact $fact) use ($validated, $periodStart, $periodEnd): bool {
+                    $mappingRule = $fact->mappingRule;
+                    $effectiveFrom = $mappingRule?->getRawOriginal('effective_from');
+                    $effectiveUntil = $mappingRule?->getRawOriginal('effective_until');
+
                     return $fact->period === $validated['period']
-                        && $fact->geography === $validated['geography'];
+                        && $fact->geography === $validated['geography']
+                        && $mappingRule instanceof SourceMappingRule
+                        && $mappingRule->getRawOriginal('status') === 'APPROVED'
+                        && ($effectiveFrom === null || CarbonImmutable::parse((string) $effectiveFrom)->lte($periodStart))
+                        && ($effectiveUntil === null || CarbonImmutable::parse((string) $effectiveUntil)->gte($periodEnd));
                 });
             if (isset($validated['canonical_sha_fact_ids']) && $facts->count() !== count(array_unique($validated['canonical_sha_fact_ids']))) {
                 throw ValidationException::withMessages(['canonical_sha_fact_ids' => 'Every selected fact must belong to this deployment.']);
@@ -69,37 +87,24 @@ class ShaAccountService
             if (isset($validated['canonical_sha_fact_ids'])) {
                 $inputs = collect();
             }
-        } else {
-            $facts = CanonicalShaFact::query()
-                ->where('country_code', config('health_financing.instance.country_code'))
-                ->where('period', $validated['period'])
-                ->where('geography', $validated['geography'])
-                ->whereHas('mappingRule', function ($query) use ($validated): void {
-                    $period = CarbonImmutable::createFromFormat('Y', substr($validated['period'], 0, 4));
-                    $query->where('status', 'APPROVED')
-                        ->where(function ($query) use ($period): void {
-                            $query->whereNull('effective_from')->orWhere('effective_from', '<=', $period->startOfYear());
-                        })
-                        ->where(function ($query) use ($period): void {
-                            $query->whereNull('effective_until')->orWhere('effective_until', '>=', $period->endOfYear());
-                        });
-                })
-                ->get();
         }
         if ($facts->isEmpty()) {
             throw ValidationException::withMessages(['facts' => 'Approved canonical SHA facts are required before account assembly.']);
         }
+        $sourceDecisions = $round instanceof AccountingRound
+            ? $facts->mapWithKeys(fn (CanonicalShaFact $fact): array => [$fact->id => $this->sourceDecisionForFact($fact, $round)])
+            : collect();
 
         $expectedTotal = isset($attributes['expected_total']) ? (float) $attributes['expected_total'] : null;
 
-        return DB::transaction(function () use ($analyst, $validated, $facts, $inputs, $round, $expectedTotal): ShaAccount {
+        return DB::transaction(function () use ($analyst, $validated, $facts, $inputs, $round, $sourceDecisions, $expectedTotal): ShaAccount {
             if ($round !== null && isset($validated['canonical_sha_fact_ids'])) {
                 foreach ($facts as $fact) {
                     AccountingRoundInput::firstOrCreate([
                         'accounting_round_id' => $round->id,
                         'canonical_sha_fact_id' => $fact->id,
                     ], [
-                        'source_decision_id' => is_numeric(data_get($fact->getAttribute('lineage'), 'source_decision_id')) ? (int) data_get($fact->getAttribute('lineage'), 'source_decision_id') : null,
+                        'source_decision_id' => $sourceDecisions->get($fact->id)?->id,
                         'selected_by_user_id' => $analyst->id,
                     ]);
                 }
@@ -123,26 +128,21 @@ class ShaAccountService
             foreach ($facts as $fact) {
                 $factExpenditureType = ExpenditureType::tryFrom((string) $fact->getRawOriginal('expenditure_type'));
                 if ($factExpenditureType === null) {
-                    $legacyDimensions = $fact->getAttribute('icha_dimensions');
-                    $factExpenditureType = is_array($legacyDimensions) ? ExpenditureType::tryFrom((string) ($legacyDimensions['expenditure_type'] ?? '')) : null;
-                }
-                if ($factExpenditureType === null) {
                     throw ValidationException::withMessages(['facts' => 'Every canonical SHA fact must declare CURRENT or CAPITAL expenditure type.']);
                 }
                 $dimensions = $fact->getAttribute('icha_dimensions');
                 $dimensions = is_array($dimensions) ? $dimensions : [];
+                $classificationVersions = $fact->getAttribute('icha_classification_versions');
+                $classificationVersions = is_array($classificationVersions) ? $classificationVersions : [];
                 $lineage = $fact->getAttribute('lineage');
                 $lineage = is_array($lineage) ? $lineage : [];
                 $value = $fact->value;
                 $coverage = $lineage['coverage_status'] ?? ((float) $value === 0.0 ? ShaCoverageStatus::Zero->value : ShaCoverageStatus::Complete->value);
-                ShaAccountRow::create([
+                $coordinates = $this->resolveCoordinates($round, $dimensions, $classificationVersions);
+                $row = ShaAccountRow::create([
                     'sha_account_id' => $account->id,
                     'canonical_sha_fact_id' => $fact->id,
-                    'source_decision_id' => $inputs->firstWhere('canonical_sha_fact_id', $fact->id)?->getAttribute('source_decision_id') ?? (is_numeric(data_get($fact->getAttribute('lineage'), 'source_decision_id')) ? (int) data_get($fact->getAttribute('lineage'), 'source_decision_id') : null),
-                    'hc' => $this->dimensionCode($dimensions, 'HC', 'health_care_function'),
-                    'hp' => $this->dimensionCode($dimensions, 'HP', 'health_care_provider'),
-                    'hf' => $this->dimensionCode($dimensions, 'HF', 'health_financing_scheme'),
-                    'fs' => $this->dimensionCode($dimensions, 'FS', 'financing_source'),
+                    'source_decision_id' => $inputs->firstWhere('canonical_sha_fact_id', $fact->id)?->getAttribute('source_decision_id') ?? $sourceDecisions->get($fact->id)?->id,
                     'expenditure_type' => $factExpenditureType,
                     'value' => $value,
                     'unit' => $fact->unit,
@@ -150,12 +150,35 @@ class ShaAccountService
                     'coverage_status' => ShaCoverageStatus::tryFrom((string) $coverage) ?? ShaCoverageStatus::Complete,
                     'lineage' => $lineage,
                 ]);
+                $row->dimensions()->createMany($coordinates->map(fn (array $coordinate): array => [
+                    'icha_classification_id' => $coordinate['classification']->id,
+                    'icha_code_id' => $coordinate['code']->id,
+                ])->all());
             }
             $this->reconciliationService->run($account);
             $this->reconcile($account, $expectedTotal);
 
-            return $account->load(['rows', 'reconciliationChecks']);
+            return $account->load(['rows.dimensions.classification', 'rows.dimensions.code', 'reconciliationChecks']);
         });
+    }
+
+    private function sourceDecisionForFact(CanonicalShaFact $fact, AccountingRound $round): ?SourceDecision
+    {
+        $decisionId = data_get($fact->getAttribute('lineage'), 'source_decision_id');
+        if (! is_string($decisionId) || $decisionId === '') {
+            return null;
+        }
+
+        $decision = SourceDecision::query()
+            ->where('decision_id', $decisionId)
+            ->where('accounting_round_id', $round->id)
+            ->where('status', 'APPROVED')
+            ->first();
+        if ($decision === null) {
+            throw ValidationException::withMessages(['canonical_sha_fact_ids' => 'Every governed source decision must belong to the selected accounting round.']);
+        }
+
+        return $decision;
     }
 
     public function reconcile(ShaAccount $account, ?float $expectedValue = null): ShaReconciliationCheck
@@ -323,8 +346,43 @@ class ShaAccountService
         return ShaValueType::tryFrom((string) ($lineage['value_type'] ?? '')) ?? ShaValueType::Reported;
     }
 
-    private function dimensionCode(array $dimensions, string $shortCode, string $alias): ?string
+    /**
+     * @param  array<string, mixed>  $dimensions
+     */
+    private function resolveCoordinates(AccountingRound $round, array $dimensions, array $classificationVersions): Collection
     {
-        return $dimensions[$shortCode] ?? $dimensions[$alias] ?? null;
+        $aliases = [
+            'health_care_function' => 'HC',
+            'health_care_provider' => 'HP',
+            'health_financing_scheme' => 'HF',
+            'financing_source' => 'FS',
+        ];
+
+        $coordinates = collect($dimensions)
+            ->reject(fn (mixed $code, string $dimension): bool => $dimension === 'expenditure_type' || blank($code))
+            ->mapWithKeys(fn (mixed $code, string $dimension): array => [$aliases[$dimension] ?? strtoupper($dimension) => $code]);
+
+        return $coordinates->map(function (mixed $code, string $dimension) use ($round, $classificationVersions, $aliases): array {
+            $sourceDimension = array_search($dimension, $aliases, true);
+            $version = $classificationVersions[$dimension] ?? ($sourceDimension !== false ? ($classificationVersions[$sourceDimension] ?? null) : null);
+            if (! is_string($version) || $version === '') {
+                throw ValidationException::withMessages(['facts' => "The {$dimension} coordinate does not declare its target classification version."]);
+            }
+            $classification = $round->classifications->first(fn (IchaClassification $classification): bool => $classification->dimension === $dimension && $classification->version === $version);
+            if (! $classification instanceof IchaClassification) {
+                throw ValidationException::withMessages(['facts' => "The {$dimension} {$version} classification is not enabled for this accounting round."]);
+            }
+            $classificationCode = $classification->codes->firstWhere('code', (string) $code);
+            if ($classificationCode === null || ! $classificationCode->is_selectable) {
+                throw ValidationException::withMessages(['facts' => "The {$code} code is not valid for the round's {$classification->dimension} {$classification->version} classification."]);
+            }
+            $rawMaximumLevel = $classification->pivot->getAttribute('maximum_level');
+            $maximumLevel = is_numeric($rawMaximumLevel) ? (int) $rawMaximumLevel : null;
+            if ($maximumLevel !== null && $classificationCode->level > $maximumLevel) {
+                throw ValidationException::withMessages(['facts' => "The {$code} code exceeds the round's level {$maximumLevel} depth for {$classification->dimension}."]);
+            }
+
+            return ['classification' => $classification, 'code' => $classificationCode];
+        })->values();
     }
 }

@@ -8,13 +8,14 @@ use Database\Factories\ShaAccountRowFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ShaAccountRow extends Model
 {
     /** @use HasFactory<ShaAccountRowFactory> */
     use HasFactory;
 
-    protected $fillable = ['sha_account_id', 'canonical_sha_fact_id', 'source_decision_id', 'sha_balancing_adjustment_id', 'hc', 'hp', 'hf', 'fs', 'expenditure_type', 'value', 'unit', 'disease_code', 'disease_classification_version', 'value_type', 'coverage_status', 'lineage'];
+    protected $fillable = ['sha_account_id', 'canonical_sha_fact_id', 'source_decision_id', 'sha_balancing_adjustment_id', 'expenditure_type', 'value', 'unit', 'value_type', 'coverage_status', 'lineage'];
 
     protected static function booted(): void
     {
@@ -40,5 +41,30 @@ class ShaAccountRow extends Model
     public function sourceDecision(): BelongsTo
     {
         return $this->belongsTo(SourceDecision::class);
+    }
+
+    /** @return HasMany<ShaAccountRowDimension, $this> */
+    /** @return HasMany<ShaAccountRowDimension, $this> */
+    public function dimensions(): HasMany
+    {
+        return $this->hasMany(ShaAccountRowDimension::class);
+    }
+
+    public function coordinate(string $dimension): ?string
+    {
+        $coordinate = $this->relationLoaded('dimensions')
+            ? $this->dimensions->first(fn (ShaAccountRowDimension $coordinate): bool => $coordinate->classification->dimension === strtoupper($dimension))
+            : $this->dimensions()->whereHas('classification', fn ($query) => $query->where('dimension', strtoupper($dimension)))->with('code')->first();
+
+        return $coordinate?->code?->code;
+    }
+
+    public function coordinateVersion(string $dimension): ?string
+    {
+        $coordinate = $this->relationLoaded('dimensions')
+            ? $this->dimensions->first(fn (ShaAccountRowDimension $coordinate): bool => $coordinate->classification->dimension === strtoupper($dimension))
+            : $this->dimensions()->whereHas('classification', fn ($query) => $query->where('dimension', strtoupper($dimension)))->with('classification')->first();
+
+        return $coordinate?->classification?->version;
     }
 }

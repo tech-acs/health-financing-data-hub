@@ -7,6 +7,7 @@ use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaValueType;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DisclosureClearance;
+use App\Models\IchaClassification;
 use App\Models\PresentationModuleFeature;
 use App\Models\ReferenceInput;
 use App\Models\ReleasePackageItem;
@@ -38,18 +39,14 @@ function featuredMatrixPackage(array $manifest = []): StatisticalReleasePackage
         'sha_account_id' => $account->id,
         'derived_indicator_id' => null,
     ]);
-    ShaAccountRow::factory()->create([
+    ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.1', 'HP' => 'HP.1', 'HF' => 'HF.1', 'FS' => 'FS.1'])->create([
         'sha_account_id' => $account->id,
-        'hc' => 'HC.1',
-        'hp' => 'HP.1',
         'value' => 12.5,
         'value_type' => ShaValueType::Reported,
         'coverage_status' => ShaCoverageStatus::Complete,
     ]);
-    ShaAccountRow::factory()->create([
+    ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.1', 'HP' => 'HP.1', 'HF' => 'HF.1', 'FS' => 'FS.1'])->create([
         'sha_account_id' => $account->id,
-        'hc' => 'HC.1',
-        'hp' => 'HP.1',
         'value' => 7.5,
         'value_type' => ShaValueType::Estimated,
         'coverage_status' => ShaCoverageStatus::Complete,
@@ -97,16 +94,38 @@ test('matrix export uses the same unavailable result as the page', function () {
 
 test('standard matrix views aggregate the same released rows on each axis', function () {
     featuredMatrixPackage();
-    $rows = ShaAccountRow::query()->get();
-    $rows->each(fn (ShaAccountRow $row) => $row->update(['hf' => 'HF.1', 'fs' => 'FS.1']));
 
     $service = app(MatrixTableService::class);
 
     expect($service->grid(null, 'hp_hf')->cells['HP.1']['HF.1']['value'])->toBe('20.00')
         ->and($service->grid(null, 'hc_hf')->cells['HC.1']['HF.1']['value'])->toBe('20.00')
         ->and($service->grid(null, 'fs_hf')->cells['FS.1']['HF.1']['value'])->toBe('20.00')
-        ->and($service->grid(null, 'fs_hf')->rowLabel)->toBe('Scheme revenue')
-        ->and($service->grid(null, 'fs_hf')->columnLabel)->toBe('Health financing agent');
+        ->and($service->grid(null, 'fs_hf')->rowLabel)->toBe('Revenues of financing schemes')
+        ->and($service->grid(null, 'fs_hf')->columnLabel)->toBe('Health care financing schemes');
+});
+
+test('extended matrices aggregate normalized row coordinates', function () {
+    featuredMatrixPackage();
+    $row = ShaAccountRow::query()->firstOrFail();
+    $financingAgent = IchaClassification::query()->where('dimension', 'FA')->firstOrFail();
+
+    $row->dimensions()->create(['icha_classification_id' => $financingAgent->id, 'icha_code_id' => $financingAgent->codes()->where('code', 'FA.1')->firstOrFail()->id]);
+
+    $result = app(MatrixTableService::class)->grid(null, 'fa_hf');
+
+    expect($result->available)->toBeTrue()
+        ->and($result->cells['FA.1']['HF.1']['value'])->toBe('12.50')
+        ->and(collect($result->rows)->firstWhere('code', 'FA.1')['label'])->toBe('General government')
+        ->and($result->columnLabels['HF.1'])->toBe('Governmental schemes and compulsory contributory health financing schemes');
+});
+
+test('matrix axes derive from normalized released coordinates instead of a fixed catalogue', function () {
+    featuredMatrixPackage();
+
+    $service = app(MatrixTableService::class);
+
+    expect($service->availableAxes(null))->toHaveKeys(['hc', 'hp', 'hf', 'fs'])
+        ->and($service->grid(null, 'hf_hc')->cells['HF.1']['HC.1']['value'])->toBe('20.00');
 });
 
 test('matrix view configuration persists administrator choices', function () {
@@ -134,7 +153,7 @@ test('matrix preserves null coordinate breakdowns and audits them as null rows',
     $package = featuredMatrixPackage();
     $administrator = User::factory()->administrator()->create();
     $accountId = $package->items()->where('output_type', 'sha_account')->value('sha_account_id');
-    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'hc' => null, 'hp' => 'HP.2', 'value' => 3.25]);
+    ShaAccountRow::factory()->withCoordinates(['HP' => 'HP.2'])->create(['sha_account_id' => $accountId, 'value' => 3.25]);
 
     $service = app(MatrixTableService::class);
     $grid = $service->grid($administrator);
@@ -257,14 +276,14 @@ test('matrix export is an Excel workbook with governed metadata', function () {
     expect($response->headers->get('content-type'))->toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         ->and($response->headers->get('content-disposition'))->toContain('.xlsx')
         ->and(array_values($rows[1])[0])->toBe('METADATA')
-        ->and(array_values($rows[1])[1])->toContain('Matrix: Health care function by Health care provider')
+        ->and(array_values($rows[1])[1])->toContain('Matrix: Health care functions by Health care providers')
         ->and(array_values($rows[2])[4])->toBe('20.00');
 });
 
 test('matrix generates usable parent totals when column classifications are hierarchical', function () {
     $package = featuredMatrixPackage();
     $accountId = $package->items()->where('output_type', 'sha_account')->value('sha_account_id');
-    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'hc' => 'HC.1', 'hp' => 'HP.1.1', 'value' => 4]);
+    ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.1', 'HP' => 'HP.1.1'])->create(['sha_account_id' => $accountId, 'value' => 4]);
 
     $grid = app(MatrixTableService::class)->grid(null);
 

@@ -19,7 +19,7 @@ class SourceMappingRule extends Model
     use HasInstanceScope;
 
     protected $fillable = [
-        'rule_id', 'data_source_id', 'country_code', 'source_system', 'source_code', 'source_label', 'icha_dimensions', 'expenditure_type', 'split_ratio', 'split_basis',
+        'rule_id', 'data_source_id', 'country_code', 'source_system', 'source_code', 'source_label', 'source_classification', 'source_classification_version', 'icha_dimensions', 'icha_classification_versions', 'expenditure_type', 'split_ratio', 'split_basis',
         'status', 'version', 'created_by_user_id', 'approved_by_user_id', 'effective_from', 'effective_until', 'retired_at',
     ];
 
@@ -28,6 +28,7 @@ class SourceMappingRule extends Model
         return [
             'status' => SourceMappingRuleStatus::class,
             'icha_dimensions' => 'array',
+            'icha_classification_versions' => 'array',
             'expenditure_type' => ExpenditureType::class,
             'split_ratio' => 'decimal:8',
             'effective_from' => 'datetime',

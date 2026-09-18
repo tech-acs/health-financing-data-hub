@@ -25,6 +25,7 @@ return new class extends Migration
             $table->decimal('value', 24, 8);
             $table->string('unit', 100);
             $table->json('icha_dimensions');
+            $table->json('icha_classification_versions');
             $table->string('expenditure_type', 20)->nullable();
             $table->decimal('split_ratio', 12, 8);
             $table->text('split_basis')->nullable();

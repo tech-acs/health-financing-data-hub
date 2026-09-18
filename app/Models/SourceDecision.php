@@ -45,6 +45,7 @@ class SourceDecision extends Model
         ];
     }
 
+    /** @return HasMany<SourceDecisionCandidate, $this> */
     public function candidates(): HasMany
     {
         return $this->hasMany(SourceDecisionCandidate::class);

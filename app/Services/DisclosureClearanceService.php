@@ -9,6 +9,7 @@ use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccount;
+use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
@@ -20,7 +21,6 @@ class DisclosureClearanceService
 {
     private const ASSESSMENTS = ['re_identification', 'small_cell', 'geography', 'uniqueness', 'sensitive_group', 'differencing', 'package_combination', 'audience', 'source_terms'];
 
-    /** @return Collection<int, array{output_type: string, output_id: int, artifact_type: string, artifact_id: int, code: string, version: string, period: string, geography: string, package_id: ?int, package_version: ?string}> */
     public function reviewableOutputs(): Collection
     {
         $shaAccounts = ReleasePackageItem::query()
@@ -36,19 +36,25 @@ class DisclosureClearanceService
                 ->where('country_code', config('health_financing.instance.country_code'))
                 ->where('status', ShaAccountStatus::Approved))
             ->get()
-            ->filter(fn (ReleasePackageItem $item): bool => $item->shaAccount instanceof ShaAccount)
-            ->map(fn (ReleasePackageItem $item): array => [
-                'output_type' => 'sha_account',
-                'output_id' => $item->sha_account_id,
-                'artifact_type' => 'sha_account',
-                'artifact_id' => $item->sha_account_id,
-                'code' => $item->shaAccount->account_id,
-                'version' => $item->shaAccount->version,
-                'period' => $item->shaAccount->period,
-                'geography' => $item->shaAccount->geography,
-                'package_id' => $item->statistical_release_package_id,
-                'package_version' => $item->package?->version,
-            ]);
+            ->flatMap(function (ReleasePackageItem $item): array {
+                $account = $item->shaAccount;
+                if (! $account instanceof ShaAccount) {
+                    return [];
+                }
+
+                return [[
+                    'output_type' => 'sha_account',
+                    'output_id' => $account->id,
+                    'artifact_type' => 'sha_account',
+                    'artifact_id' => $account->id,
+                    'code' => (string) $account->getAttribute('account_id'),
+                    'version' => (string) $account->getAttribute('version'),
+                    'period' => (string) $account->getAttribute('period'),
+                    'geography' => (string) $account->getAttribute('geography'),
+                    'package_id' => $item->statistical_release_package_id,
+                    'package_version' => $item->package instanceof StatisticalReleasePackage ? (string) $item->package->getAttribute('version') : null,
+                ]];
+            });
 
         $indicators = DerivedIndicator::query()
             ->where('country_code', config('health_financing.instance.country_code'))
@@ -69,7 +75,7 @@ class DisclosureClearanceService
                 'package_version' => null,
             ]);
 
-        return $shaAccounts->concat($indicators)->values();
+        return collect($shaAccounts->all())->concat($indicators)->values();
     }
 
     /** @param array<string, mixed> $attributes */

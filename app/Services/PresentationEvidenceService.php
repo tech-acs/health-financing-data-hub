@@ -158,9 +158,6 @@ class PresentationEvidenceService
         $reasons = [];
         foreach ($packages as $package) {
             foreach ($package->items as $item) {
-                if (! $item instanceof ReleasePackageItem) {
-                    continue;
-                }
                 if (! $this->moduleSupportsOutput($moduleValue, $item->output_type)) {
                     $reasons[] = 'This output is incompatible with the selected presentation module.';
 
@@ -190,7 +187,7 @@ class PresentationEvidenceService
 
         $safePackages = $packages->map(function (StatisticalReleasePackage $package) use ($items): StatisticalReleasePackage {
             $safePackage = clone $package;
-            $safePackage->setRelation('items', $package->items->filter(fn ($item): bool => $item instanceof ReleasePackageItem && in_array($item, $items, true))->values());
+            $safePackage->setRelation('items', $package->items->filter(fn (ReleasePackageItem $item): bool => in_array($item, $items, true))->values());
 
             return $safePackage;
         })->all();

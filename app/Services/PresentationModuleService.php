@@ -16,7 +16,11 @@ class PresentationModuleService
     /** @return array<string, bool> */
     public function matrixViews(): array
     {
-        return array_replace(['hc_hp' => true, 'hp_hf' => true, 'hc_hf' => true, 'fs_hf' => true], $this->setting(PresentationModule::MatrixTables)->matrix_views ?? []);
+        return array_replace([
+            'hc_hp' => true, 'hp_hf' => true, 'hc_hf' => true, 'fs_hf' => true,
+            'fa_hf' => true, 'fp_hp' => true, 'age_hc' => true, 'sex_hc' => true,
+            'ses_hc' => true, 'dis_hc' => true, 'hk_hp' => true,
+        ], $this->setting(PresentationModule::MatrixTables)->matrix_views ?? []);
     }
 
     /** @return array<string, array{label: string, description: string, route: string, permission: string}> */
@@ -144,6 +148,8 @@ class PresentationModuleService
     /** @param array<string, mixed> $views @return array<string, bool> */
     private function normalizeMatrixViews(array $views): array
     {
-        return collect(['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf'])->mapWithKeys(fn (string $view): array => [$view => (bool) ($views[$view] ?? false)])->all();
+        return collect(['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf', 'fa_hf', 'fp_hp', 'age_hc', 'sex_hc', 'ses_hc', 'dis_hc', 'hk_hp'])
+            ->mapWithKeys(fn (string $view): array => [$view => (bool) ($views[$view] ?? false)])
+            ->all();
     }
 }

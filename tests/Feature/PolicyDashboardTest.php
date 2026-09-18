@@ -30,7 +30,7 @@ function policyDashboardFixture(): array
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'derived_indicator', 'derived_indicator_id' => $indicator->id, 'sha_account_id' => null]);
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'derived_indicator_id' => null]);
     foreach (['CURRENT' => 80, 'CAPITAL' => 20] as $type => $value) {
-        ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'fs' => 'FS.1', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1', 'expenditure_type' => $type, 'value' => $value]);
+        ShaAccountRow::factory()->withCoordinates(['FS' => 'FS.1', 'HF' => 'HF.1', 'HP' => 'HP.1', 'HC' => 'HC.1'])->create(['sha_account_id' => $account->id, 'expenditure_type' => $type, 'value' => $value]);
     }
     PresentationModuleFeature::factory()->create(['module' => PresentationModule::ExecutivePolicyDashboard, 'statistical_release_package_id' => $package->id]);
     DisclosureClearance::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'output_id' => $account->id, 'audience' => 'public', 'decision' => 'CLEARED']);
@@ -66,7 +66,7 @@ test('the policy dashboard falls back to a release reference period', function (
 
 test('the policy flow exposes exact paths, shares, release identity, and incomplete rows', function () {
     [$administrator, $package] = policyDashboardFixture();
-    ShaAccountRow::factory()->create(['sha_account_id' => ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id'), 'fs' => null, 'hf' => 'HF.2', 'hp' => 'HP.2', 'hc' => 'HC.2', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+    ShaAccountRow::factory()->withCoordinates(['HF' => 'HF.2', 'HP' => 'HP.2', 'HC' => 'HC.2'])->create(['sha_account_id' => ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id'), 'expenditure_type' => 'CURRENT', 'value' => 40]);
 
     $result = app(PolicyDashboardService::class)->flow($administrator, 'FS.1');
 
@@ -82,7 +82,7 @@ test('the policy flow exposes exact paths, shares, release identity, and incompl
 test('focused policy flow shares use the focused denominator', function () {
     [$administrator] = policyDashboardFixture();
     $accountId = ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id');
-    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'fs' => 'FS.2', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+    ShaAccountRow::factory()->withCoordinates(['FS' => 'FS.2', 'HF' => 'HF.1', 'HP' => 'HP.1', 'HC' => 'HC.1'])->create(['sha_account_id' => $accountId, 'expenditure_type' => 'CURRENT', 'value' => 40]);
 
     $result = app(PolicyDashboardService::class)->flow($administrator, 'FS.1');
 
@@ -92,7 +92,7 @@ test('focused policy flow shares use the focused denominator', function () {
 test('policy flow rounds fractional shares instead of failing', function () {
     [$administrator] = policyDashboardFixture();
     $accountId = ReleasePackageItem::query()->where('output_type', 'sha_account')->value('sha_account_id');
-    ShaAccountRow::factory()->create(['sha_account_id' => $accountId, 'fs' => 'FS.2', 'hf' => 'HF.1', 'hp' => 'HP.1', 'hc' => 'HC.1', 'expenditure_type' => 'CURRENT', 'value' => 40]);
+    ShaAccountRow::factory()->withCoordinates(['FS' => 'FS.2', 'HF' => 'HF.1', 'HP' => 'HP.1', 'HC' => 'HC.1'])->create(['sha_account_id' => $accountId, 'expenditure_type' => 'CURRENT', 'value' => 40]);
 
     $result = app(PolicyDashboardService::class)->flow($administrator);
 

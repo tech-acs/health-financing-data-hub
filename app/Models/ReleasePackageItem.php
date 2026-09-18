@@ -25,11 +25,13 @@ class ReleasePackageItem extends Model
         return ['lineage' => 'array'];
     }
 
+    /** @return BelongsTo<StatisticalReleasePackage, $this> */
     public function package(): BelongsTo
     {
         return $this->belongsTo(StatisticalReleasePackage::class, 'statistical_release_package_id');
     }
 
+    /** @return BelongsTo<ShaAccount, $this> */
     public function shaAccount(): BelongsTo
     {
         return $this->belongsTo(ShaAccount::class);

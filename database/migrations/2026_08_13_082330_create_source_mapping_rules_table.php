@@ -19,7 +19,10 @@ return new class extends Migration
             $table->string('source_system', 255);
             $table->string('source_code', 255)->nullable();
             $table->string('source_label', 255);
+            $table->string('source_classification', 100)->nullable();
+            $table->string('source_classification_version', 100)->nullable();
             $table->json('icha_dimensions');
+            $table->json('icha_classification_versions');
             $table->string('expenditure_type', 20)->nullable();
             $table->decimal('split_ratio', 12, 8)->default(1);
             $table->text('split_basis')->nullable();

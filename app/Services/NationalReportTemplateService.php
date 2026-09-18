@@ -16,7 +16,7 @@ class NationalReportTemplateService
 
     private const ALLOWED_QUERIES = ['dashboard.kpi', 'matrix.hc_hp'];
 
-    private const ALLOWED_ANNEX_MATRICES = ['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf'];
+    private const ALLOWED_ANNEX_MATRICES = ['hc_hp', 'hp_hf', 'hc_hf', 'fs_hf', 'fa_hf', 'fp_hp', 'age_hc', 'sex_hc', 'ses_hc', 'dis_hc', 'hk_hp'];
 
     private const ALLOWED_ANNEX_VALUATIONS = ['local', 'usd', 'che_percent', 'gdp_percent'];
 

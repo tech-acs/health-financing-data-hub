@@ -18,8 +18,10 @@ it('renders the cross-walk page SFC for an authorized reviewer', function () {
 
 it('mounts a cross-walk submenu route as the page SFC', function () {
     $reviewer = User::factory()->administrator()->create();
+    $round = testActiveAccountingRound($reviewer, 'Cross-walk route round');
 
     $this->actingAs($reviewer)
+        ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get(route('workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-history', 'tab' => 'unmapped']))
         ->assertSuccessful()
         ->assertSee('Mapping history')

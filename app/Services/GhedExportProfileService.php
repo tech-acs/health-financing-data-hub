@@ -90,7 +90,10 @@ class GhedExportProfileService
             }
             if (($mapping['source'] ?? null) !== 'TOTAL' && ! is_string($mapping['source_code'] ?? null)) {
                 $errors[] = "Mapping $target must identify a released SHA dimension code.";
-            } elseif (($mapping['source'] ?? null) !== 'TOTAL' && ! ShaAccountRow::query()->whereIn('sha_account_id', $accountIds)->where(strtolower((string) $mapping['source']), (string) $mapping['source_code'])->exists()) {
+            } elseif (($mapping['source'] ?? null) !== 'TOTAL' && ! ShaAccountRow::query()->whereIn('sha_account_id', $accountIds)->whereHas('dimensions', function ($query) use ($mapping): void {
+                $query->whereHas('classification', fn ($classificationQuery) => $classificationQuery->where('dimension', (string) $mapping['source']))
+                    ->whereHas('code', fn ($codeQuery) => $codeQuery->where('code', (string) $mapping['source_code']));
+            })->exists()) {
                 $errors[] = "Mapping $target does not resolve to a dimension in the selected release.";
             }
             if (! in_array($mapping['unit'] ?? null, self::ALLOWED_UNITS, true)) {

@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Contracts\SimulatorRunner;
+use App\Http\Middleware\RequireActiveAccountingRound;
 use App\Models\User;
 use App\Services\UnavailableSimulatorRunner;
 use Illuminate\Auth\Events\Login;
@@ -11,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -27,6 +29,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Livewire::addPersistentMiddleware([RequireActiveAccountingRound::class]);
+
         RateLimiter::for('indicator-api', fn (Request $request): Limit => Limit::perMinute(60)->by($request->user()?->getAuthIdentifier() ?? $request->ip()));
 
         Event::listen(Login::class, function (Login $event): void {

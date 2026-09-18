@@ -5,6 +5,7 @@ use App\Http\Controllers\InstallationController;
 use App\Http\Middleware\EnsureCountryScope;
 use App\Http\Middleware\EnsureInstanceConfigured;
 use App\Http\Middleware\PersistAccountingRound;
+use App\Http\Middleware\RequireActiveAccountingRound;
 use App\Models\DataSource;
 use App\Models\DisclosureClearance;
 use App\Models\DomainConcept;
@@ -91,14 +92,17 @@ Route::middleware([
         ->name('workspace.sources.create');
 
     Route::livewire('/workspace/sources/decisions', 'pages::data-ingestion.sources.decisions.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('viewAny', SourceDecision::class)
         ->name('workspace.sources.decisions');
 
     Route::livewire('/workspace/sources/decisions/create', 'pages::data-ingestion.sources.decisions.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('create', SourceDecision::class)
         ->name('workspace.sources.decisions.create');
 
     Route::livewire('/workspace/sources/cross-walks', 'pages::data-ingestion.cross-walks.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('viewAny', SourceMappingRule::class)
         ->name('workspace.sources.crosswalks');
 
@@ -106,12 +110,23 @@ Route::middleware([
         ->can('create', SourceMappingRule::class)
         ->name('workspace.sources.crosswalks.create');
 
+    Route::livewire('/workspace/sources/cross-walks/mapping-workspace', 'pages::data-ingestion.cross-walks.index')
+        ->defaults('crosswalkView', 'mapping-workspace')
+        ->middleware(RequireActiveAccountingRound::class)
+        ->can('viewAny', SourceMappingRule::class);
+
+    Route::livewire('/workspace/sources/cross-walks/mapping-history', 'pages::data-ingestion.cross-walks.index')
+        ->defaults('crosswalkView', 'mapping-history')
+        ->middleware(RequireActiveAccountingRound::class)
+        ->can('viewAny', SourceMappingRule::class);
+
     Route::livewire('/workspace/sources/cross-walks/{crosswalkView}', 'pages::data-ingestion.cross-walks.index')
         ->where('crosswalkView', 'mapping-workspace|rules|mapping-history')
         ->can('viewAny', SourceMappingRule::class)
         ->name('workspace.sources.crosswalks.view');
 
     Route::livewire('/workspace/statistical-accounts', 'pages::health-accounts.accounts.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('viewAny', ShaAccount::class)
         ->name('workspace.sha.accounts');
 
@@ -120,10 +135,12 @@ Route::middleware([
         ->name('workspace.sha.rounds');
 
     Route::livewire('/workspace/statistical-accounts/create', 'pages::health-accounts.accounts.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('create', ShaAccount::class)
         ->name('workspace.sha.accounts.create');
 
     Route::livewire('/workspace/statistical-accounts/{shaView}', 'pages::health-accounts.accounts.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->where('shaView', 'sha-accounts|account-releases|reconciliation-checks|balancing-adjustments')
         ->can('viewAny', ShaAccount::class)
         ->name('workspace.sha.accounts.view');
@@ -140,24 +157,33 @@ Route::middleware([
         ->can('registerReferenceInput', IndicatorContract::class)
         ->name('workspace.analytics.indicators.references.create');
 
+    Route::livewire('/workspace/indicators/derived-results', 'pages::analytics.indicators.contracts.index')
+        ->defaults('indicatorView', 'derived-results')
+        ->middleware(RequireActiveAccountingRound::class)
+        ->can('viewAny', IndicatorContract::class);
+
     Route::livewire('/workspace/indicators/{indicatorView}', 'pages::analytics.indicators.contracts.index')
         ->where('indicatorView', 'catalogue|contracts|reference-inputs|review-queue|approved-contracts|domain-gaps|derived-results')
         ->can('viewAny', IndicatorContract::class)
         ->name('workspace.analytics.indicators.view');
 
     Route::livewire('/workspace/releases', 'pages::analytics.releases.packages.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('viewAny', StatisticalReleasePackage::class)
         ->name('workspace.releases.index');
 
     Route::livewire('/workspace/releases/create', 'pages::analytics.releases.packages.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('create', StatisticalReleasePackage::class)
         ->name('workspace.releases.create');
 
     Route::livewire('/workspace/releases/{package}/outputs', 'pages::analytics.releases.outputs.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->can('viewAny', StatisticalReleasePackage::class)
         ->name('workspace.release-outputs.package');
 
     Route::livewire('/workspace/releases/{releaseView}', 'pages::analytics.releases.packages.index')
+        ->middleware(RequireActiveAccountingRound::class)
         ->where('releaseView', 'catalogue|draft-packages|review-queue|current-package|release-manifests')
         ->can('viewAny', StatisticalReleasePackage::class)
         ->name('workspace.releases.view');

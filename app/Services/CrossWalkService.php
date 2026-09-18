@@ -8,10 +8,12 @@ use App\Enums\ExpenditureType;
 use App\Enums\SourceMappingRuleStatus;
 use App\Enums\SourceRowExclusionStatus;
 use App\Enums\SourceRowStatus;
+use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
 use App\Models\IchaClassification;
+use App\Models\ReportingPeriod;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\SourceRow;
@@ -38,32 +40,37 @@ class CrossWalkService
             'data_source_id' => ['required', 'integer', 'exists:data_sources,id'],
             'source_code' => ['nullable', 'string', 'max:255'],
             'source_label' => ['required', 'string', 'max:255'],
+            'source_classification' => ['nullable', 'string', 'max:100'],
+            'source_classification_version' => ['nullable', 'string', 'max:100'],
             'icha_dimensions' => ['required', 'array', 'min:1'],
+            'icha_classification_versions' => ['required', 'array', 'min:1'],
             'expenditure_type' => ['required', Rule::enum(ExpenditureType::class)],
             'split_ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
             'split_basis' => ['nullable', 'string', 'max:2000'],
             'effective_from' => ['nullable', 'date'],
             'effective_until' => ['nullable', 'date', 'after:effective_from'],
-            'data_period' => ['nullable', 'string', 'regex:/^\d{4}(?:[\/-]\d{2,4})?$/'],
+            'data_period' => ['nullable', 'string', 'max:50'],
         ])->validate();
 
         $dataPeriod = $validated['data_period'] ?? null;
         unset($validated['data_period']);
 
         if (filled($dataPeriod)) {
-            $periodYear = substr((string) $dataPeriod, 0, 4);
-            $periodStart = CarbonImmutable::createFromFormat('Y-m-d', $periodYear.'-01-01')->startOfDay();
-            $periodEnd = $periodStart->endOfYear();
+            [$periodStart, $periodEnd] = $this->periodBounds((string) $dataPeriod);
             $effectiveFrom = filled($validated['effective_from'] ?? null) ? CarbonImmutable::parse($validated['effective_from']) : null;
             $effectiveUntil = filled($validated['effective_until'] ?? null) ? CarbonImmutable::parse($validated['effective_until']) : null;
 
-            if (($effectiveFrom !== null && $effectiveFrom->isAfter($periodEnd)) || ($effectiveUntil !== null && $effectiveUntil->isBefore($periodStart))) {
+            if (($effectiveFrom !== null && $effectiveFrom->isAfter($periodStart)) || ($effectiveUntil !== null && $effectiveUntil->isBefore($periodEnd))) {
                 throw ValidationException::withMessages([
                     'effectiveFrom' => 'The mapping effective dates do not cover dataset period '.$dataPeriod.'. Leave the dates blank or choose a range that includes the dataset period.',
                 ]);
             }
         }
-        $validated['icha_dimensions'] = $this->validatedIchaDimensions($validated['icha_dimensions']);
+        [$validated['icha_dimensions'], $validated['icha_classification_versions']] = $this->validatedIchaTargets(
+            $validated['icha_dimensions'],
+            $validated['icha_classification_versions'],
+        );
+        $this->validateSourceClassification($validated);
         unset($validated['icha_dimensions']['expenditure_type']);
         $dataSource = DataSource::query()->findOrFail($validated['data_source_id']);
         if ($dataSource->country_code !== config('health_financing.instance.country_code') || $dataSource->status !== 'ACTIVE' || $dataSource->code !== strtoupper($validated['source_system'])) {
@@ -95,6 +102,9 @@ class CrossWalkService
 
         $validated = validator($attributes, [
             'icha_dimensions' => ['required', 'array', 'min:1'],
+            'icha_classification_versions' => ['required', 'array', 'min:1'],
+            'source_classification' => ['nullable', 'string', 'max:100'],
+            'source_classification_version' => ['nullable', 'string', 'max:100'],
             'expenditure_type' => ['required', Rule::enum(ExpenditureType::class)],
             'split_ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
             'split_basis' => ['nullable', 'string', 'max:2000'],
@@ -102,7 +112,11 @@ class CrossWalkService
             'effective_until' => ['nullable', 'date', 'after:effective_from'],
         ])->validate();
 
-        $validated['icha_dimensions'] = $this->validatedIchaDimensions($validated['icha_dimensions']);
+        [$validated['icha_dimensions'], $validated['icha_classification_versions']] = $this->validatedIchaTargets(
+            $validated['icha_dimensions'],
+            $validated['icha_classification_versions'],
+        );
+        $this->validateSourceClassification($validated);
 
         $rule->update($validated);
 
@@ -111,42 +125,43 @@ class CrossWalkService
 
     /**
      * @param  array<string, string>  $dimensions
-     * @return array<string, string>
+     * @return array{0: array<string, string>, 1: array<string, string>}
      */
-    private function validatedIchaDimensions(array $dimensions): array
+    private function validatedIchaTargets(array $dimensions, array $versions): array
     {
-        $aliases = ['health_care_function' => 'HC', 'health_care_provider' => 'HP', 'financing_scheme' => 'HF', 'source_of_funding' => 'FS'];
-        $legacyCodes = ['medicines' => 'HC.5.1', 'outpatient' => 'HC.1.3'];
-        $validated = [];
+        $validatedDimensions = [];
+        $validatedVersions = [];
 
         foreach ($dimensions as $dimension => $code) {
-            if ($dimension === 'expenditure_type') {
-                $validated[$dimension] = (string) $code;
-
+            if (! filled($code)) {
                 continue;
             }
-            $dimension = $aliases[$dimension] ?? strtoupper((string) $dimension);
-            if (! in_array($dimension, ['HC', 'HP', 'HF', 'FS'], true)) {
-                throw ValidationException::withMessages(['icha_dimensions' => 'ICHA dimensions must use HC, HP, HF, or FS.']);
+            $dimension = strtoupper((string) $dimension);
+            $version = $versions[$dimension] ?? null;
+            if (! filled($version)) {
+                throw ValidationException::withMessages(["icha_classification_versions.{$dimension}" => "Select the target {$dimension} classification version."]);
             }
-            $code = $legacyCodes[$code] ?? $code;
 
             $classification = IchaClassification::query()
                 ->where('dimension', $dimension)
-                ->where('version', 'SHA-2011')
+                ->where('version', $version)
+                ->where('verification_status', 'VERIFIED')
                 ->with(['codes' => fn ($query) => $query->where('code', $code)->where('is_selectable', true)])
+                ->whereHas('codes', fn ($query) => $query->where('code', $code)->where('is_selectable', true))
                 ->first();
             if ($classification === null || $classification->codes->isEmpty()) {
-                throw ValidationException::withMessages(["icha_dimensions.{$dimension}" => "The ICHA {$dimension} code is not in the SHA-2011 reference list."]);
-            }
-            if (! $classification->isVerified()) {
-                throw ValidationException::withMessages(["icha_dimensions.{$dimension}" => "The selected ICHA {$dimension} classification is not verified."]);
+                throw ValidationException::withMessages(["icha_dimensions.{$dimension}" => "The {$dimension} code is not in a verified classification reference list."]);
             }
 
-            $validated[$dimension] = (string) $code;
+            $validatedDimensions[$dimension] = (string) $code;
+            $validatedVersions[$dimension] = $classification->version;
         }
 
-        return $validated;
+        if ($validatedDimensions === []) {
+            throw ValidationException::withMessages(['icha_dimensions' => 'Select at least one verified health-account classification code.']);
+        }
+
+        return [$validatedDimensions, $validatedVersions];
     }
 
     public function approveRule(SourceMappingRule $rule, User $reviewer): SourceMappingRule
@@ -237,7 +252,7 @@ class CrossWalkService
     /**
      * @return array{facts_created: int, rows_mapped: int, rows_skipped: int, errors: array<int, array{source_row_id: int, source_label: string, reason: string}>}
      */
-    public function transformDataset(StagedSource $source, User $reviewer): array
+    public function transformDataset(StagedSource $source, User $reviewer, AccountingRound $round): array
     {
         Gate::forUser($reviewer)->authorize('viewAny', SourceMappingRule::class);
 
@@ -272,7 +287,7 @@ class CrossWalkService
             $rowFacts = 0;
             foreach ($rules as $rule) {
                 try {
-                    $fact = $this->mapRow($row->refresh(), $rule, $reviewer);
+                    $fact = $this->mapRow($row->refresh(), $rule, $reviewer, $round);
                     if ($fact !== null) {
                         $rowFacts++;
                         $factsCreated++;
@@ -311,7 +326,7 @@ class CrossWalkService
         ];
     }
 
-    public function mapRow(SourceRow $row, SourceMappingRule $rule, User $reviewer): ?CanonicalShaFact
+    public function mapRow(SourceRow $row, SourceMappingRule $rule, User $reviewer, AccountingRound $round): ?CanonicalShaFact
     {
         Gate::forUser($reviewer)->authorize('update', $rule);
         if ($rule->getRawOriginal('status') !== SourceMappingRuleStatus::Approved->value) {
@@ -321,14 +336,17 @@ class CrossWalkService
         if ($row->country_code !== config('health_financing.instance.country_code') || $source->country_code !== $row->country_code || $rule->country_code !== $row->country_code) {
             throw new AuthorizationException('Cross-walk records must share the Ethiopia country scope.');
         }
+        if ($round->country_code !== $row->country_code || $round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $row->period)->exists()) {
+            throw ValidationException::withMessages(['round' => 'The source row must belong to the active accounting round country and reporting period.']);
+        }
         $this->grantService->authorizeForTransformation($reviewer, [
             'grant_id' => $source->source_authorization_grant_id,
             'concept' => $row->concept,
             'period' => $row->period,
             'geography' => $row->geography,
         ]);
-        $periodDate = CarbonImmutable::createFromFormat('Y', substr($row->period, 0, 4))->startOfYear();
-        if (($rule->effective_from !== null && $periodDate->isBefore($rule->effective_from)) || ($rule->effective_until !== null && $periodDate->isAfter($rule->effective_until))) {
+        [$periodStart, $periodEnd] = $this->periodBounds($row->period);
+        if (($rule->effective_from !== null && $periodStart->isBefore($rule->effective_from)) || ($rule->effective_until !== null && $periodEnd->isAfter($rule->effective_until))) {
             $row->update(['status' => SourceRowStatus::Review, 'unmatched_reason' => 'The mapping rule is outside its effective period.']);
 
             return null;
@@ -348,6 +366,7 @@ class CrossWalkService
         $decision = SourceDecision::query()
             ->approved()
             ->where('selected_staged_source_id', $source->id)
+            ->where('accounting_round_id', $round->id)
             ->where('concept', $row->concept)
             ->where('period', $row->period)
             ->where('geography', $row->geography)
@@ -390,6 +409,7 @@ class CrossWalkService
                 'value' => (float) $lockedRow->value * $splitRatio,
                 'unit' => $lockedRow->unit,
                 'icha_dimensions' => $lockedRule->icha_dimensions,
+                'icha_classification_versions' => $lockedRule->icha_classification_versions,
                 'expenditure_type' => $lockedRule->expenditure_type,
                 'split_ratio' => $splitRatio,
                 'split_basis' => $lockedRule->split_basis,
@@ -399,6 +419,9 @@ class CrossWalkService
                     'source_checksum' => $source->checksum,
                     'mapping_rule_id' => $lockedRule->rule_id,
                     'mapping_rule_version' => $lockedRule->version,
+                    'source_classification' => $lockedRule->source_classification,
+                    'source_classification_version' => $lockedRule->source_classification_version,
+                    'icha_classification_versions' => $lockedRule->icha_classification_versions,
                     'source_decision_id' => $decision->decision_id,
                     'split_ratio' => $splitRatio,
                 ],
@@ -407,6 +430,34 @@ class CrossWalkService
 
             return $fact;
         });
+    }
+
+    /** @return array{0: CarbonImmutable, 1: CarbonImmutable} */
+    private function periodBounds(string $period): array
+    {
+        $reportingPeriod = ReportingPeriod::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('label', $period)
+            ->first();
+        if ($reportingPeriod !== null) {
+            return [CarbonImmutable::parse($reportingPeriod->starts_on)->startOfDay(), CarbonImmutable::parse($reportingPeriod->ends_on)->endOfDay()];
+        }
+
+        if (preg_match('/^(\d{4})/', $period, $matches) !== 1) {
+            throw ValidationException::withMessages(['data_period' => 'The data period must match a reporting-period catalogue entry or begin with a four-digit calendar year.']);
+        }
+
+        $periodStart = CarbonImmutable::createFromFormat('Y-m-d', $matches[1].'-01-01')->startOfDay();
+
+        return [$periodStart, $periodStart->endOfYear()];
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function validateSourceClassification(array $attributes): void
+    {
+        if (array_key_exists('DIS', $attributes['icha_dimensions']) && (! filled($attributes['source_classification'] ?? null) || ! filled($attributes['source_classification_version'] ?? null))) {
+            throw ValidationException::withMessages(['source_classification' => 'Disease mappings must identify the source classification and version.']);
+        }
     }
 
     private function ruleCoversPeriod(SourceMappingRule $rule, string $period): bool

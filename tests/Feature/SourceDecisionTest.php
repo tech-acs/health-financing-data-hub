@@ -2,16 +2,46 @@
 
 use App\Enums\SourceDecisionCandidateClassification;
 use App\Enums\SourceDecisionStatus;
+use App\Models\AccountingRound;
+use App\Models\ReportingPeriod;
 use App\Models\RoleAssignment;
 use App\Models\SourceDecision;
 use App\Models\SourceDecisionCandidate;
 use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\User;
+use App\Services\AccountingRoundService;
 use App\Services\SourceDecisionService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+
+beforeEach(function () {
+    $creator = User::factory()->administrator()->create();
+    $period = ReportingPeriod::query()->firstOrCreate(
+        ['country_code' => config('health_financing.instance.country_code'), 'label' => '2024'],
+        [
+            'period_id' => (string) str()->uuid(),
+            'period_type' => 'calendar_year',
+            'starts_on' => '2024-01-01',
+            'ends_on' => '2024-12-31',
+            'is_active' => true,
+        ],
+    );
+    $service = app(AccountingRoundService::class);
+    $round = $service->create($creator, [
+        'name' => 'Source decision test round',
+        'purpose' => 'Exercise source-of-record decisions.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+    ], [$period->id]);
+    $round = $service->activate($creator, $round);
+
+    $this->withSession(['health_financing.accounting_round_id' => $round->id]);
+});
 
 function sourceDecisionCandidates(): array
 {
@@ -23,6 +53,7 @@ function sourceDecisionCandidates(): array
 function sourceDecisionAttributes(array $candidateIds): array
 {
     return [
+        'accounting_round_id' => AccountingRound::query()->where('status', 'OPEN')->firstOrFail()->id,
         'scope_source_row_id' => SourceRow::query()->where('staged_source_id', $candidateIds[0])->value('id'),
         'staged_source_ids' => $candidateIds,
         'assessments' => collect($candidateIds)->mapWithKeys(fn (int $candidateId, int $index): array => [
@@ -251,6 +282,7 @@ test('decision register renders candidate currency at configured display precisi
 test('source decision queue filters and paginates through URL state', function () {
     $reviewer = User::factory()->administrator()->create();
     SourceDecision::factory()->count(16)->create([
+        'accounting_round_id' => AccountingRound::query()->where('name', 'Source decision test round')->firstOrFail()->id,
         'status' => SourceDecisionStatus::Draft,
         'concept' => 'queue-filter',
     ]);
@@ -261,4 +293,15 @@ test('source decision queue filters and paginates through URL state', function (
         ->assertSet('search', 'queue-filter')
         ->assertSet('statusFilter', 'DRAFT')
         ->assertSee('Page 1 of 2');
+});
+
+test('decision actions reject records from another active round', function () {
+    $reviewer = User::factory()->administrator()->create();
+    $otherRound = testActiveAccountingRound($reviewer, 'Other source decision round');
+    $decision = SourceDecision::factory()->create(['accounting_round_id' => $otherRound->id, 'status' => SourceDecisionStatus::Draft]);
+
+    expect(fn () => Livewire::actingAs($reviewer)
+        ->test('pages::data-ingestion.sources.decisions.index')
+        ->call('editDraft', $decision->id))
+        ->toThrow(ModelNotFoundException::class);
 });

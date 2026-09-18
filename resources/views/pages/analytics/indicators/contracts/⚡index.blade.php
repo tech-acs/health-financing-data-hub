@@ -5,10 +5,10 @@ use App\Enums\CurrencyBasis;
 use App\Enums\IndicatorContractStatus;
 use App\Enums\IndicatorPeriodicity;
 use App\Enums\GeographyLevel;
+use App\Http\Middleware\PersistAccountingRound;
 use App\Models\DerivedIndicator;
 use App\Models\Geography;
-use App\Models\DiseaseClassification;
-use App\Models\DiseaseCode;
+use App\Models\IchaClassification;
 use App\Models\AccountingRound;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractPreset;
@@ -281,11 +281,16 @@ new class extends Component
     {
         $contract = IndicatorContract::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($contractId);
         $this->authorize('calculate', $contract);
+        $accountingRound = AccountingRound::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'OPEN')
+            ->findOrFail((int) session(PersistAccountingRound::SESSION_KEY));
 
         $existing = DerivedIndicator::query()
             ->where('indicator_contract_id', $contract->id)
             ->where('period', $this->calculationPeriod)
             ->where('geography', $this->calculationGeography)
+            ->where('accounting_round_id', $accountingRound->id)
             ->where('disease_code', $contract->disease_applicability === 'specific' ? $this->calculationDiseaseCode : null)
             ->oldest('id')
             ->first();
@@ -297,9 +302,6 @@ new class extends Component
             return;
         }
 
-        $accountingRound = $this->round !== ''
-            ? AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail((int) $this->round)
-            : null;
         $this->derivedIndicatorService->calculate(auth()->user(), $contract, $this->calculationPeriod, $this->calculationGeography, $accountingRound, $this->calculationDiseaseCode ?: null);
         $this->message = 'Indicator calculated from approved dependencies.';
         $this->view = 'derived-results';
@@ -367,7 +369,7 @@ new class extends Component
     #[Computed]
     public function diseaseClassifications()
     {
-        return DiseaseClassification::query()->where('dimension', 'disease')->where('verification_status', 'VERIFIED')->orderBy('version')->get();
+        return IchaClassification::query()->where('dimension', 'DIS')->where('verification_status', 'VERIFIED')->orderBy('version')->get();
     }
 
     #[Computed]
@@ -377,7 +379,15 @@ new class extends Component
             return collect();
         }
 
-        return DiseaseCode::query()->whereHas('classification', fn ($query) => $query->where('version', $this->diseaseClassificationVersion)->where('verification_status', 'VERIFIED'))->selectable()->orderBy('code')->get();
+        return IchaClassification::query()
+            ->where('dimension', 'DIS')
+            ->where('version', $this->diseaseClassificationVersion)
+            ->where('verification_status', 'VERIFIED')
+            ->first()
+            ?->codes()
+            ->selectable()
+            ->orderBy('code')
+            ->get() ?? collect();
     }
 
     #[Computed]

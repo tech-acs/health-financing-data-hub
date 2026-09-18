@@ -34,7 +34,7 @@ class IndicatorExplorerService
             if (! $package instanceof StatisticalReleasePackage) {
                 continue;
             }
-            $items = collect($package->items)->filter(fn ($item): bool => $item instanceof ReleasePackageItem && $item->output_type === 'derived_indicator');
+            $items = collect($package->items)->filter(fn (ReleasePackageItem $item): bool => $item->output_type === 'derived_indicator');
             foreach (PresentationIndicatorFeature::query()->with(['indicator.contract'])->where('statistical_release_package_id', $package->id)->whereIn('derived_indicator_id', $items->pluck('derived_indicator_id'))->get() as $feature) {
                 if ($feature->indicator instanceof DerivedIndicator) {
                     $discoverable[] = ['package' => $package, 'indicator' => $feature->indicator];

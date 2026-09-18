@@ -24,6 +24,7 @@ class ShaAccount extends Model
         return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'limitations' => 'array', 'decided_at' => 'datetime'];
     }
 
+    /** @return HasMany<ShaAccountRow, $this> */
     public function rows(): HasMany
     {
         return $this->hasMany(ShaAccountRow::class);

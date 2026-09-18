@@ -102,7 +102,7 @@ class SourceDecisionService
         $validated = validator($attributes, [
             'scope_source_row_id' => ['required', 'integer'],
             'concept' => ['prohibited'],
-            'accounting_round_id' => ['nullable', 'integer'],
+            'accounting_round_id' => ['required', 'integer'],
             'period' => ['prohibited'],
             'geography' => ['prohibited'],
             'staged_source_ids' => ['required', 'array', 'min:1'],
@@ -130,12 +130,9 @@ class SourceDecisionService
         if ($scope === null) {
             throw ValidationException::withMessages(['scope_source_row_id' => 'Select a decision scope from the available staged source evidence.']);
         }
-        $round = null;
-        if ($validated['accounting_round_id'] ?? null) {
-            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
-            if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $scope->period)->exists()) {
-                throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the decision period.']);
-            }
+        $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($validated['accounting_round_id']);
+        if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods()->where('label', $scope->period)->exists()) {
+            throw ValidationException::withMessages(['accounting_round_id' => 'The selected accounting round must be open and declare the decision period.']);
         }
         $sources = $this->candidateSourceQuery($scope)
             ->whereIn('id', $validated['staged_source_ids'])
@@ -148,7 +145,7 @@ class SourceDecisionService
             $decision = SourceDecision::create([
                 'decision_id' => (string) Str::uuid(),
                 'country_code' => config('health_financing.instance.country_code'),
-                'accounting_round_id' => $round?->id,
+                'accounting_round_id' => $round->id,
                 'concept' => $scope->concept,
                 'period' => $scope->period,
                 'geography' => $scope->geography,

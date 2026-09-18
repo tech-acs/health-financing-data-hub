@@ -137,7 +137,7 @@ new class extends Component
             'scope' => ['geography' => $this->geography], 'is_partial' => $this->isPartial,
             'excluded_outputs' => $this->parseLines($this->excludedOutputs), 'domain_gaps' => $this->parseLines($this->domainGaps),
             'limitations' => $this->parseLines($this->limitations), 'quality_assessment' => ['status' => 'PENDING'],
-            'accounting_round_id' => $this->round !== '' ? (int) $this->round : null,
+            'accounting_round_id' => (int) $this->round,
         ], $items);
         $this->message = 'Draft statistical release package assembled.';
         $this->view = 'catalogue';

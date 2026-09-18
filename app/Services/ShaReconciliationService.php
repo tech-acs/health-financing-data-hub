@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\ExpenditureType;
 use App\Enums\ShaReconciliationStatus;
 use App\Models\ShaAccount;
+use App\Models\ShaAccountRow;
 use App\Models\ShaReconciliationCheck;
 use Illuminate\Support\Collection;
 
@@ -21,6 +22,7 @@ class ShaReconciliationService
     public function run(ShaAccount $account): Collection
     {
         $rows = $account->rows()
+            ->with(['dimensions.classification', 'dimensions.code'])
             ->where('expenditure_type', ExpenditureType::Current)
             ->get();
         $checks = collect();
@@ -72,12 +74,12 @@ class ShaReconciliationService
         return $checks;
     }
 
-    private function hasMatrix(object $row, string $matrix): bool
+    private function hasMatrix(ShaAccountRow $row, string $matrix): bool
     {
         return match ($matrix) {
-            'HC_HF' => filled($row->hc) && filled($row->hf),
-            'HC_HP' => filled($row->hc) && filled($row->hp),
-            'HP_HF' => filled($row->hp) && filled($row->hf),
+            'HC_HF' => filled($row->coordinate('HC')) && filled($row->coordinate('HF')),
+            'HC_HP' => filled($row->coordinate('HC')) && filled($row->coordinate('HP')),
+            'HP_HF' => filled($row->coordinate('HP')) && filled($row->coordinate('HF')),
             default => false,
         };
     }

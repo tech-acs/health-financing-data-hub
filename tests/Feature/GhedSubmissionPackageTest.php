@@ -23,7 +23,7 @@ function ghedSubmissionFixture(): array
     $package = StatisticalReleasePackage::factory()->create(['version' => 'release-ghed-v1', 'dependency_manifest' => ['release' => 'release-ghed-v1'], 'quality_assessment' => ['status' => 'PASS', 'balance_status' => 'PASS'], 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     $account = ShaAccount::factory()->create(['status' => ShaAccountStatus::Approved, 'period' => '2024']);
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $package->id, 'output_type' => 'sha_account', 'sha_account_id' => $account->id, 'output_version' => $account->version, 'derived_indicator_id' => null]);
-    ShaAccountRow::factory()->create(['sha_account_id' => $account->id, 'hc' => 'HC.1', 'value' => 125, 'expenditure_type' => 'CURRENT']);
+    ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.1'])->create(['sha_account_id' => $account->id, 'value' => 125, 'expenditure_type' => 'CURRENT']);
     $profile = app(GhedExportProfileService::class)->register($administrator, UploadedFile::fake()->createWithContent('questionnaire.csv', "A1\n"), ['name' => 'GHED submission', 'version' => 'ghed-v1', 'source' => 'WHO GHED', 'edition' => '2024', 'effective_from' => '2024-01-01', 'effective_until' => '2024-12-31', 'statistical_release_package_id' => $package->id, 'sha_account_id' => $account->id, 'required_cells' => ['A1'], 'mappings' => [['target' => 'A1', 'source' => 'HC', 'source_code' => 'HC.1', 'valuation' => 'LOCAL', 'unit' => 'ETB', 'period' => '2024']]]);
     app(GhedExportProfileService::class)->activate($administrator, $profile);
 

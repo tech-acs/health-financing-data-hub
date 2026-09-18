@@ -8,8 +8,7 @@ use App\Enums\ReferenceInputDataType;
 use App\Enums\ReferenceInputStatus;
 use App\Enums\ShaAccountStatus;
 use App\Models\ApprovalWork;
-use App\Models\DiseaseClassification;
-use App\Models\DiseaseCode;
+use App\Models\IchaClassification;
 use App\Models\IndicatorContract;
 use App\Models\IndicatorContractDependency;
 use App\Models\IndicatorContractPreset;
@@ -255,11 +254,11 @@ class IndicatorContractService
         if ($version === null || $scope === [] || ($attributes['disease_aggregation'] ?? null) === null) {
             throw ValidationException::withMessages(['disease_scope' => 'Disease indicators must declare a classification version, aggregation behavior, and at least one disease code.']);
         }
-        $classification = DiseaseClassification::query()->where('dimension', 'disease')->where('version', $version)->first();
+        $classification = IchaClassification::query()->where('dimension', 'DIS')->where('version', $version)->first();
         if ($classification === null || ! $classification->isVerified()) {
             throw ValidationException::withMessages(['disease_classification_version' => 'The disease classification must be verified before use.']);
         }
-        $validCodes = DiseaseCode::query()->where('disease_classification_id', $classification->id)->whereIn('code', $scope)->where('is_selectable', true)->pluck('code')->all();
+        $validCodes = $classification->codes()->whereIn('code', $scope)->where('is_selectable', true)->pluck('code')->all();
         if (count($validCodes) !== count($scope)) {
             throw ValidationException::withMessages(['disease_scope' => 'Every disease scope code must be selectable in the verified classification.']);
         }

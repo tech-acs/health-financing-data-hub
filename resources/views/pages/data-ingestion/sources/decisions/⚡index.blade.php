@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Enums\SourceDecisionCandidateClassification;
 use App\Enums\SourceDecisionDiscrepancyType;
 use App\Enums\SourceDecisionStatus;
+use App\Http\Middleware\PersistAccountingRound;
+use App\Models\AccountingRound;
 use App\Models\SourceDecision;
 use App\Models\SourceDecisionCandidate;
 use App\Services\SourceDecisionService;
@@ -76,6 +78,11 @@ new class extends Component
         $this->resetPage();
     }
 
+    public function updatedRound(): void
+    {
+        session()->put(PersistAccountingRound::SESSION_KEY, $this->activeRoundId((int) $this->round));
+    }
+
     public function updatedScopeSourceRowId(): void
     {
         $this->reset('candidateIds', 'assessments');
@@ -101,6 +108,7 @@ new class extends Component
     {
         $decision = SourceDecision::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->with('candidates')
             ->findOrFail($decisionId);
         $this->authorize('update', $decision);
@@ -118,6 +126,7 @@ new class extends Component
     {
         $decision = SourceDecision::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->findOrFail($this->editingDecisionId);
         $this->decisionService->updateDraft($decision, auth()->user(), [
             'assessments' => $this->assessments,
@@ -135,7 +144,7 @@ new class extends Component
         $this->authorize('create', SourceDecision::class);
         $this->decisionService->create(auth()->user(), [
             'scope_source_row_id' => $this->scopeSourceRowId,
-            'accounting_round_id' => $this->round !== '' ? (int) $this->round : null,
+            'accounting_round_id' => $this->activeRoundId(),
             'staged_source_ids' => $this->candidateIds,
             'assessments' => $this->assessments,
             'discrepancy_type' => $this->discrepancyType,
@@ -157,14 +166,14 @@ new class extends Component
 
     public function submitForReview(int $decisionId): void
     {
-        $decision = SourceDecision::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($decisionId);
+        $decision = SourceDecision::query()->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId())->findOrFail($decisionId);
         $this->decisionService->submitForReview($decision, auth()->user());
         $this->message = 'Source-of-record decision submitted for approval.';
     }
 
     public function decide(int $decisionId, string $outcome): void
     {
-        $decision = SourceDecision::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($decisionId);
+        $decision = SourceDecision::query()->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId())->findOrFail($decisionId);
         $this->decisionService->decide($decision, auth()->user(), [
             'outcome' => $outcome,
             'selected_staged_source_id' => $this->selectedSourceId,
@@ -183,7 +192,7 @@ new class extends Component
         return SourceDecision::query()
             ->with(['candidates.stagedSource.submission', 'selectedStagedSource'])
             ->where('country_code', config('health_financing.instance.country_code'))
-            ->when($this->round !== '', fn ($query) => $query->where('accounting_round_id', (int) $this->round))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->when(trim($this->search) !== '', function ($query): void {
                 $search = '%'.trim($this->search).'%';
                 $query->where(function ($query) use ($search): void {
@@ -201,7 +210,7 @@ new class extends Component
     #[Computed]
     public function scopes()
     {
-        return $this->decisionService->availableScopes($this->round !== '' ? (int) $this->round : null);
+        return $this->decisionService->availableScopes($this->activeRoundId());
     }
 
     #[Computed]
@@ -246,6 +255,7 @@ new class extends Component
 
         return SourceDecision::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->with('candidates.stagedSource.submission')
             ->find($this->editingDecisionId);
     }
@@ -267,6 +277,7 @@ new class extends Component
     {
         $query = SourceDecision::query()
             ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('accounting_round_id', $this->activeRoundId())
             ->when(trim($this->search) !== '', function ($query): void {
                 $search = '%'.trim($this->search).'%';
                 $query->where(function ($query) use ($search): void {
@@ -285,6 +296,17 @@ new class extends Component
         $this->authorize('viewAny', SourceDecision::class);
 
         return $this->view();
+    }
+
+    private function activeRoundId(?int $requestedRoundId = null): int
+    {
+        $roundId = $requestedRoundId ?? (int) session(PersistAccountingRound::SESSION_KEY);
+
+        return AccountingRound::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('status', 'OPEN')
+            ->findOrFail($roundId)
+            ->id;
     }
 
     private function resetForm(): void

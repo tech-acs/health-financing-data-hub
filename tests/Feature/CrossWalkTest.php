@@ -4,8 +4,10 @@ use App\Enums\CanonicalShaFactType;
 use App\Enums\SourceMappingRuleStatus;
 use App\Enums\SourceRowExclusionStatus;
 use App\Enums\SourceRowStatus;
+use App\Models\AccountingRound;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
+use App\Models\ReportingPeriod;
 use App\Models\RoleAssignment;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
@@ -19,14 +21,45 @@ use App\Services\RoleDefinitionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 
+beforeEach(function () {
+    $creator = User::factory()->administrator()->create();
+    $round = AccountingRound::query()->create([
+        'round_id' => (string) str()->uuid(),
+        'country_code' => config('health_financing.instance.country_code'),
+        'name' => 'Cross-walk test round',
+        'purpose' => 'Exercise cross-walk workflows.',
+        'analytical_scope' => 'National health expenditure.',
+        'methodology_version' => 'SHA 2011',
+        'reporting_currency' => 'ETB',
+        'currency_basis' => 'current_local_currency',
+        'status' => 'DRAFT',
+        'created_by_user_id' => $creator->id,
+        'opened_at' => now(),
+    ]);
+    $period = ReportingPeriod::query()->updateOrCreate(
+        ['country_code' => config('health_financing.instance.country_code'), 'label' => '2024'],
+        ['period_id' => (string) str()->uuid(), 'period_type' => 'calendar_year', 'starts_on' => '2024-01-01', 'ends_on' => '2024-12-31', 'is_active' => true],
+    );
+    $round->periods()->sync([$period->id]);
+    $round->update(['status' => 'OPEN', 'opened_at' => now()]);
+
+    $this->withSession(['health_financing.accounting_round_id' => $round->id]);
+});
+
 function crossWalkReviewer(): User
 {
     return User::factory()->administrator()->create();
 }
 
+function crossWalkRound(): AccountingRound
+{
+    return AccountingRound::query()->where('name', 'Cross-walk test round')->firstOrFail();
+}
+
 function approvedDecisionFor(StagedSource $source): SourceDecision
 {
     return SourceDecision::factory()->create([
+        'accounting_round_id' => crossWalkRound()->id,
         'status' => 'APPROVED',
         'selected_staged_source_id' => $source->id,
         'concept' => 'total_health_expenditure',
@@ -54,6 +87,7 @@ test('reviewers can create, approve, and retire versioned mapping rules', functi
         'source_label' => 'Hospital medicines',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
     ]);
 
@@ -102,6 +136,7 @@ test('cross-walk rules require a data source', function () {
         'source_label' => 'Hospital medicines',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
     ]))->toThrow(ValidationException::class);
 });
@@ -116,10 +151,39 @@ test('mapping rules reject effective dates that do not cover the dataset period'
         'source_label' => 'Hospital medicines',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
         'effective_from' => '2026-08-20',
         'data_period' => '2024',
     ]))->toThrow(ValidationException::class, 'do not cover dataset period 2024');
+});
+
+test('mapping rule dates must cover the full governed fiscal period', function () {
+    $reviewer = crossWalkReviewer();
+    $dataSource = DataSource::factory()->create(['code' => 'IFMIS']);
+    ReportingPeriod::query()->updateOrCreate([
+        'country_code' => config('health_financing.instance.country_code'),
+        'label' => 'FY 2024/25',
+    ], [
+        'period_id' => (string) str()->uuid(),
+        'period_type' => 'fiscal_year',
+        'starts_on' => '2024-07-01',
+        'ends_on' => '2025-06-30',
+        'is_active' => true,
+    ]);
+
+    expect(fn () => app(CrossWalkService::class)->createRule($reviewer, [
+        'source_system' => 'IFMIS',
+        'data_source_id' => $dataSource->id,
+        'source_label' => 'Hospital medicines',
+        'expenditure_type' => 'CURRENT',
+        'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
+        'split_ratio' => 1,
+        'effective_from' => '2024-01-01',
+        'effective_until' => '2024-12-31',
+        'data_period' => 'FY 2024/25',
+    ]))->toThrow(ValidationException::class, 'do not cover dataset period FY 2024/25');
 });
 
 test('mapping accumulator reports an effective-period validation error instead of silently excluding an allocation', function () {
@@ -191,6 +255,7 @@ test('local mapping approvers may approve their own draft rule when explicitly e
         'source_label' => 'Hospital medicines',
         'expenditure_type' => 'CURRENT',
         'icha_dimensions' => ['HC' => 'HC.5.1'],
+        'icha_classification_versions' => ['HC' => 'SHA-2011'],
         'split_ratio' => 1,
     ]);
 
@@ -225,14 +290,24 @@ test('approved decisions and mapping rules produce immutable observed canonical 
     $reviewer = crossWalkReviewer();
     $source = StagedSource::factory()->create();
     authorizeCrossWalkReviewer($source, $reviewer);
-    approvedDecisionFor($source);
+    $selectedDecision = approvedDecisionFor($source);
+    $otherRound = testActiveAccountingRound($reviewer, 'Parallel cross-walk round');
+    SourceDecision::factory()->create([
+        'accounting_round_id' => $otherRound->id,
+        'status' => 'APPROVED',
+        'selected_staged_source_id' => $source->id,
+        'concept' => 'total_health_expenditure',
+        'period' => '2024',
+        'geography' => 'national',
+    ]);
     $rule = SourceMappingRule::factory()->create(['data_source_id' => $source->data_source_id, 'created_by_user_id' => $reviewer->id]);
     $row = SourceRow::factory()->create(['staged_source_id' => $source->id, 'source_label' => 'Hospital medicines']);
 
-    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer);
+    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer, crossWalkRound());
 
     expect($fact->fact_type)->toBe(CanonicalShaFactType::Observed)
         ->and($fact->value)->toBe('10000000.00000000')
+        ->and($fact->lineage['source_decision_id'])->toBe($selectedDecision->decision_id)
         ->and($fact->lineage['mapping_rule_version'])->toBe($rule->version)
         ->and($row->fresh()->status)->toBe(SourceRowStatus::Mapped)
         ->and(fn () => $fact->update(['value' => 1]))->toThrow(LogicException::class);
@@ -253,7 +328,7 @@ test('approved rules transform all matching rows in one staged dataset', functio
         'status' => SourceMappingRuleStatus::Approved,
     ]);
 
-    $result = app(CrossWalkService::class)->transformDataset($source, $reviewer);
+    $result = app(CrossWalkService::class)->transformDataset($source, $reviewer, crossWalkRound());
 
     expect($result['facts_created'])->toBe(2)
         ->and($result['rows_mapped'])->toBe(2)
@@ -269,7 +344,7 @@ test('dataset transformation reports rows without an approved matching rule', fu
     approvedDecisionFor($source);
     SourceRow::factory()->create(['staged_source_id' => $source->id, 'source_label' => 'Unmapped medicines']);
 
-    $result = app(CrossWalkService::class)->transformDataset($source, $reviewer);
+    $result = app(CrossWalkService::class)->transformDataset($source, $reviewer, crossWalkRound());
 
     expect($result['facts_created'])->toBe(0)
         ->and($result['rows_mapped'])->toBe(0)
@@ -297,8 +372,8 @@ test('split ratios produce apportioned facts with their basis', function () {
     ]);
     $row = SourceRow::factory()->create(['staged_source_id' => $source->id]);
 
-    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer);
-    $secondFact = app(CrossWalkService::class)->mapRow($row->fresh(), $secondRule, $reviewer);
+    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer, crossWalkRound());
+    $secondFact = app(CrossWalkService::class)->mapRow($row->fresh(), $secondRule, $reviewer, crossWalkRound());
 
     expect($fact->fact_type)->toBe(CanonicalShaFactType::Apportioned)
         ->and($fact->value)->toBe('2500000.00000000')
@@ -320,9 +395,9 @@ test('the same mapping rule cannot be applied to one source row twice', function
     ]);
     $row = SourceRow::factory()->create(['staged_source_id' => $source->id]);
 
-    app(CrossWalkService::class)->mapRow($row, $rule, $reviewer);
+    app(CrossWalkService::class)->mapRow($row, $rule, $reviewer, crossWalkRound());
 
-    expect(fn () => app(CrossWalkService::class)->mapRow($row->fresh(), $rule, $reviewer))
+    expect(fn () => app(CrossWalkService::class)->mapRow($row->fresh(), $rule, $reviewer, crossWalkRound()))
         ->toThrow(ValidationException::class)
         ->and(CanonicalShaFact::query()->where('source_row_id', $row->id)->count())->toBe(1);
 });
@@ -334,7 +409,7 @@ test('unmatched source rows remain in the review queue instead of disappearing',
     $rule = SourceMappingRule::factory()->create(['data_source_id' => $source->data_source_id, 'created_by_user_id' => $reviewer->id, 'source_label' => 'Different label']);
     $row = SourceRow::factory()->create(['staged_source_id' => $source->id, 'source_label' => 'Unknown source label']);
 
-    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer);
+    $fact = app(CrossWalkService::class)->mapRow($row, $rule, $reviewer, crossWalkRound());
 
     expect($fact)->toBeNull()
         ->and($row->fresh()->status)->toBe(SourceRowStatus::Review)
@@ -411,8 +486,8 @@ test('cross-walk review defaults to the mapping workspace and opens forms explic
         ->assertSee('Mapping accumulator')
         ->assertSee('HC: Health care function')
         ->assertSee('HP: Health care provider')
-        ->assertSee('HF: Financing scheme')
-        ->assertSee('FS: Source of funding')
+        ->assertSee('HF: Health care financing schemes')
+        ->assertSee('FS: Revenues of financing schemes')
         ->assertSee('Share of this source line assigned to the selected category.')
         ->assertSee('Documented justification for the split ratio.')
         ->assertSee('inline-flex shrink-0 items-center gap-2 whitespace-nowrap', false)
@@ -496,8 +571,10 @@ test('cross-walk displays configured numeric precision and readable ICHA dimensi
     $this->actingAs($reviewer)
         ->get('/workspace/sources/cross-walks/rules')
         ->assertSuccessful()
-        ->assertSee('HC.6.2 · Immunisation programmes')
-        ->assertSee('Split ratio 1.000')
+        ->assertSee('HC.6.2')
+        ->assertSee('Immunisation programmes')
+        ->assertSee('Split ratio')
+        ->assertSee('1.000')
         ->assertDontSee('{"HC":"HC.6.2"');
 
     $this->actingAs($reviewer)
@@ -507,6 +584,39 @@ test('cross-walk displays configured numeric precision and readable ICHA dimensi
         ->assertSee('Split 0.250')
         ->assertSee('HC.6.2 · Immunisation programmes')
         ->assertDontSee('2500000.00000000');
+});
+
+test('cross-walk rules clearly show the source code mapping to ICHA targets', function () {
+    $reviewer = crossWalkReviewer();
+    $dataSource = DataSource::factory()->create([
+        'code' => 'IFMIS',
+        'name' => 'Integrated Financial Management Information System',
+    ]);
+    SourceMappingRule::factory()->create([
+        'data_source_id' => $dataSource->id,
+        'source_system' => 'IFMIS',
+        'source_code' => 'MED-001',
+        'source_label' => 'Hospital medicines',
+        'status' => SourceMappingRuleStatus::Approved,
+        'icha_dimensions' => ['HC' => 'HC.5.1', 'HP' => 'HP.1.1'],
+    ]);
+
+    $this->actingAs($reviewer)
+        ->get('/workspace/sources/cross-walks/rules?status=APPROVED')
+        ->assertSuccessful()
+        ->assertSee('aria-label="Maps source code to ICHA target"', false)
+        ->assertSeeInOrder([
+            'Source',
+            'System',
+            'IFMIS',
+            'Source code',
+            'MED-001',
+            'Hospital medicines',
+            'Maps to',
+            'ICHA target',
+            'HC.5.1',
+            'HP.1.1',
+        ]);
 });
 
 test('cross-walk creation action appears only on the rules page', function () {

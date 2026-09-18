@@ -14,6 +14,7 @@ use App\Enums\SimulatorRunStatus;
 use App\Enums\StatisticalReleasePackageStatus;
 use App\Models\DerivedIndicator;
 use App\Models\DisclosureClearance;
+use App\Models\IchaClassification;
 use App\Models\IndicatorContract;
 use App\Models\NationalReportArtifact;
 use App\Models\PresentationDashboardKpi;
@@ -72,7 +73,17 @@ class DemoPresentationSeeder extends Seeder
             ['account_id' => (string) Str::uuid(), 'country_code' => config('health_financing.instance.country_code'), 'period' => '2024', 'geography' => 'national', 'status' => ShaAccountStatus::Approved, 'method_version' => 'sha-account-method-v1', 'created_by_user_id' => $demoUser->id, 'source_lineage' => ['source' => 'demo'], 'mapping_lineage' => ['method' => 'demo']],
         );
         foreach ([['HC.1', 'HP.1', 'HF.1', 'FS.1', 720000000], ['HC.1.1', 'HP.1', 'HF.1', 'FS.1', 180000000], ['HC.2', 'HP.2', 'HF.2', 'FS.2', 250000000], ['HC.1', 'HP.2', 'HF.1', 'FS.1', 150000000]] as $row) {
-            ShaAccountRow::query()->firstOrCreate(['sha_account_id' => $account->id, 'hc' => $row[0], 'hp' => $row[1], 'hf' => $row[2], 'fs' => $row[3]], ['value' => $row[4], 'unit' => 'ETB', 'expenditure_type' => 'CURRENT', 'value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete, 'lineage' => ['source' => 'demo']]);
+            $accountRow = ShaAccountRow::query()->firstOrCreate(
+                ['sha_account_id' => $account->id, 'value' => $row[4], 'unit' => 'ETB', 'expenditure_type' => 'CURRENT'],
+                ['value_type' => ShaValueType::Reported, 'coverage_status' => ShaCoverageStatus::Complete, 'lineage' => ['source' => 'demo']],
+            );
+            foreach (array_combine(['HC', 'HP', 'HF', 'FS'], array_slice($row, 0, 4)) as $dimension => $code) {
+                $classification = IchaClassification::query()->where('dimension', $dimension)->where('verification_status', 'VERIFIED')->firstOrFail();
+                $accountRow->dimensions()->updateOrCreate(
+                    ['icha_classification_id' => $classification->id],
+                    ['icha_code_id' => $classification->codes()->where('code', $code)->firstOrFail()->id],
+                );
+            }
         }
 
         $contract = IndicatorContract::query()->firstOrCreate(

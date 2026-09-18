@@ -28,7 +28,13 @@ class SourceMappingRuleFactory extends Factory
             'source_system' => 'IFMIS',
             'source_code' => 'MED-001',
             'source_label' => 'Hospital medicines',
+            'source_classification' => null,
+            'source_classification_version' => null,
             'icha_dimensions' => ['HC' => 'HC.5.1'],
+            'icha_classification_versions' => fn (array $attributes): array => collect($attributes['icha_dimensions'])
+                ->except('expenditure_type')
+                ->mapWithKeys(fn (mixed $code, string $dimension): array => [strtoupper($dimension) => 'SHA-2011'])
+                ->all(),
             'expenditure_type' => 'CURRENT',
             'split_ratio' => 1,
             'split_basis' => null,

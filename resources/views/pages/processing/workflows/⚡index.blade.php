@@ -299,6 +299,7 @@ new class extends Component
     @if ($this->selectedRun)
         @php($run = $this->selectedRun)
         <x-ui.panel :title="'Run #'.$run->id" description="Pinned inputs, processor versions, findings, intermediate and selected results remain inspectable here.">
+            @if ($run->audit_redacted)<x-ui.alert variant="warning" title="Source access changed">Run metadata is retained for audit. Result rows are hidden because current source access is restricted.</x-ui.alert>@endif
             <x-ui.badge :variant="$run->status === 'SUCCEEDED' ? 'success' : 'danger'">{{ str($run->status)->lower()->headline() }}</x-ui.badge>
             <p class="mt-3 text-sm text-muted">Workflow: {{ $run->configuration['name'] }} · v{{ $run->configuration['version'] }} · Started {{ $run->created_at->format('Y-m-d H:i') }}</p>
             @foreach ($run->inputs as $name => $input)

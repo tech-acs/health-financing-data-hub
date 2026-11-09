@@ -16,6 +16,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -218,20 +219,30 @@ class ProcessingWorkflowService
     {
         $this->authorizeUser($actor);
 
-        return ProcessingRun::query()->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
+        return ProcessingRun::query()->select(['id', 'processing_workflow_id', 'executed_by_user_id', 'country_code', 'status', 'created_at'])
+            ->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
     }
 
     public function viewRun(User $actor, ProcessingRun $run): ProcessingRun
     {
         $this->authorizeUser($actor);
         abort_unless($run->country_code === $actor->country_code && ($run->executed_by_user_id === $actor->id || $this->isManager($actor)), 403);
+        $redacted = false;
         foreach ($run->inputs as $input) {
-            if (($input['source'] ?? 'warehouse') === 'exchange') {
-                $this->exchange->inspectProcessingInput($actor, $input['version_id']);
-            } else {
-                $this->warehouse->processingVersion($actor, $input['version_id']);
+            try {
+                if (($input['source'] ?? 'warehouse') === 'exchange') {
+                    $this->exchange->inspectProcessingInput($actor, $input['version_id']);
+                } else {
+                    $this->warehouse->processingVersion($actor, $input['version_id']);
+                }
+            } catch (AuthorizationException|HttpException $exception) {
+                $redacted = true;
             }
         }
+        if ($redacted) {
+            $run->setAttribute('results', []);
+        }
+        $run->setAttribute('audit_redacted', $redacted);
 
         return $run;
     }
@@ -319,7 +330,7 @@ class ProcessingWorkflowService
                 };
             } catch (ValidationException $exception) {
                 $message = implode(' ', array_merge(...array_values($exception->errors())));
-                $name = $step['type'] === 'join' && str_starts_with($message, 'Reference') && isset($resolved[$step['with']])
+                $name = $step['type'] === 'join' && Str::startsWith($message, 'Reference') && isset($resolved[$step['with']])
                     ? $step['with'] : (isset($resolved[$step['input']]) ? $step['input'] : array_key_first($resolved));
                 $resolved[$name]['status'] = 'incompatible';
                 $resolved[$name]['message'] = 'Step '.$step['output'].': '.$message;

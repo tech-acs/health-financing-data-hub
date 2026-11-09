@@ -108,6 +108,9 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     $registerGrant->update(['status' => 'REVOKED']);
     expect($exchange->catalogue($analyst))->toBeEmpty()
         ->and($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('restricted');
+    expect($processing->viewRun($steward, $run->fresh())->audit_redacted)->toBeTrue()
+        ->and($processing->viewRun($steward, $run->fresh())->results)->toBe([]);
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Result rows are hidden')->assertDontSee('North Clinic');
     expect(fn () => $exchange->relationships($manager, $reference))->toThrow(HttpException::class);
     expect(fn () => $processing->execute($steward, $workflow, []))->toThrow(AuthorizationException::class);
 });

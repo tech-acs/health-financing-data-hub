@@ -97,7 +97,8 @@ test('multiple exact inputs are pinned, failed runs retain findings and revoked 
     $grant->update(['operations' => ['staging', 'access', 'transformation']]);
     $grant->update(['status' => 'REVOKED']);
     expect(fn () => $service->execute($user, $workflow, []))->toThrow(AuthorizationException::class);
-    expect(fn () => $service->viewRun($user, $success))->toThrow(HttpException::class);
+    expect($service->viewRun($user, $success->fresh())->audit_redacted)->toBeTrue()
+        ->and($service->viewRun($user, $success->fresh())->results)->toBe([]);
     expect(ProcessingRun::count())->toBe(2);
 });
 

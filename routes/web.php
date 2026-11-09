@@ -83,6 +83,8 @@ Route::middleware([
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
     Route::livewire('/exchange/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
+    Route::livewire('/exchange/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');
+    Route::livewire('/exchange/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
     Route::livewire('/exchange/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
     Route::get('/exchange/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
     Route::livewire('/warehouse/datasets/{version}', 'pages::warehouse.datasets.index')

@@ -2,6 +2,7 @@
 
 namespace App\Services\Exchange;
 
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
 use App\Models\ProcessingRun;
 use App\Models\User;
@@ -9,6 +10,7 @@ use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -33,6 +35,11 @@ class ExchangeDatasetService
                 $rows = $run->results[$output] ?? [];
                 $this->validateRows($rows, $contract['fields']);
                 if ($contract['requires_review']) {
+                    ExchangeAdmissionReview::create([
+                        'country_code' => $run->country_code, 'processing_run_id' => $run->id,
+                        'output_name' => $output, 'status' => 'PENDING',
+                        'access_conditions' => $conditions, 'findings' => [],
+                    ]);
                     $run->update(['findings' => [...$run->findings, 'admission' => ["{$output} requires separate review before Exchange admission."]]]);
 
                     continue;
@@ -40,16 +47,93 @@ class ExchangeDatasetService
                 ExchangeDataset::create([
                     'country_code' => $actor->country_code, 'processing_run_id' => $run->id,
                     'output_name' => $output, 'records' => $rows,
-                    'metadata' => [
-                        'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
-                        'quality' => ['status' => 'PASSED', 'findings' => []],
-                        'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
-                            'mappings' => array_values(array_map(fn (array $step): array => $step['mapping'], array_filter($run->configuration['steps'], fn (array $step): bool => $step['type'] === 'map')))],
-                        'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
-                    ],
+                    'metadata' => $this->metadata($run, $contract, $conditions),
                 ]);
             }
         });
+    }
+
+    /** @return Collection<int, ExchangeAdmissionReview> */
+    public function reviews(User $actor): Collection
+    {
+        $this->authorizeCapability($actor, 'approve:review');
+
+        return ExchangeAdmissionReview::query()->with('run')->where('country_code', $actor->country_code)->latest('id')->get()
+            ->filter(fn (ExchangeAdmissionReview $review): bool => $this->canReview($actor, $review))->values();
+    }
+
+    /** @return Collection<int, ExchangeAdmissionReview> */
+    public function runReviews(User $actor, ProcessingRun $run): Collection
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code') && $run->country_code === $actor->country_code && $run->executed_by_user_id === $actor->id, 403);
+
+        return ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->get();
+    }
+
+    public function review(User $actor, ExchangeAdmissionReview $review): ExchangeAdmissionReview
+    {
+        $this->authorizeCapability($actor, 'approve:review');
+        abort_unless($this->canReview($actor, $review), 403);
+
+        return $review->load('run');
+    }
+
+    public function decide(User $actor, ExchangeAdmissionReview $review, string $decision, string $finding): ExchangeAdmissionReview
+    {
+        $this->review($actor, $review);
+        $data = Validator::make(['decision' => $decision, 'finding' => $finding], [
+            'decision' => ['required', 'in:APPROVED,REJECTED'],
+            'finding' => ['required', 'string', 'min:10', 'max:2000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($actor, $review, $data): ExchangeAdmissionReview {
+            $review = ExchangeAdmissionReview::query()->lockForUpdate()->findOrFail($review->id);
+            abort_unless($review->status === 'PENDING' && $review->run->status === 'SUCCEEDED' && $this->canReview($actor, $review), 403);
+            $contract = $review->run->configuration['exchange'][$review->output_name];
+            $rows = $review->run->results[$review->output_name] ?? [];
+            $this->validateRows($rows, $contract['fields']);
+            if ($data['decision'] === 'APPROVED') {
+                ExchangeDataset::create([
+                    'country_code' => $review->country_code, 'processing_run_id' => $review->processing_run_id,
+                    'output_name' => $review->output_name, 'records' => $rows,
+                    'metadata' => $this->metadata($review->run, $contract, $review->access_conditions,
+                        ['reviewer_id' => $actor->id, 'finding' => $data['finding'], 'review_id' => $review->id]),
+                ]);
+            }
+            $review->update(['status' => $data['decision'], 'findings' => [$data['finding']],
+                'reviewed_by_user_id' => $actor->id, 'decided_at' => now()]);
+
+            return $review;
+        });
+    }
+
+    /** @param array<string, mixed> $contract @param array<int, array<string, mixed>> $conditions @param array<string, mixed>|null $decision */
+    private function metadata(ProcessingRun $run, array $contract, array $conditions, ?array $decision = null): array
+    {
+        return [
+            'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
+            'quality' => ['status' => 'PASSED', 'findings' => []],
+            'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
+                'mappings' => array_values(array_map(fn (array $step): array => $step['mapping'], array_filter($run->configuration['steps'], fn (array $step): bool => $step['type'] === 'map'))),
+                ...($decision === null ? [] : ['review' => $decision])],
+            'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
+        ];
+    }
+
+    private function canReview(User $actor, ExchangeAdmissionReview $review): bool
+    {
+        if ($review->country_code !== $actor->country_code || $review->run->executed_by_user_id === $actor->id) {
+            return false;
+        }
+        foreach ($review->access_conditions as $condition) {
+            try {
+                $this->warehouse->authorizeExchangeAccess($actor, $condition);
+            } catch (AuthorizationException|HttpException|ValidationException) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return Collection<int, ExchangeDataset> */

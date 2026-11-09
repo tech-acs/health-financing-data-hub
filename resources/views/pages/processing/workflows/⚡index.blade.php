@@ -4,6 +4,7 @@ use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Processing\ProcessingMappingService;
+use App\Services\Exchange\ExchangeDatasetService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -35,11 +36,13 @@ new class extends Component
 
     private ProcessingWorkflowService $processing;
     private ProcessingMappingService $mappings;
+    private ExchangeDatasetService $exchange;
 
-    public function boot(ProcessingWorkflowService $processing, ProcessingMappingService $mappings): void
+    public function boot(ProcessingWorkflowService $processing, ProcessingMappingService $mappings, ExchangeDatasetService $exchange): void
     {
         $this->processing = $processing;
         $this->mappings = $mappings;
+        $this->exchange = $exchange;
     }
 
     public function mount(?int $run = null): void
@@ -178,7 +181,7 @@ new class extends Component
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 @endif
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Key each contract by its selected output name. Declare name, coverage, requires_review and fields with name, type, meaning and optional unit. Example: {"totals":{"name":"Budget totals","coverage":"2024","requires_review":false,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set requires_review true for outputs needing a separate reviewer decision before Exchange admission. This does not control processing execution or public publication. Key each contract by output name with name, coverage and fields (name, type, meaning, optional unit). Example: {"totals":{"name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>
             </form>
         </x-ui.panel>
@@ -221,6 +224,14 @@ new class extends Component
             @foreach ($run->findings as $field => $messages)
                 <x-ui.alert variant="danger" :title="str($field)->headline()">{{ implode(' ', $messages) }}</x-ui.alert>
             @endforeach
+            @if ($run->executed_by_user_id === auth()->id())
+                @foreach ($this->exchange->runReviews(auth()->user(), $run) as $review)
+                    <div class="mt-3" wire:key="run-review-{{ $review->id }}"><x-ui.badge :variant="match ($review->status) {'APPROVED' => 'success', 'REJECTED' => 'danger', default => 'warning'}">{{ $review->output_name }} · {{ str($review->status)->lower()->headline() }} review</x-ui.badge>
+                        @foreach ($review->findings as $finding)<p class="mt-2 text-sm text-danger">{{ $finding }}</p>@endforeach
+                        @if ($review->status === 'REJECTED')<p class="text-sm text-muted">Correct the configuration or source and start a new run for review.</p>@endif
+                    </div>
+                @endforeach
+            @endif
             @foreach ($run->results as $name => $rows)
                 <section class="mt-5 space-y-3" aria-label="{{ $name }} results">
                     <h2 class="text-sm font-semibold text-foreground">{{ $name }} @if (in_array($name, $run->configuration['outputs'], true)) · Selected output @else · Intermediate/input @endif</h2>

@@ -1,0 +1,76 @@
+<?php
+
+use App\Models\SourceAuthorizationGrant;
+use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+test('review decisions are version-specific and cannot be bypassed by execution or direct admission', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $steward = User::factory()->create();
+    $analyst = User::factory()->create();
+    $analyst->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$steward->id, $reviewer->id, $analyst->id]);
+    $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,3"));
+    $processing = app(ProcessingWorkflowService::class);
+    $exchange = app(ExchangeDatasetService::class);
+    $definition = ['name' => 'Budget review', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['name' => 'Budget totals', 'coverage' => '2024', 'requires_review' => true, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget', 'unit' => 'ETB']]]]];
+    $workflow = $processing->configure($manager, $definition);
+    $run = $processing->execute($steward, $workflow, []);
+    $pending = $exchange->reviews($reviewer)->sole();
+    expect($pending->status)->toBe('PENDING')->and($pending->processing_run_id)->toBe($run->id)
+        ->and($exchange->catalogue($analyst))->toBeEmpty();
+    $this->actingAs($reviewer)->get(route('exchange.reviews.show', $pending))->assertSuccessful()->assertSee('Warehouse version #'.$version->id)->assertSee('Output preview')->assertSee('Clinic');
+    $this->actingAs($analyst)->get(route('exchange.reviews.show', $pending))->assertForbidden();
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Pending review');
+    $steward->assignRole('approver');
+    expect(fn () => $exchange->review($steward, $pending))->toThrow(HttpException::class);
+    $this->actingAs($steward)->get(route('exchange.reviews.show', $pending))->assertForbidden();
+    expect(fn () => $exchange->review($steward, $pending))->toThrow(HttpException::class);
+    expect(fn () => $exchange->decide($steward, $pending, 'APPROVED', 'Looks good'))->toThrow(HttpException::class);
+    expect(fn () => $exchange->decide($reviewer, $pending, 'REJECTED', ''))->toThrow(ValidationException::class);
+    $exchange->decide($reviewer, $pending, 'REJECTED', 'Correct the missing source period and rerun.');
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Correct the missing source period and rerun.');
+    expect($pending->fresh()->status)->toBe('REJECTED')->and($pending->fresh()->findings)->toContain('Correct the missing source period and rerun.')
+        ->and($exchange->catalogue($analyst))->toBeEmpty();
+    expect(fn () => $exchange->decide($reviewer, $pending, 'APPROVED', 'Now approved'))->toThrow(HttpException::class);
+    expect(fn () => $exchange->admit($steward, $run))->toThrow(HttpException::class);
+
+    $secondRun = $processing->execute($steward, $workflow, []);
+    $second = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $secondRun->id);
+    expect($second->status)->toBe('PENDING')->and($second->id)->not->toBe($pending->id);
+    Livewire::actingAs($reviewer)->test('pages::exchange.reviews.index', ['review' => $second->id])->set('decisionFinding', 'Verified source and totals.')->call('decide', 'APPROVED')->assertHasNoErrors()->assertSee('Output admitted');
+    $dataset = $exchange->catalogue($analyst)->sole();
+    expect($dataset->processing_run_id)->toBe($secondRun->id)
+        ->and($dataset->metadata['provenance']['review']['reviewer_id'])->toBe($reviewer->id)
+        ->and($pending->fresh()->status)->toBe('REJECTED');
+    $this->actingAs($analyst)->get(route('exchange.datasets.export', $dataset))->assertSuccessful();
+
+    $direct = $processing->configure($manager, [...$definition, 'name' => 'Direct budget', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'requires_review' => false]]]);
+    expect($processing->execute($steward, $direct, [])->status)->toBe('SUCCEEDED')
+        ->and($exchange->catalogue($analyst))->toHaveCount(2);
+    $thirdRun = $processing->execute($steward, $workflow, []);
+    $third = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $thirdRun->id);
+    $grant->update(['operations' => ['staging', 'access', 'transformation', 'export']]);
+    expect($exchange->reviews($reviewer))->toBeEmpty();
+    expect(fn () => $exchange->decide($reviewer, $third, 'APPROVED', 'Verified source and totals.'))->toThrow(HttpException::class);
+    expect($exchange->catalogue($analyst))->toBeEmpty();
+    $reviewer->update(['country_code' => 'KEN']);
+    expect(fn () => $exchange->review($reviewer, $pending))->toThrow(HttpException::class);
+});
+
+test('example', function () {
+    $response = $this->get('/');
+
+    $response->assertStatus(200);
+});

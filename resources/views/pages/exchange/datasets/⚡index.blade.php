@@ -62,6 +62,7 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data Exchange', 'url' => route('exchange.datasets.index')], ['label' => $this->selected ? 'Dataset detail' : 'Catalogue']]" />
     <x-layout.page-header eyebrow="Data Exchange" title="Exchange datasets" description="Discover governed processed datasets. Admission makes data available here, not publicly published." />
+    @if (auth()->user()->can('approve:review'))<div><x-ui.button variant="secondary" :href="route('exchange.reviews.index')">Admission review queue</x-ui.button></div>@endif
     @if ($this->selected)
         @php($dataset = $this->selected)
         @php($metadata = $dataset->metadata)

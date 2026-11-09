@@ -24,6 +24,9 @@ class ProcessingMappingService
             'fields.*.required' => ['required', 'boolean'],
             'fields.*.replacements' => ['sometimes', 'array'],
             'fields.*.replacements.*' => ['string', 'max:500'],
+            'fields.*.source_meaning' => ['sometimes', 'string', 'max:500'],
+            'fields.*.target_meaning' => ['sometimes', 'string', 'max:500'],
+            'fields.*.meaning_resolution' => ['sometimes', 'string', 'min:10', 'max:2000'],
         ])->validate();
         if (count(array_unique(array_column($data['fields'], 'target'))) !== count($data['fields'])) {
             throw ValidationException::withMessages(['fields' => 'Each mapped target field must be unique.']);

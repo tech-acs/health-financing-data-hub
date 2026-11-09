@@ -49,7 +49,7 @@ test('an explicit join pins budget and admitted reference versions, retains comb
         ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Source organization identifier', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
         ['type' => 'aggregate', 'input' => 'joined', 'group_by' => ['organization_name'], 'value_field' => 'amount', 'output' => 'totals'],
     ], 'outputs' => ['joined'], 'exchange' => ['joined' => ['dataset_key' => 'budget-with-organizations', 'name' => 'Budget with organizations', 'coverage' => '2024', 'requires_review' => false,
-        'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Budget organization identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount', 'unit' => 'ETB'], ['name' => 'organization_name', 'type' => 'string', 'meaning' => 'Matched organization title']]]]];
+        'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Budget organization identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount', 'unit' => 'ETB'], ['name' => 'organization_name', 'type' => 'string', 'meaning' => 'Organization title']]]]];
     $workflow = $processing->configure($manager, $definition);
     expect($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('available')
         ->and(ProcessingRun::count())->toBe(1)

@@ -509,11 +509,14 @@ class ExchangeDatasetService
                         continue;
                     }
                     foreach (['meaning', 'unit', 'currency'] as $attribute) {
-                        if ($attribute === 'meaning' && ($mappings->contains('target', $target)
-                            || $joins->contains(fn (array $join): bool => collect($join['select'])->contains(fn (array $selection): bool => $selection['field'] === $field['name'] && $selection['as'] === $target)))) {
-                            continue;
-                        }
                         if (filled($field[$attribute] ?? null) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
+                            if ($attribute === 'meaning' && $mappings->contains(fn (array $mapping): bool => $mapping['source'] === $field['name']
+                                && $mapping['target'] === $target
+                                && ($mapping['source_meaning'] ?? null) === $field['meaning']
+                                && ($mapping['target_meaning'] ?? null) === $outputField['meaning']
+                                && filled($mapping['meaning_resolution'] ?? null))) {
+                                continue;
+                            }
                             throw ValidationException::withMessages(['admission' => $field['name'].' '.$attribute.' no longer matches the pinned input. Ask a manager to resolve the output contract or mapping before rerunning.']);
                         }
                     }

@@ -76,7 +76,7 @@ test('a correction flags versioned downstream results without starting a run or 
     $joinDefinition = ['name' => 'Compare budgets', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $old->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $old->id]],
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'department', 'right_field' => 'department', 'key_meaning' => 'Department', 'select' => [['field' => 'amount', 'as' => 'reference_amount']], 'output' => 'joined']], 'outputs' => ['joined'],
         'exchange' => ['joined' => ['dataset_key' => 'budget-comparison', 'name' => 'Budget comparison', 'coverage' => 'March 2024', 'requires_review' => false,
-            'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB'], ['name' => 'reference_amount', 'type' => 'decimal', 'meaning' => 'Reference allocation', 'unit' => 'ETB', 'currency' => 'USD']]]]];
+            'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB'], ['name' => 'reference_amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'USD']]]]];
     $join = $processing->configure($manager, $joinDefinition);
     $failedJoin = $processing->execute($user, $join, []);
     expect($failedJoin->status)->toBe('FAILED')->and($failedJoin->findings['admission'][0])->toContain('currency');
@@ -152,11 +152,19 @@ test('source meaning unit and currency drift block processing without invalidati
     $resolved = $processing->configure($manager, [...$definition, 'name' => 'Contract drift', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]], 'exchange' => $output]);
     expect($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED');
     if ($attribute === 'meaning') {
-        $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Interpret budget', 'fields' => [
+        $identity = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Interpret budget', 'fields' => [
             ['source' => 'department', 'target' => 'department', 'required' => true],
             ['source' => 'amount', 'target' => 'amount', 'required' => true],
         ]]);
         $output['totals']['fields'][1]['meaning'] = 'Harmonized allocation';
+        $unresolved = $processing->configure($manager, ['name' => 'Mapped budget meaning', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]],
+            'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $identity->id, 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => $output]);
+        $failedMapping = $processing->execute($user, $unresolved, []);
+        expect($failedMapping->status)->toBe('FAILED')->and($failedMapping->findings['admission'][0])->toContain('meaning');
+        $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Interpret budget', 'fields' => [
+            ['source' => 'department', 'target' => 'department', 'required' => true],
+            ['source' => 'amount', 'target' => 'amount', 'required' => true, 'source_meaning' => $value, 'target_meaning' => 'Harmonized allocation', 'meaning_resolution' => 'Manager reconciled this classification for the output contract.'],
+        ]]);
         $mapped = $processing->configure($manager, ['name' => 'Mapped budget meaning', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]],
             'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => $output]);
         expect($processing->execute($user, $mapped, [])->status)->toBe('SUCCEEDED');

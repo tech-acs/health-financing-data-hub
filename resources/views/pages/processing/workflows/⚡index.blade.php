@@ -223,7 +223,7 @@ new class extends Component
         <x-ui.panel title="Versioned field mappings" description="Map source columns to dataset fields, with optional value replacements. Existing versions and runs remain unchanged.">
             <form wire:submit="saveMapping" class="grid gap-4 sm:grid-cols-2">
                 <x-ui.input id="mapping-name" label="Mapping name" wire:model="mappingName" required />
-                <div class="sm:col-span-2"><x-ui.textarea id="mapping-fields" label="Field rules (JSON list)" wire:model="mappingFields" required hint='Example: [{"source":"Org ID","target":"organization_id","required":true},{"source":"Kind","target":"category","required":true,"replacements":{"HC":"Health centre"}}]' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="mapping-fields" label="Field rules (JSON list)" wire:model="mappingFields" required hint='Example: [{"source":"Org ID","target":"organization_id","required":true},{"source":"Kind","target":"category","required":true,"replacements":{"HC":"Health centre"}}]. To change a field meaning, declare source_meaning, target_meaning and a meaning_resolution rationale on its mapping rule.' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveMapping"><span wire:loading.remove wire:target="saveMapping">Save mapping version</span><span wire:loading wire:target="saveMapping">Saving...</span></x-ui.button></div>
             </form>
             @if ($this->mappingVersions->isEmpty())<x-ui.empty-state title="No mappings yet" description="Save a field mapping to use it in a workflow." icon="sources" />

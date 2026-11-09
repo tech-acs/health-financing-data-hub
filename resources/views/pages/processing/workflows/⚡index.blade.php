@@ -19,6 +19,8 @@ new class extends Component
     public string $secondInputSource = 'warehouse';
     public string $inputRequirements = '';
     public string $secondInputRequirements = '';
+    public string $additionalInputs = '';
+    public string $workflowSteps = '';
     public bool $joinInputs = false;
     public string $joinLeftField = 'organization_id';
     public string $joinRightField = 'organization_id';
@@ -124,6 +126,13 @@ new class extends Component
         if (filled($this->secondInputName)) {
             $inputs[] = ['name' => $this->secondInputName, 'source' => $this->secondInputSource, 'required_fields' => $requirements($this->secondInputRequirements), 'default_version_id' => $this->secondDefaultVersionId];
         }
+        if (filled($this->additionalInputs)) {
+            $extra = json_decode($this->additionalInputs, true);
+            if (! is_array($extra) || ! array_is_list($extra)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['additionalInputs' => 'Enter a JSON list of additional named inputs.']);
+            }
+            array_push($inputs, ...$extra);
+        }
         $steps = [['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
             'target_level' => $this->targetLevel ?: null]];
         if ($this->useMapping) {
@@ -147,6 +156,13 @@ new class extends Component
         if (filled($this->secondOutputName) && ! $this->useMapping) {
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
                 'group_by' => array_map('trim', explode(',', $this->secondGroupBy)), 'value_field' => $this->secondValueField, 'output' => $this->secondOutputName];
+        }
+        if (filled($this->workflowSteps)) {
+            $customSteps = json_decode($this->workflowSteps, true);
+            if (! is_array($customSteps) || ! array_is_list($customSteps)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['workflowSteps' => 'Enter a JSON list of ordered processing steps.']);
+            }
+            $steps = $customSteps;
         }
         $exchange = [];
         if (filled($this->exchangeContract)) {
@@ -223,6 +239,7 @@ new class extends Component
                 <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Warehouse</option><option value="exchange">Exchange</option></x-ui.select>
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-second-requirements" label="Second input required fields (JSON list, optional)" wire:model="secondInputRequirements" hint='For Exchange inputs, type, meaning and unit must match the admitted contract when specified.' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-additional-inputs" label="Additional named inputs (JSON list, optional; up to five total)" wire:model="additionalInputs" hint='Example: [{"name":"other_reference","source":"exchange","default_version_id":42,"required_fields":[{"name":"code","type":"string"}]}]. Steps and selected outputs remain explicit.' /></div>
                 <x-ui.checkbox id="processing-combine" label="Combine compatible input rows before aggregating" wire:model="combineInputs" hint="Requires a second named input. Both datasets must have the same fields." />
                 <x-ui.checkbox id="processing-join" label="Join first input with second input explicitly" wire:model.live="joinInputs" hint="The reference key must be unique and every first-input row must match. No join runs until a user starts processing." />
                 @if ($joinInputs)
@@ -244,6 +261,7 @@ new class extends Component
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 @endif
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-steps" label="Ordered workflow steps (JSON list, optional advanced configuration)" wire:model="workflowSteps" hint='Overrides the controls above to combine three or more named inputs. Example: [{"type":"join","input":"budget","with":"reference","left_field":"organization_id","right_field":"organization_id","select":[{"field":"name","as":"organization_name"}],"output":"joined"}]. Select final outputs below.' /></div>
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>

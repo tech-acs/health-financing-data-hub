@@ -45,7 +45,7 @@ class ProcessingWorkflowService
             'steps.*.input' => ['required', 'string'],
             'steps.*.output' => ['required', 'alpha_dash', 'max:50'],
             'steps.*.mapping_id' => ['required_if:steps.*.type,map', 'integer'],
-            'steps.*.with' => ['required_if:steps.*.type,union', 'string'],
+            'steps.*.with' => ['nullable', 'string'],
             'steps.*.left_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
             'steps.*.right_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
             'steps.*.select' => ['required_if:steps.*.type,join', 'array', 'min:1'],
@@ -86,6 +86,9 @@ class ProcessingWorkflowService
             }
         }
         foreach ($data['steps'] as &$step) {
+            if (in_array($step['type'], ['union', 'join'], true) && blank($step['with'] ?? null)) {
+                throw ValidationException::withMessages(['steps' => 'Union and join steps require a named second input.']);
+            }
             if ($step['type'] === 'aggregate' && (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true))) {
                 throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
             }
@@ -270,6 +273,7 @@ class ProcessingWorkflowService
                         $dataset = $this->exchange->processingInput($actor, $id);
                         $entry['checksum'] = hash('sha256', json_encode($dataset->records, JSON_THROW_ON_ERROR));
                         $this->exchange->validateProcessingRequirements($actor, $dataset, $input['required_fields'] ?? []);
+                        $this->validateInputFields($dataset->records, $input['required_fields'] ?? [], $name);
                     }
                     $entry['status'] = 'available';
                     $entry['message'] = 'Ready for processing.';
@@ -285,29 +289,42 @@ class ProcessingWorkflowService
             }
             $resolved[$name] = $entry;
         }
-        foreach ($workflow->steps as $step) {
-            if ($step['type'] !== 'join' || ! isset($resolved[$step['input']], $resolved[$step['with']])
-                || $resolved[$step['input']]['status'] !== 'available' || $resolved[$step['with']]['status'] !== 'available') {
-                continue;
-            }
-            foreach ([$step['input'] => [$step['left_field']], $step['with'] => [$step['right_field'], ...array_column($step['select'], 'field')]] as $name => $fields) {
-                if (! isset($resolved[$name])) {
-                    continue;
-                }
-                $entry = $resolved[$name];
-                $rows = $entry['source'] === 'warehouse'
-                    ? array_map(fn (array $row): array => $row['record'], $this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $entry['version_id'])))
-                    : array_column($this->exchange->processingRecords($actor, $entry['version_id'], $entry['checksum']), 'data');
-                foreach ($rows as $index => $row) {
-                    foreach ($fields as $field) {
-                        if (! array_key_exists($field, $row) || ! is_scalar($row[$field]) || $row[$field] === '') {
-                            $resolved[$name]['status'] = 'incompatible';
-                            $resolved[$name]['message'] = 'Join row '.($index + 1).' needs a non-empty '.$field.'.';
+        if (collect($resolved)->every(fn (array $input): bool => $input['status'] === 'available')) {
+            $resolved = $this->preflightJoins($actor, $workflow, $resolved);
+        }
 
-                            break 2;
-                        }
-                    }
-                }
+        return $resolved;
+    }
+
+    /** @param array<string, array<string, mixed>> $resolved @return array<string, array<string, mixed>> */
+    private function preflightJoins(User $actor, ProcessingWorkflow $workflow, array $resolved): array
+    {
+        if (! collect($workflow->steps)->contains('type', 'join')) {
+            return $resolved;
+        }
+        $records = [];
+        foreach ($resolved as $name => $input) {
+            $records[$name] = $input['source'] === 'warehouse'
+                ? array_map(fn (array $row): array => ['data' => $row['record'], 'lineage' => []], $this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])))
+                : $this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']);
+        }
+        foreach ($workflow->steps as $step) {
+            try {
+                $records[$step['output']] = match ($step['type']) {
+                    'map' => $this->map($records[$step['input']], $step),
+                    'aggregate' => $this->aggregate($records[$step['input']], $step),
+                    'union' => $this->union($records[$step['input']], $records[$step['with']]),
+                    'join' => $this->join($records[$step['input']], $records[$step['with']], $step),
+                    default => throw ValidationException::withMessages(['steps' => 'Unknown processing step type.']),
+                };
+            } catch (ValidationException $exception) {
+                $message = implode(' ', array_merge(...array_values($exception->errors())));
+                $name = $step['type'] === 'join' && str_starts_with($message, 'Reference') && isset($resolved[$step['with']])
+                    ? $step['with'] : (isset($resolved[$step['input']]) ? $step['input'] : array_key_first($resolved));
+                $resolved[$name]['status'] = 'incompatible';
+                $resolved[$name]['message'] = 'Step '.$step['output'].': '.$message;
+
+                return $resolved;
             }
         }
 

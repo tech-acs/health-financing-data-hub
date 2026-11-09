@@ -117,7 +117,7 @@ class SourceSubmissionService
         $pipelineManifest = [];
         if ($findings === [] && $pipeline !== null && $preparedContext === null) {
             try {
-                $pipelineContext = $this->pipelineRunner->run($pipeline, new IngestionPipelineContext(
+                $pipelineContext = $this->pipelineRunner->collect($pipeline, new IngestionPipelineContext(
                     actor: $actor,
                     payload: $payload,
                     metadata: [...$metadata, 'format' => $attributes['format'] ?? null],

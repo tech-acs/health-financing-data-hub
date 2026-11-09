@@ -202,7 +202,7 @@ class SourceIngestionPipelineService
             throw ValidationException::withMessages(['concepts' => 'At least one concept is required.']);
         }
 
-        $context = $this->runner->run($pipeline, new IngestionPipelineContext(
+        $context = $this->runner->collect($pipeline, new IngestionPipelineContext(
             actor: $operator,
             payload: '',
             metadata: [

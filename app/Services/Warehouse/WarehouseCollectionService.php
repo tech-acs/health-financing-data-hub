@@ -1,0 +1,259 @@
+<?php
+
+namespace App\Services\Warehouse;
+
+use App\Enums\SourceIngestionPipelineStatus;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceIngestionPipeline;
+use App\Models\User;
+use App\Models\WarehouseDatasetEdition;
+use App\Models\WarehouseDatasetSeries;
+use App\Models\WarehouseDatasetVersion;
+use App\Services\SourceAuthorizationGrantService;
+use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
+use App\Services\SourceIngestionPipelines\SourceIngestionAdapterRegistry;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Spatie\SimpleExcel\SimpleExcelReader;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
+
+class WarehouseCollectionService
+{
+    public function __construct(
+        private readonly SourceAuthorizationGrantService $grants,
+        private readonly SourceIngestionAdapterRegistry $adapters,
+    ) {}
+
+    /** @param array<string, mixed> $attributes */
+    public function collect(User $actor, array $attributes, ?UploadedFile $file = null): WarehouseDatasetVersion
+    {
+        $input = Validator::make($attributes, [
+            'grant_id' => ['required', 'integer'],
+            'series_name' => ['required', 'string', 'max:255'],
+            'coverage' => ['required', 'string', 'max:100'],
+            'concept' => ['required', 'string'],
+            'period' => ['required', 'string'],
+            'geography' => ['required', 'string'],
+            'provenance_uri' => ['nullable', 'url', 'max:2048'],
+        ])->validate();
+        $grant = $this->grants->authorizeForStaging($actor, [
+            'grant_id' => (int) $input['grant_id'], 'concept' => $input['concept'],
+            'period' => $input['period'], 'geography' => $input['geography'],
+        ]);
+        $pipeline = SourceIngestionPipeline::query()->with('steps')->where('data_source_id', $grant->data_source_id)
+            ->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')->first();
+        if ($pipeline === null) {
+            throw ValidationException::withMessages(['grant_id' => 'This source has no active collection pipeline.']);
+        }
+        $first = $pipeline->steps->first();
+        $acquisition = in_array($first?->adapter_key, ['api_pull', 'sftp_pickup'], true);
+        if ($acquisition === ($file !== null)) {
+            throw ValidationException::withMessages(['file' => $acquisition ? 'This pipeline acquires its own source; do not upload a file.' : 'Upload a file for this source pipeline.']);
+        }
+        if ($file !== null) {
+            Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
+        }
+        $context = new IngestionPipelineContext($actor, $file?->get() ?? '', ['format' => strtoupper((string) ($file?->getClientOriginalExtension() ?? ''))]);
+        if ($acquisition) {
+            $context = $this->adapters->resolve($first)->handle($context, fn (IngestionPipelineContext $result): IngestionPipelineContext => $result);
+        }
+        $format = strtoupper((string) ($context->metadata['format'] ?? ''));
+        $parserStep = $pipeline->steps->firstWhere('adapter_key', 'file_parser');
+        if ($parserStep === null) {
+            throw ValidationException::withMessages(['grant_id' => 'The assigned pipeline needs a file parser before collection.']);
+        }
+        $configuration = $parserStep->getAttribute('configuration');
+        $configuration = is_array($configuration) ? $configuration : [];
+        $allowedFormats = $configuration['allowed_formats'] ?? ['CSV', 'JSON', 'XLSX'];
+        $findings = [];
+        $preview = [];
+        if (! in_array($format, ['CSV', 'JSON', 'XLSX'], true) || ! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true)) {
+            $findings[] = 'Unsupported format. Configure a CSV, JSON or XLSX source.';
+        } else {
+            try {
+                [$preview, $findings] = $this->preview($context->payload, $format, $configuration);
+            } catch (Throwable) {
+                $findings[] = 'The source could not be read as '.$format.'. Check the file and parsing configuration.';
+            }
+        }
+        if ($pipeline->steps->contains('adapter_key', 'aggregation')) {
+            $findings[] = 'This pipeline contains semantic aggregation. A manager must reconfigure it in Data Processing before the dataset is ready.';
+        }
+        $status = $preview === [] ? 'UNREADABLE' : ($findings === [] ? 'READY' : 'NEEDS_ATTENTION');
+        $disk = config('filesystems.default');
+        $path = 'warehouse/originals/'.Str::uuid();
+        Storage::disk($disk)->put($path, $context->payload);
+
+        try {
+            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $preview, $findings, $status): WarehouseDatasetVersion {
+                $series = WarehouseDatasetSeries::query()->firstOrCreate(
+                    ['data_source_id' => $grant->data_source_id, 'name' => $input['series_name']],
+                    ['country_code' => $grant->country_code],
+                );
+                $edition = WarehouseDatasetEdition::query()->firstOrCreate([
+                    'warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage'],
+                ]);
+                $edition = WarehouseDatasetEdition::query()->whereKey($edition->id)->lockForUpdate()->firstOrFail();
+
+                return $edition->versions()->create([
+                    'source_ingestion_pipeline_id' => $pipeline->id,
+                    'source_authorization_grant_id' => $grant->id,
+                    'collected_by_user_id' => $actor->id,
+                    'country_code' => $grant->country_code,
+                    'version_number' => ($edition->versions()->max('version_number') ?? 0) + 1,
+                    'status' => $status,
+                    'format' => $format,
+                    'original_filename' => $file?->getClientOriginalName(),
+                    'provenance_uri' => $input['provenance_uri'] ?? null,
+                    'file_path' => $path,
+                    'checksum' => hash('sha256', $context->payload),
+                    'preview' => $preview,
+                    'findings' => $findings,
+                    'pipeline_manifest' => [...$context->manifest, 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version],
+                ]);
+            });
+        } catch (Throwable $exception) {
+            Storage::disk($disk)->delete($path);
+
+            throw $exception;
+        }
+    }
+
+    public function selectCurrent(User $actor, WarehouseDatasetEdition $edition, WarehouseDatasetVersion $version): void
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code') && $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines'), 403);
+        abort_unless($edition->series?->country_code === $actor->country_code && $version->warehouse_dataset_edition_id === $edition->id, 404);
+        if ($version->status !== 'READY') {
+            throw ValidationException::withMessages(['version' => 'Only ready versions can be selected as current.']);
+        }
+        $edition->update(['current_version_id' => $version->id]);
+    }
+
+    public function view(User $actor, WarehouseDatasetVersion $version): WarehouseDatasetVersion
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code') && $version->country_code === $actor->country_code, 403);
+        $grant = $version->grant;
+        abort_unless(($actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines'))
+            || ($grant !== null && SourceAuthorizationGrant::query()->whereKey($grant->id)->where('status', 'ACTIVE')
+                ->where('effective_from', '<=', now())
+                ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
+                ->whereJsonContains('operations', 'access')
+                ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id))->exists()), 403);
+
+        return $version->load('edition.series.dataSource');
+    }
+
+    /** @return Collection<int, SourceAuthorizationGrant> */
+    public function availableGrants(User $actor): Collection
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+
+        return SourceAuthorizationGrant::query()->with('dataSource.ingestionPipelines.steps')
+            ->where('country_code', $actor->country_code)->where('status', 'ACTIVE')->whereJsonContains('operations', 'staging')
+            ->where('effective_from', '<=', now())
+            ->where(fn ($query) => $query->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
+            ->whereHas('authorizedUsers', fn ($query) => $query->whereKey($actor->id))
+            ->get()->filter(fn (SourceAuthorizationGrant $grant): bool => $grant->dataSource?->ingestionPipelines->contains('status', SourceIngestionPipelineStatus::Active) ?? false);
+    }
+
+    /** @return Collection<int, WarehouseDatasetVersion> */
+    public function catalogue(User $actor): Collection
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+        $manager = $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines');
+
+        return WarehouseDatasetVersion::query()->with('edition.series.dataSource', 'grant')
+            ->where('country_code', $actor->country_code)
+            ->when(! $manager, fn ($query) => $query->whereHas('grant', fn ($grant) => $grant->where('status', 'ACTIVE')->whereJsonContains('operations', 'access')
+                ->where('effective_from', '<=', now())->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
+                ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id))))
+            ->latest('id')->limit(100)->get();
+    }
+
+    public function download(User $actor, WarehouseDatasetVersion $version): BinaryFileResponse|StreamedResponse
+    {
+        $this->view($actor, $version);
+
+        return Storage::disk(config('filesystems.default'))->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
+    }
+
+    /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>} */
+    private function preview(string $payload, string $format, array $configuration): array
+    {
+        if ($format === 'JSON') {
+            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+            $records = data_get($decoded, $configuration['records_path'] ?? 'records') ?? $decoded;
+            if (! is_array($records) || ! array_is_list($records)) {
+                return [[], ['JSON must contain a list of records.']];
+            }
+        } elseif ($format === 'CSV') {
+            $lines = preg_split('/\r\n|\r|\n/', trim($payload));
+            $lines = array_slice($lines ?: [], max(0, (int) ($configuration['header_row'] ?? 1) - 1));
+            $headers = str_getcsv(array_shift($lines) ?? '');
+            $records = [];
+            $findings = [];
+            if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
+                $findings[] = 'Header contains empty or duplicate column names.';
+            }
+            foreach ($lines as $index => $line) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                $values = str_getcsv($line);
+                if (count($values) !== count($headers)) {
+                    $findings[] = 'Row '.($index + 2).' has a different column count.';
+
+                    continue;
+                }
+                $records[] = array_combine($headers, $values);
+            }
+        } else {
+            $path = tempnam(sys_get_temp_dir(), 'warehouse-');
+            if ($path === false) {
+                throw new \RuntimeException('Unable to prepare spreadsheet.');
+            }
+            $xlsx = $path.'.xlsx';
+            file_put_contents($xlsx, $payload);
+            @unlink($path);
+            try {
+                $reader = SimpleExcelReader::create($xlsx)->trimHeaderRow()->trimValues();
+                if (filled($configuration['sheet_name'] ?? null)) {
+                    $reader = $reader->fromSheetName($configuration['sheet_name']);
+                }
+                if (($configuration['header_row'] ?? 1) > 1) {
+                    $reader = $reader->headerOnRow((int) $configuration['header_row'] - 1);
+                }
+                $records = $reader->getRows()->take(10)->all();
+                $findings = [];
+            } finally {
+                @unlink($xlsx);
+            }
+        }
+        $findings ??= [];
+        if ($records === []) {
+            $findings[] = 'No data rows were found. Check the configured sheet and header row.';
+        }
+        $headers = [];
+        foreach ($records as $index => $record) {
+            if (! is_array($record) || array_is_list($record)) {
+                $findings[] = 'Row '.($index + 1).' is not a keyed record.';
+
+                continue;
+            }
+            if ($headers === []) {
+                $headers = array_keys($record);
+            } elseif (array_keys($record) !== $headers) {
+                $findings[] = 'Row '.($index + 1).' has different columns from the first row.';
+            }
+        }
+
+        return [array_slice(array_values(array_filter($records, 'is_array')), 0, 10), array_values(array_unique($findings))];
+    }
+}

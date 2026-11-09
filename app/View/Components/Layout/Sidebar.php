@@ -69,6 +69,14 @@ class Sidebar extends Component
     {
         return array_values(array_filter([
             [
+                'label' => 'Data Warehouse',
+                'items' => array_filter([
+                    $this->item('Collected datasets', 'warehouse.datasets.index', 'warehouse', 'sources', [
+                        $this->child('Series & editions', 'warehouse.datasets.index', activeRoutes: ['warehouse.datasets.index', 'warehouse.datasets.show']),
+                    ], visible: Gate::allows('viewAny', SourceSubmission::class)),
+                ], $this->visibleItem(...)),
+            ],
+            [
                 'label' => 'Data Ingestion',
                 'items' => array_filter([
                     $this->item('Sources', 'workspace.sources.index', 'sources', 'sources', [

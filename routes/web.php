@@ -24,6 +24,7 @@ use App\Models\SourceOwner;
 use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
+use App\Models\WarehouseDatasetVersion;
 use App\Services\GhedSubmissionPackageService;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
@@ -34,6 +35,7 @@ use App\Services\PolicyComparisonService;
 use App\Services\PolicyDashboardService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
+use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/setup', [InstallationController::class, 'create'])->name('installation.create');
@@ -73,6 +75,13 @@ Route::middleware([
     Route::livewire('/dashboard', 'pages::dashboard.index')->name('dashboard');
 
     Route::view('/design-system', 'design-system')->name('design-system');
+
+    Route::livewire('/warehouse/datasets', 'pages::warehouse.datasets.index')
+        ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');
+    Route::livewire('/warehouse/datasets/{version}', 'pages::warehouse.datasets.index')
+        ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
+    Route::get('/warehouse/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
+        ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
 
     Route::view('/help/sha-2011-primer', 'pages.help.sha-2011-primer')
         ->name('help.sha-2011-primer');

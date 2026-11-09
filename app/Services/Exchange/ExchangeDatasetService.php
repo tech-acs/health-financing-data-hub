@@ -105,8 +105,13 @@ class ExchangeDatasetService
         }
         $names = array_column($fields, 'name');
         foreach ($rows as $index => $row) {
-            if (! isset($row['data']) || ! is_array($row['data']) || array_diff(array_keys($row['data']), $names) !== [] || array_diff($names, array_keys($row['data'])) !== []) {
-                throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' does not match the declared fields.']);
+            if (! isset($row['data']) || ! is_array($row['data'])) {
+                throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' does not match the declared fields. Check the configured mapping and output.']);
+            }
+            $missing = array_diff($names, array_keys($row['data']));
+            $unexpected = array_diff(array_keys($row['data']), $names);
+            if ($missing !== [] || $unexpected !== []) {
+                throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' does not match the declared fields. Missing: '.(implode(', ', $missing) ?: 'none').'; unexpected: '.(implode(', ', $unexpected) ?: 'none').'. Update this output contract or its mapping.']);
             }
             foreach ($fields as $field) {
                 $value = $row['data'][$field['name']];

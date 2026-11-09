@@ -5,6 +5,7 @@ namespace App\Services\Processing;
 use App\Models\ProcessingMapping;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -35,11 +36,13 @@ class ProcessingMappingService
             }
         }
 
-        return DB::transaction(function () use ($actor, $data): ProcessingMapping {
-            $previous = ProcessingMapping::query()->where('name', $data['name'])->lockForUpdate()->max('version');
+        return Cache::lock('processing-mapping-version:'.$actor->country_code.':'.hash('sha256', $data['name']), 10)->block(5, function () use ($actor, $data): ProcessingMapping {
+            return DB::transaction(function () use ($actor, $data): ProcessingMapping {
+                $previous = ProcessingMapping::query()->where('name', $data['name'])->max('version');
 
-            return ProcessingMapping::create([...$data, 'version' => ($previous ?? 0) + 1,
-                'country_code' => $actor->country_code, 'created_by_user_id' => $actor->id]);
+                return ProcessingMapping::create([...$data, 'version' => ($previous ?? 0) + 1,
+                    'country_code' => $actor->country_code, 'created_by_user_id' => $actor->id]);
+            });
         });
     }
 

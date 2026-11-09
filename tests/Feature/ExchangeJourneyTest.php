@@ -101,7 +101,7 @@ test('an organization register and a budget extract share the lifecycle but keep
     expect(ob_get_clean())->toContain('organization_id,category,name')->toContain('001,"Health centre","North Clinic"');
 
     $second = $mappings->configure($manager, ['name' => 'Organization fields', 'fields' => [...array_slice($fields, 0, 1), [...$fields[1], 'replacements' => ['HC' => 'Clinic']], $fields[2]]]);
-    $secondWorkflow = $processing->configure($manager, [...$definition, 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $second->id, 'output' => 'organizations']]]);
+    $secondWorkflow = $processing->configure($manager, [...$definition, 'name' => 'Prepare organization categories', 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $second->id, 'output' => 'organizations']]]);
     $secondRun = $processing->execute($steward, $secondWorkflow, []);
     expect($second->version)->toBe(2)
         ->and($secondRun->status)->toBe('SUCCEEDED')
@@ -130,11 +130,27 @@ test('a register mapping reports a missing required source without changing unre
     $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
     $grant->authorizedUsers()->attach([$steward->id, $analyst->id]);
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organizations', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Title\n001,North Clinic"));
-    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Register', 'fields' => [['source' => 'Kind', 'target' => 'category', 'required' => true]]]);
-    $workflow = app(ProcessingWorkflowService::class)->configure($manager, ['name' => 'Register', 'inputs' => [['name' => 'register', 'default_version_id' => $version->id]], 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'outputs' => ['organizations'], 'exchange' => ['organizations' => ['name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
-    $failed = app(ProcessingWorkflowService::class)->execute($steward, $workflow, []);
+    $mappings = app(ProcessingMappingService::class);
+    $processing = app(ProcessingWorkflowService::class);
+    $good = $mappings->configure($manager, ['name' => 'Register identifier', 'fields' => [['source' => 'Org ID', 'target' => 'organization_id', 'required' => true]]]);
+    $contract = ['name' => 'Identifiers', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier']]];
+    $base = ['inputs' => [['name' => 'register', 'default_version_id' => $version->id]], 'outputs' => ['organizations']];
+    $passing = $processing->configure($manager, ['name' => 'Identifiers', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $good->id]], 'exchange' => ['organizations' => $contract]]);
+    expect($processing->execute($steward, $passing, [])->status)->toBe('SUCCEEDED');
+    $dataset = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
+    $mapping = $mappings->configure($manager, ['name' => 'Register category', 'fields' => [['source' => 'Kind', 'target' => 'category', 'required' => true]]]);
+    $workflow = $processing->configure($manager, ['name' => 'Categories', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'exchange' => ['organizations' => ['name' => 'Categories', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
+    $failed = $processing->execute($steward, $workflow, []);
     expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('Kind')
-        ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toBeEmpty();
+        ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toHaveCount(1)
+        ->and(app(ExchangeDatasetService::class)->preview($analyst, $dataset)[0]['data'])->toBe(['organization_id' => '001']);
+    $wrongContract = $processing->configure($manager, ['name' => 'Incompatible register contract', ...$base,
+        'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $good->id]],
+        'exchange' => ['organizations' => ['name' => 'Unrelated schema', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'sha_code', 'type' => 'string', 'meaning' => 'Wrong requirement']]]]]);
+    $contractFailure = $processing->execute($steward, $wrongContract, []);
+    expect($contractFailure->findings['admission'][0])->toContain('Missing: sha_code')->toContain('unexpected: organization_id')
+        ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toHaveCount(1)
+        ->and(app(ExchangeDatasetService::class)->preview($analyst, $dataset)[0]['data'])->toBe(['organization_id' => '001']);
 });
 
 test('independent output contracts admit unlike schemas while invalid and review-required outputs stay in their runs', function () {

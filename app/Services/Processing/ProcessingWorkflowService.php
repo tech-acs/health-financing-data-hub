@@ -16,7 +16,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -313,29 +312,70 @@ class ProcessingWorkflowService
         if (! collect($workflow->steps)->contains('type', 'join')) {
             return $resolved;
         }
-        $records = [];
+        $fields = [];
+        $directRows = [];
         foreach ($resolved as $name => $input) {
-            $records[$name] = $input['source'] === 'warehouse'
-                ? array_map(fn (array $row): array => ['data' => $row['record'], 'lineage' => []], $this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])))
-                : $this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']);
-        }
-        foreach ($workflow->steps as $step) {
             try {
-                $records[$step['output']] = match ($step['type']) {
-                    'map' => $this->map($records[$step['input']], $step),
-                    'aggregate' => $this->aggregate($records[$step['input']], $step),
-                    'union' => $this->union($records[$step['input']], $records[$step['with']]),
-                    'join' => $this->join($records[$step['input']], $records[$step['with']], $step),
-                    default => throw ValidationException::withMessages(['steps' => 'Unknown processing step type.']),
-                };
-            } catch (ValidationException $exception) {
-                $message = implode(' ', array_merge(...array_values($exception->errors())));
-                $name = $step['type'] === 'join' && Str::startsWith($message, 'Reference') && isset($resolved[$step['with']])
-                    ? $step['with'] : (isset($resolved[$step['input']]) ? $step['input'] : array_key_first($resolved));
-                $resolved[$name]['status'] = 'incompatible';
-                $resolved[$name]['message'] = 'Step '.$step['output'].': '.$message;
+                $directRows[$name] = $input['source'] === 'warehouse'
+                    ? array_column($this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])), 'record')
+                    : array_column($this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']), 'data');
+                $fields[$name] = array_keys($directRows[$name][0] ?? []);
+            } catch (AuthorizationException|HttpException) {
+                $resolved[$name]['status'] = 'restricted';
+                $resolved[$name]['message'] = 'Input access changed during inspection.';
 
                 return $resolved;
+            } catch (ValidationException $exception) {
+                $resolved[$name]['status'] = 'incompatible';
+                $resolved[$name]['message'] = implode(' ', array_merge(...array_values($exception->errors())));
+
+                return $resolved;
+            }
+        }
+        foreach ($workflow->steps as $step) {
+            $sourceFields = $fields[$step['input']];
+            if ($step['type'] === 'map') {
+                $fields[$step['output']] = array_column($step['mapping']['fields'], 'target');
+            } elseif ($step['type'] === 'aggregate') {
+                $fields[$step['output']] = [...$step['group_by'], $step['value_field']];
+            } elseif ($step['type'] === 'union') {
+                $fields[$step['output']] = $sourceFields;
+            } elseif ($step['type'] === 'join') {
+                $referenceFields = $fields[$step['with']];
+                $required = [$step['right_field'], ...array_column($step['select'], 'field')];
+                $missingLeft = array_diff([$step['left_field']], $sourceFields);
+                $missingRight = array_diff($required, $referenceFields);
+                $collisions = array_intersect(array_column($step['select'], 'as'), $sourceFields);
+                if ($missingLeft !== [] || $missingRight !== [] || $collisions !== []) {
+                    $name = $missingRight !== [] && isset($resolved[$step['with']]) ? $step['with'] : (isset($resolved[$step['input']]) ? $step['input'] : array_key_first($resolved));
+                    $resolved[$name]['status'] = 'incompatible';
+                    $resolved[$name]['message'] = 'Join '.$step['output'].' needs available fields. Missing first: '.(implode(', ', $missingLeft) ?: 'none').'; missing reference: '.(implode(', ', $missingRight) ?: 'none').'; duplicate output: '.(implode(', ', $collisions) ?: 'none').'.';
+
+                    return $resolved;
+                }
+                $fields[$step['output']] = [...$sourceFields, ...array_column($step['select'], 'as')];
+                if (isset($directRows[$step['input']], $directRows[$step['with']])) {
+                    $keys = [];
+                    foreach ($directRows[$step['with']] as $row) {
+                        $value = $row[$step['right_field']] ?? null;
+                        if (! is_scalar($value) || $value === '' || isset($keys[get_debug_type($value).':'.(string) $value])) {
+                            $resolved[$step['with']]['status'] = 'incompatible';
+                            $resolved[$step['with']]['message'] = 'Reference join keys must be non-empty and unique.';
+
+                            return $resolved;
+                        }
+                        $keys[get_debug_type($value).':'.(string) $value] = true;
+                    }
+                    foreach ($directRows[$step['input']] as $row) {
+                        $value = $row[$step['left_field']] ?? null;
+                        if (! is_scalar($value) || ! isset($keys[get_debug_type($value).':'.(string) $value])) {
+                            $resolved[$step['input']]['status'] = 'incompatible';
+                            $resolved[$step['input']]['message'] = 'A first-input join key has no reference match.';
+
+                            return $resolved;
+                        }
+                    }
+                }
             }
         }
 

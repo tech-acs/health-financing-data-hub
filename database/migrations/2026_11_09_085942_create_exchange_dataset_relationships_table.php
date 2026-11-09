@@ -16,7 +16,7 @@ return new class extends Migration
             $table->string('country_code', 3)->index();
             $table->foreignId('left_dataset_id')->constrained('exchange_datasets');
             $table->string('left_field');
-            $table->foreignId('right_dataset_id')->constrained('exchange_datasets');
+            $table->foreignId('right_dataset_id')->constrained('exchange_datasets')->index();
             $table->string('right_field');
             $table->text('description');
             $table->foreignId('created_by_user_id')->constrained('users');

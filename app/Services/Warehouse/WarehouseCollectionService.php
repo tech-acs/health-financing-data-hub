@@ -232,6 +232,34 @@ class WarehouseCollectionService
         return $this->view($actor, WarehouseDatasetVersion::findOrFail($versionId));
     }
 
+    /** @return array{grant_id: int, scope: array<string, string>, terms: string} */
+    public function exchangeConditions(User $actor, int $versionId): array
+    {
+        $version = $this->processingVersion($actor, $versionId);
+        $this->authorizeProcessing($actor, $version);
+
+        $condition = ['grant_id' => $version->source_authorization_grant_id, 'scope' => $version->authorized_scope, 'terms' => $version->grant->data_usage_terms];
+        $this->authorizeExchangeReuse($actor, $condition);
+
+        return $condition;
+    }
+
+    /** @param array{grant_id: int, scope: array<string, string>, terms: string} $condition */
+    public function authorizeExchangeAccess(User $actor, array $condition, bool $export = false): void
+    {
+        $this->grants->authorize($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id'], 'operation' => 'access']);
+        $this->authorizeExchangeReuse($actor, $condition);
+        if ($export) {
+            $this->grants->authorize($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id'], 'operation' => 'export']);
+        }
+    }
+
+    /** @param array{grant_id: int, scope: array<string, string>, terms: string} $condition */
+    private function authorizeExchangeReuse(User $actor, array $condition): void
+    {
+        $this->grants->authorize($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id'], 'operation' => 'reuse']);
+    }
+
     /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>, array<int, string>} */
     private function preview(string $payload, string $format, array $configuration, ?int $limit = 10): array
     {

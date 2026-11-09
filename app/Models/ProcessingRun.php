@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * @property array<string, array<string, mixed>> $inputs
  * @property array<string, mixed> $results
+ * @property array<string, mixed> $configuration
+ * @property array<string, array<int, string>> $findings
  */
 class ProcessingRun extends Model
 {

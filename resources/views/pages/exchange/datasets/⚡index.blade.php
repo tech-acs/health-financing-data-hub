@@ -1,0 +1,93 @@
+<?php
+
+use App\Models\ExchangeDataset;
+use App\Services\Exchange\ExchangeDatasetService;
+use Livewire\Attributes\Computed;
+use Livewire\Component;
+
+new class extends Component
+{
+    public ?int $datasetId = null;
+
+    public string $search = '';
+
+    public string $sort = 'newest';
+
+    private ExchangeDatasetService $exchange;
+
+    public function boot(ExchangeDatasetService $exchange): void
+    {
+        $this->exchange = $exchange;
+    }
+
+    public function mount(?int $dataset = null): void
+    {
+        $this->datasetId = $dataset;
+    }
+
+    #[Computed]
+    public function datasets(): \Illuminate\Support\Collection
+    {
+        return $this->exchange->catalogue(auth()->user())
+            ->filter(fn (ExchangeDataset $dataset): bool => $this->search === '' || str_contains(mb_strtolower($dataset->metadata['name'].' '.$dataset->metadata['coverage']), mb_strtolower(trim($this->search))))
+            ->when($this->sort === 'oldest', fn ($datasets) => $datasets->reverse())
+            ->values();
+    }
+
+    #[Computed]
+    public function selected(): ?ExchangeDataset
+    {
+        return $this->datasetId === null ? null : $this->exchange->detail(auth()->user(), ExchangeDataset::findOrFail($this->datasetId));
+    }
+
+    #[Computed]
+    public function preview(): array
+    {
+        return $this->selected ? $this->exchange->preview(auth()->user(), $this->selected) : [];
+    }
+
+    #[Computed]
+    public function canExport(): bool
+    {
+        return $this->selected !== null && $this->exchange->canExport(auth()->user(), $this->selected);
+    }
+
+    public function render(): mixed
+    {
+        return $this->view();
+    }
+};
+?>
+
+<div class="space-y-6">
+    <x-layout.breadcrumbs :items="[['label' => 'Data Exchange', 'url' => route('exchange.datasets.index')], ['label' => $this->selected ? 'Dataset detail' : 'Catalogue']]" />
+    <x-layout.page-header eyebrow="Data Exchange" title="Exchange datasets" description="Discover governed processed datasets. Admission makes data available here, not publicly published." />
+    @if ($this->selected)
+        @php($dataset = $this->selected)
+        @php($metadata = $dataset->metadata)
+        <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Version #'.$dataset->id">
+            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] }}</x-ui.badge><span class="text-sm text-muted">Exchange only · Not publicly published</span></div>
+            <div class="mt-4 flex flex-wrap gap-3"><x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Back to catalogue</x-ui.button>@if ($this->canExport)<x-ui.button :href="route('exchange.datasets.export', $dataset)">Export CSV</x-ui.button>@else <p class="self-center text-sm text-muted">Export is not permitted by the current source grant.</p>@endif</div>
+            <section class="mt-6" aria-label="Dataset fields"><h2 class="text-sm font-semibold text-foreground">Schema and meaning</h2><dl class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($metadata['fields'] as $field)
+                <div class="rounded border border-border bg-surface-muted p-3"><dt class="font-semibold text-foreground">{{ $field['name'] }} <span class="font-normal text-muted">({{ $field['type'] }})</span></dt><dd class="mt-1 text-sm text-muted">{{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · Unit: {{ $field['unit'] }} @endif</dd></div>
+            @endforeach</dl></section>
+            <section class="mt-6" aria-label="Provenance and use conditions"><h2 class="text-sm font-semibold text-foreground">Provenance and access</h2><p class="mt-2 text-sm text-muted">Processing run #{{ $metadata['provenance']['run_id'] }} · {{ $metadata['provenance']['workflow'] }} v{{ $metadata['provenance']['workflow_version'] }}</p>
+                @foreach ($metadata['access_conditions'] as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
+                @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: Warehouse version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
+            </section>
+        </x-ui.panel>
+        <x-ui.panel title="Preview" description="First 25 rows; download the CSV for the complete admitted dataset.">
+            <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>
+            @foreach ($this->preview as $row)
+                <dl class="mb-3 grid gap-3 rounded border border-border p-3 sm:grid-cols-2 lg:grid-cols-3" wire:key="exchange-row-{{ $dataset->id }}-{{ $loop->index }}">@foreach ($metadata['fields'] as $field)<div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field['name'] }}</dt><dd class="break-words text-sm text-foreground">{{ $row['data'][$field['name']] }}</dd></div>@endforeach<div class="min-w-0 sm:col-span-2 lg:col-span-3"><dt class="text-xs font-semibold text-muted">Source row lineage</dt><dd class="break-all text-xs text-foreground">{{ json_encode($row['lineage']) }}</dd></div></dl>
+            @endforeach
+        </x-ui.panel>
+    @else
+        <x-ui.panel title="Admitted datasets" description="Only datasets allowed by your current permissions and source-use grants appear here.">
+            <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>
+            <div class="mb-4 flex flex-wrap items-end gap-3"><x-data.search-input placeholder="Search accessible datasets" wire:model.live.debounce.300ms="search" /><x-ui.select id="exchange-sort" label="Order" wire:model.live="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></x-ui.select></div>
+            @if ($this->datasets->isEmpty())<x-ui.empty-state title="No matching datasets" description="No admitted datasets match your search and current source-use access. Ask a steward about processing and grants." icon="sources" />
+            @else <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($this->datasets as $dataset)<a href="{{ route('exchange.datasets.show', $dataset) }}" wire:navigate wire:key="exchange-{{ $dataset->id }}" class="block rounded border border-border bg-surface p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><span class="font-semibold text-foreground">{{ $dataset->metadata['name'] }}</span><span class="mt-2 block text-sm text-muted">{{ $dataset->metadata['coverage'] }} · Version #{{ $dataset->id }} · Admitted</span></a>@endforeach</div>@endif
+        </x-ui.panel>
+    @endif
+</div>

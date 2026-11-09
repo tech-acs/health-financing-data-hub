@@ -94,6 +94,14 @@ class Sidebar extends Component
                 ],
             ],
             [
+                'label' => 'Data Exchange',
+                'items' => array_filter([
+                    $this->item('Exchange datasets', 'exchange.datasets.index', 'exchange', 'sources', [
+                        $this->child('Catalogue', 'exchange.datasets.index', activeRoutes: ['exchange.datasets.index', 'exchange.datasets.show']),
+                    ], visible: Gate::allows('view:exchange-datasets')),
+                ], $this->visibleItem(...)),
+            ],
+            [
                 'label' => 'Health Accounts Engine',
                 'items' => array_filter([
                     $this->item('ICHA cross-walks', 'workspace.sources.crosswalks', 'cross-walks', 'crosswalks', [

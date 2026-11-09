@@ -15,6 +15,8 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
     public function run(): void
     {
         $administratorPermissions = [
+            'view:exchange-datasets',
+            'export:exchange-datasets',
             'manage:roles',
             'view:approval-inbox',
             'view:governance-audit',
@@ -71,6 +73,8 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
         ];
 
         $approverPermissions = [
+            'view:exchange-datasets',
+            'export:exchange-datasets',
             'view:approval-inbox',
             'approve:source',
             'approve:grant',
@@ -117,5 +121,9 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
         $approver = Role::findOrCreate('approver', 'web');
         $approver->update(['description' => 'Reviews and approves governed work using the permissions assigned to this role.']);
         $approver->syncPermissions($approverPermissions);
+
+        $analyst = Role::findOrCreate('exchange-analyst', 'web');
+        $analyst->update(['description' => 'Discovers and exports permitted Data Exchange datasets.']);
+        $analyst->syncPermissions(['view:exchange-datasets', 'export:exchange-datasets']);
     }
 }

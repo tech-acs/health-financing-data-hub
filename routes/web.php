@@ -9,6 +9,7 @@ use App\Http\Middleware\RequireActiveAccountingRound;
 use App\Models\DataSource;
 use App\Models\DisclosureClearance;
 use App\Models\DomainConcept;
+use App\Models\ExchangeDataset;
 use App\Models\Geography;
 use App\Models\IndicatorContract;
 use App\Models\NationalReportArtifact;
@@ -25,6 +26,7 @@ use App\Models\SourceOwnerType;
 use App\Models\SourceSubmission;
 use App\Models\StatisticalReleasePackage;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\GhedSubmissionPackageService;
 use App\Services\IndicatorExplorerService;
 use App\Services\MatrixTableService;
@@ -80,6 +82,9 @@ Route::middleware([
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
+    Route::livewire('/exchange/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
+    Route::livewire('/exchange/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
+    Route::get('/exchange/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
     Route::livewire('/warehouse/datasets/{version}', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
     Route::get('/warehouse/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))

@@ -22,6 +22,7 @@ new class extends Component
     public string $secondGroupBy = 'department';
     public string $secondValueField = 'amount';
     public string $selectedOutputs = 'totals';
+    public string $exchangeContract = '';
     public ?int $workflowId = null;
     public array $bindings = [];
     public ?int $runId = null;
@@ -76,11 +77,20 @@ new class extends Component
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
                 'group_by' => array_map('trim', explode(',', $this->secondGroupBy)), 'value_field' => $this->secondValueField, 'output' => $this->secondOutputName];
         }
+        $exchange = [];
+        if (filled($this->exchangeContract)) {
+            $contract = json_decode($this->exchangeContract, true);
+            if (! is_array($contract)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['exchangeContract' => 'Enter a valid JSON admission contract.']);
+            }
+            $exchange = $contract;
+        }
         $workflow = $this->processing->configure(auth()->user(), [
             'name' => $this->name,
             'inputs' => $inputs,
             'steps' => $steps,
             'outputs' => array_map('trim', explode(',', $this->selectedOutputs)),
+            'exchange' => $exchange,
         ]);
         $this->workflowId = $workflow->id;
         $this->message = 'Workflow version saved. It will not run until a user starts it.';
@@ -92,7 +102,7 @@ new class extends Component
         $workflow = ProcessingWorkflow::findOrFail($this->workflowId);
         $run = $this->processing->execute(auth()->user(), $workflow, $this->bindings);
         $this->runId = $run->id;
-        $this->message = $run->status === 'SUCCEEDED' ? 'Processing completed. Outputs remain in this run, outside Data Exchange.' : 'Processing failed. Review the findings below.';
+        $this->message = $run->status === 'SUCCEEDED' ? 'Processing completed. Eligible contracted outputs are admitted to Data Exchange; review-required outputs remain in this run.' : 'Processing failed. Review the findings below.';
         unset($this->runs, $this->selectedRun);
     }
 
@@ -126,6 +136,7 @@ new class extends Component
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Key each contract by its selected output name. Declare name, coverage, requires_review and fields with name, type, meaning and optional unit. Example: {"totals":{"name":"Budget totals","coverage":"2024","requires_review":false,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>
             </form>
         </x-ui.panel>
@@ -146,7 +157,7 @@ new class extends Component
                 @foreach ($selected?->inputs ?? [] as $input)
                     <x-ui.input id="binding-{{ $input['name'] }}" label="{{ $input['name'] }} Warehouse version ID" type="number" min="1" wire:model="bindings.{{ $input['name'] }}" :placeholder="isset($input['default_version_id']) ? 'Default: '.$input['default_version_id'] : 'Required'" />
                 @endforeach
-                @if ($selected)<p class="text-sm text-muted">Selected Exchange outputs: {{ implode(', ', $selected->outputs) }}. Admission is not yet available; outputs stay in the run.</p>@endif
+                @if ($selected)<p class="text-sm text-muted">Selected outputs: {{ implode(', ', $selected->outputs) }}. Contracted passing outputs enter Exchange unless separate review is required.</p>@endif
                 <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="execute"><span wire:loading.remove wire:target="execute">Run processing</span><span wire:loading wire:target="execute">Processing...</span></x-ui.button>
             </form>
         @endif
@@ -161,6 +172,7 @@ new class extends Component
                 <p class="mt-2 break-all text-xs text-muted">{{ $name }}: Warehouse version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>
             @endforeach
             <p class="mt-2 text-xs text-muted">Processor versions: {{ json_encode($run->processor_versions) }} · Parameters: {{ json_encode($run->parameters) }}</p>
+            @if ($run->status === 'SUCCEEDED' && auth()->user()->can('view:exchange-datasets'))<x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Browse Data Exchange</x-ui.button>@endif
             @foreach ($run->findings as $field => $messages)
                 <x-ui.alert variant="danger" :title="str($field)->headline()">{{ implode(' ', $messages) }}</x-ui.alert>
             @endforeach

@@ -6,6 +6,7 @@ use App\Enums\GeographyLevel;
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\GeographyScopeResolver;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Brick\Math\BigDecimal;
@@ -21,7 +22,7 @@ use Throwable;
 
 class ProcessingWorkflowService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange) {}
 
     /** @param array<string, mixed> $definition */
     public function configure(User $actor, array $definition): ProcessingWorkflow
@@ -43,6 +44,15 @@ class ProcessingWorkflowService
             'steps.*.target_level' => ['nullable', Rule::enum(GeographyLevel::class)],
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*' => ['required', 'string', 'distinct'],
+            'exchange' => ['sometimes', 'array'],
+            'exchange.*.name' => ['required', 'string', 'max:255'],
+            'exchange.*.coverage' => ['required', 'string', 'max:100'],
+            'exchange.*.requires_review' => ['required', 'boolean'],
+            'exchange.*.fields' => ['required', 'array', 'min:1'],
+            'exchange.*.fields.*.name' => ['required', 'string', 'max:100'],
+            'exchange.*.fields.*.type' => ['required', Rule::in(['string', 'integer', 'decimal', 'boolean'])],
+            'exchange.*.fields.*.meaning' => ['required', 'string', 'max:500'],
+            'exchange.*.fields.*.unit' => ['nullable', 'string', 'max:100'],
         ])->validate();
         $available = [];
         foreach ($data['inputs'] as $input) {
@@ -66,6 +76,11 @@ class ProcessingWorkflowService
         foreach ($data['outputs'] as $output) {
             if (! in_array($output, array_column($data['steps'], 'output'), true)) {
                 throw ValidationException::withMessages(['outputs' => 'Selected outputs must be produced by a step.']);
+            }
+        }
+        foreach ($data['exchange'] ?? [] as $output => $contract) {
+            if (! in_array($output, $data['outputs'], true) || count(array_unique(array_column($contract['fields'], 'name'))) !== count($contract['fields'])) {
+                throw ValidationException::withMessages(['exchange' => 'Every Exchange contract must describe one selected output with distinct fields.']);
             }
         }
 
@@ -106,7 +121,7 @@ class ProcessingWorkflowService
             $pinned[$input['name']] = ['version_id' => $version->id, 'checksum' => $version->checksum];
         }
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
-            'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs']),
+            'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs', 'exchange']),
             'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0'], 'results' => [], 'findings' => []]);
         try {
             foreach ($versions as $name => $version) {
@@ -124,6 +139,7 @@ class ProcessingWorkflowService
                     : $this->aggregate($records[$step['input']], $step);
                 $run->update(['results' => $records]);
             }
+            $this->exchange->admit($actor, $run);
             $run->update(['status' => 'SUCCEEDED']);
         } catch (ValidationException $exception) {
             $run->update(['status' => 'FAILED', 'findings' => $exception->errors()]);

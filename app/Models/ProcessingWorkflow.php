@@ -14,11 +14,11 @@ class ProcessingWorkflow extends Model
 {
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'name', 'version', 'created_by_user_id', 'inputs', 'steps', 'outputs'];
+    protected $fillable = ['country_code', 'name', 'version', 'created_by_user_id', 'inputs', 'steps', 'outputs', 'exchange'];
 
     protected function casts(): array
     {
-        return ['inputs' => 'array', 'steps' => 'array', 'outputs' => 'array'];
+        return ['inputs' => 'array', 'steps' => 'array', 'outputs' => 'array', 'exchange' => 'array'];
     }
 
     protected static function booted(): void

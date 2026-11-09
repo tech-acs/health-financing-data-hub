@@ -10,5 +10,6 @@ enum SourceAuthorizationOperation: string
     case Transformation = 'transformation';
     case Retention = 'retention';
     case Reuse = 'reuse';
+    case Export = 'export';
     case Publication = 'publication';
 }

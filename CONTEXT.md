@@ -19,6 +19,57 @@ _Avoid_: dashboard, portal, tracker (as umbrella terms).
 
 ### Source Governance
 
+**Data Warehouse**:
+The repository responsible for collecting and retaining machine-readable source datasets, such as spreadsheets and database extracts, through configurable source-assigned collection pipelines. Collection excludes semantic transformations such as aggregation, which belong to Data Processing; documents requiring content extraction, such as PDFs, are outside its scope.
+
+**Data Exchange**:
+The shared repository of processed datasets with potentially completely different schemas, admitted against dataset-specific requirements rather than a single binding schema. Downstream products consume its datasets without returning their results to it; admission does not imply public availability, and access and inherited source-use restrictions remain applicable.
+
+**Dataset series**:
+A continuing collection of related dataset editions, such as a ministry's monthly budget extracts.
+
+**Dataset edition**:
+A member of a dataset series with explicit coverage, such as the budget extract for a particular month. Corrections produce versions of that edition rather than replacing editions for other periods.
+
+**Dataset version**:
+An immutable revision of a dataset edition, identifiable as an exact processing input or output. A correction creates a new version without rewriting previously consumed evidence.
+
+**Dataset metadata envelope**:
+The shared description of a dataset's schema, meaning, units where applicable, coverage, provenance, and access conditions. It does not prescribe shared data columns or a universal schema.
+
+**Dataset contract**:
+The declared structure, meaning, and dataset-specific requirements against which a dataset is checked. Exchange admission establishes conformance to that contract, not suitability for every downstream application.
+
+**Dataset relationship**:
+An explicit, optional relationship between fields in particular dataset versions. It does not imply universal identifiers or automatic joins.
+
+**Exchange admission**:
+Acceptance of a processing output that passes its configured dataset-specific checks and any required governance review. A successful user-triggered run may complete admission without a separate review where none is required.
+
+**Application input requirements**:
+The structure and meaning a downstream application requires from its input datasets. Managers configure mappings or processing pipelines to satisfy these requirements without imposing them on all Exchange datasets.
+
+**Data Processing**:
+The capability responsible for transforming datasets through configurable pipelines, including harmonization, validation, mapping, reconciliation, and aggregation. It can use multiple versioned inputs from the Data Warehouse and Data Exchange, while purpose-specific analytical decisions belong to the relevant downstream product.
+
+**Processing pipeline**:
+A configured sequence of processing steps that produces outputs from dataset inputs, configured by advanced application managers for users to execute. Intermediate results are distinct from outputs deliberately submitted to the Data Exchange.
+
+**Processing run**:
+One user-triggered execution of a processing pipeline against specified input versions, retaining its pipeline configuration, mapping versions, parameters, available processor versions, and execution and validation findings. Availability of new inputs does not automatically initiate a run.
+
+**Reference dataset**:
+A dataset used to interpret or relate other data, such as an organization register or classification list. It follows the same collection and admission lifecycle as other datasets and is distinct from the processing rules that map data to it.
+
+**Downstream application**:
+A product, such as Health Accounts, that consumes Data Exchange datasets to produce its own analytical outputs. Its results remain outside the Data Exchange.
+
+**External processing tool**:
+A tool used within a processing workflow to prepare datasets for the Data Exchange. The same tool may instead serve a downstream application, in which case its analytical results belong to that application rather than the Exchange.
+
+**Harmonization**:
+Processing that makes datasets compatible through aligned meanings, classifications, identifiers, or representations. It is one kind of data processing, not a synonym for all processing or for NHA production.
+
 **Source owner**:
 The organization responsible for providing or authorizing source evidence.
 _Avoid_: source (when the organization is meant).

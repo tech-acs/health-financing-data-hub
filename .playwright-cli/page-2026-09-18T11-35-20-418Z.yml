@@ -1,0 +1,161 @@
+- generic [ref=e231]:
+  - complementary "Primary navigation" [ref=e5]:
+    - link "Health Financing Data Hub home" [ref=e7] [cursor=pointer]:
+      - /url: /dashboard
+      - img [ref=e8]
+      - generic [ref=e14]:
+        - text: Health Financing
+        - text: Data Hub
+    - generic [ref=e15]:
+      - navigation [ref=e16]:
+        - link "Overview" [ref=e17] [cursor=pointer]:
+          - /url: /dashboard
+          - img [ref=e18]
+          - text: Overview
+        - region "Data Ingestion" [ref=e21]:
+          - generic [ref=e22]: Data Ingestion
+          - generic [ref=e25]:
+            - button "Sources" [ref=e26] [cursor=pointer]:
+              - img [ref=e27]
+              - generic [ref=e30]: Sources
+            - button "Toggle Sources submenu" [ref=e31] [cursor=pointer]:
+              - img [ref=e32]
+        - region "Health Accounts Engine" [ref=e34]:
+          - generic [ref=e35]: Health Accounts Engine
+          - generic [ref=e36]:
+            - generic [ref=e38]:
+              - button "ICHA cross-walks" [ref=e39] [cursor=pointer]:
+                - img [ref=e40]
+                - generic [ref=e43]: ICHA cross-walks
+              - button "Toggle ICHA cross-walks submenu" [ref=e44] [cursor=pointer]:
+                - img [ref=e45]
+            - generic [ref=e47]:
+              - generic [ref=e48]:
+                - button "SHA" [expanded] [ref=e49] [cursor=pointer]:
+                  - img [ref=e50]
+                  - generic [ref=e53]: SHA
+                - button "Toggle SHA submenu" [expanded] [ref=e54] [cursor=pointer]:
+                  - img [ref=e55]
+              - generic [ref=e57]:
+                - link "Accounting rounds" [ref=e58] [cursor=pointer]:
+                  - /url: /workspace/statistical-accounts/rounds
+                - link "SHA accounts" [ref=e59] [cursor=pointer]:
+                  - /url: /workspace/statistical-accounts/sha-accounts
+                - link "Reconciliation checks" [ref=e60] [cursor=pointer]:
+                  - /url: /workspace/statistical-accounts/reconciliation-checks
+                - link "Balancing adjustments" [ref=e61] [cursor=pointer]:
+                  - /url: /workspace/statistical-accounts/balancing-adjustments
+                - link "Release-ready accounts" [ref=e62] [cursor=pointer]:
+                  - /url: /workspace/statistical-accounts/account-releases
+        - region "Analytics & Publication" [ref=e63]:
+          - generic [ref=e64]: Analytics & Publication
+          - generic [ref=e65]:
+            - generic [ref=e67]:
+              - button "Indicators" [ref=e68] [cursor=pointer]:
+                - img [ref=e69]
+                - generic [ref=e73]: Indicators
+              - button "Toggle Indicators submenu" [ref=e74] [cursor=pointer]:
+                - img [ref=e75]
+            - generic [ref=e78]:
+              - button "Publication" [ref=e79] [cursor=pointer]:
+                - img [ref=e80]
+                - generic [ref=e83]: Publication
+              - button "Toggle Publication submenu" [ref=e84] [cursor=pointer]:
+                - img [ref=e85]
+        - region "Simulator" [ref=e87]:
+          - generic [ref=e88]: Simulator
+          - generic [ref=e91]:
+            - button "Scenarios" [ref=e92] [cursor=pointer]:
+              - img [ref=e93]
+              - generic [ref=e98]: Scenarios
+            - button "Toggle Scenarios submenu" [ref=e99] [cursor=pointer]:
+              - img [ref=e100]
+      - paragraph [ref=e102]: Governance
+      - link "Approval inbox" [ref=e103] [cursor=pointer]:
+        - /url: /workspace/governance/approvals
+        - img [ref=e104]
+        - generic [ref=e108]: Approval inbox
+      - link "Governance audit" [ref=e109] [cursor=pointer]:
+        - /url: /workspace/governance/audit
+        - img [ref=e110]
+        - text: Governance audit
+      - paragraph [ref=e114]: System
+      - generic [ref=e116]:
+        - button "Access control" [ref=e117] [cursor=pointer]:
+          - img [ref=e118]
+          - generic [ref=e121]: Access control
+        - button "Toggle Access control submenu" [ref=e122] [cursor=pointer]:
+          - img [ref=e123]
+      - generic [ref=e126]:
+        - button "Reference catalogues" [ref=e127] [cursor=pointer]:
+          - img [ref=e128]
+          - generic [ref=e131]: Reference catalogues
+        - button "Toggle Reference catalogues submenu" [ref=e132] [cursor=pointer]:
+          - img [ref=e133]
+      - generic [ref=e136]:
+        - button "Sources & ingestion" [ref=e137] [cursor=pointer]:
+          - img [ref=e138]
+          - generic [ref=e141]: Sources & ingestion
+        - button "Toggle Sources & ingestion submenu" [ref=e142] [cursor=pointer]:
+          - img [ref=e143]
+      - generic [ref=e146]:
+        - button "Presentation & exports" [ref=e147] [cursor=pointer]:
+          - img [ref=e148]
+          - generic [ref=e151]: Presentation & exports
+        - button "Toggle Presentation & exports submenu" [ref=e152] [cursor=pointer]:
+          - img [ref=e153]
+    - generic "Workspace context" [ref=e155]:
+      - generic [ref=e156]:
+        - paragraph [ref=e157]: Working accounting round
+        - paragraph [ref=e158]: No open accounting rounds
+      - generic [ref=e159]:
+        - generic [ref=e162]: No published release
+        - paragraph [ref=e163]: The first approved package will appear here.
+  - generic [ref=e233]:
+    - banner "Application header" [ref=e234]:
+      - generic [ref=e236]:
+        - generic [ref=e237]: Data Hub /
+        - generic [ref=e238]: Analytics & Publication
+      - generic [ref=e239]:
+        - button "Notifications" [ref=e241] [cursor=pointer]:
+          - img [ref=e242]
+        - button "Guidance and reference" [ref=e245] [cursor=pointer]:
+          - img [ref=e246]
+        - link "Go to public site" [ref=e249] [cursor=pointer]:
+          - /url: http://127.0.0.1:8000
+          - img [ref=e250]
+        - button "Change language" [ref=e254] [cursor=pointer]:
+          - generic [ref=e255]: EN
+        - button "Open account menu" [ref=e259] [cursor=pointer]:
+          - generic [ref=e260]: "N"
+          - generic [ref=e261]:
+            - generic [ref=e262]: Nahom Tamerat Endale
+            - generic [ref=e263]: Data analyst
+          - img [ref=e264]
+    - main [ref=e266]:
+      - generic [ref=e268]:
+        - navigation "Breadcrumb" [ref=e269]:
+          - list [ref=e270]:
+            - listitem [ref=e271]:
+              - link "Health Accounts Engine" [ref=e272] [cursor=pointer]:
+                - /url: "#"
+              - text: /
+            - listitem [ref=e273]: Accounting rounds
+        - generic [ref=e274]:
+          - generic [ref=e275]:
+            - heading "Accounting rounds" [level=1] [ref=e276]
+            - paragraph [ref=e277]: Open and manage independent health-accounts workspaces for one or more reporting periods.
+          - button "Create draft round" [ref=e279] [cursor=pointer]:
+            - img [ref=e280]
+            - text: Create draft round
+        - status [ref=e282]:
+          - paragraph [ref=e283]: Accounting round required
+          - generic [ref=e284]: Select an active accounting round before entering this statistical workflow.
+        - generic [ref=e285]:
+          - generic [ref=e287]:
+            - heading "Available rounds" [level=2] [ref=e288]
+            - paragraph [ref=e289]: Select a round from workspace URLs to keep parallel work independent.
+          - generic [ref=e292]:
+            - img [ref=e294]
+            - heading "No accounting rounds" [level=3] [ref=e297]
+            - paragraph [ref=e298]: Create and activate a draft round to begin selecting source decisions and compiling accounts.

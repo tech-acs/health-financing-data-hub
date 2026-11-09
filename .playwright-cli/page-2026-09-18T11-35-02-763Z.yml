@@ -1,0 +1,228 @@
+- generic [ref=e2]:
+  - complementary "Primary navigation" [ref=e5]:
+    - link "Health Financing Data Hub home" [ref=e7] [cursor=pointer]:
+      - /url: /dashboard
+      - img [ref=e8]
+      - generic [ref=e14]:
+        - text: Health Financing
+        - text: Data Hub
+    - generic [ref=e15]:
+      - navigation [ref=e16]:
+        - link "Overview" [ref=e17] [cursor=pointer]:
+          - /url: /dashboard
+          - img [ref=e18]
+          - text: Overview
+        - region "Data Ingestion" [ref=e21]:
+          - generic [ref=e22]: Data Ingestion
+          - generic [ref=e25]:
+            - button "Sources" [ref=e26] [cursor=pointer]:
+              - img [ref=e27]
+              - generic [ref=e30]: Sources
+            - button "Toggle Sources submenu" [ref=e31] [cursor=pointer]:
+              - img [ref=e32]
+        - region "Health Accounts Engine" [ref=e34]:
+          - generic [ref=e35]: Health Accounts Engine
+          - generic [ref=e36]:
+            - generic [ref=e38]:
+              - button "ICHA cross-walks" [ref=e39] [cursor=pointer]:
+                - img [ref=e40]
+                - generic [ref=e43]: ICHA cross-walks
+              - button "Toggle ICHA cross-walks submenu" [ref=e44] [cursor=pointer]:
+                - img [ref=e45]
+            - generic [ref=e48]:
+              - button "SHA" [ref=e49] [cursor=pointer]:
+                - img [ref=e50]
+                - generic [ref=e53]: SHA
+              - button "Toggle SHA submenu" [ref=e54] [cursor=pointer]:
+                - img [ref=e55]
+        - region "Analytics & Publication" [ref=e57]:
+          - generic [ref=e58]: Analytics & Publication
+          - generic [ref=e59]:
+            - generic [ref=e61]:
+              - button "Indicators" [ref=e62] [cursor=pointer]:
+                - img [ref=e63]
+                - generic [ref=e67]: Indicators
+              - button "Toggle Indicators submenu" [ref=e68] [cursor=pointer]:
+                - img [ref=e69]
+            - generic [ref=e72]:
+              - button "Publication" [ref=e73] [cursor=pointer]:
+                - img [ref=e74]
+                - generic [ref=e77]: Publication
+              - button "Toggle Publication submenu" [ref=e78] [cursor=pointer]:
+                - img [ref=e79]
+        - region "Simulator" [ref=e81]:
+          - generic [ref=e82]: Simulator
+          - generic [ref=e85]:
+            - button "Scenarios" [ref=e86] [cursor=pointer]:
+              - img [ref=e87]
+              - generic [ref=e92]: Scenarios
+            - button "Toggle Scenarios submenu" [ref=e93] [cursor=pointer]:
+              - img [ref=e94]
+      - paragraph [ref=e96]: Governance
+      - link "Approval inbox" [ref=e97] [cursor=pointer]:
+        - /url: /workspace/governance/approvals
+        - img [ref=e98]
+        - generic [ref=e102]: Approval inbox
+      - link "Governance audit" [ref=e103] [cursor=pointer]:
+        - /url: /workspace/governance/audit
+        - img [ref=e104]
+        - text: Governance audit
+      - paragraph [ref=e108]: System
+      - generic [ref=e110]:
+        - button "Access control" [ref=e111] [cursor=pointer]:
+          - img [ref=e112]
+          - generic [ref=e115]: Access control
+        - button "Toggle Access control submenu" [ref=e116] [cursor=pointer]:
+          - img [ref=e117]
+      - generic [ref=e120]:
+        - button "Reference catalogues" [ref=e121] [cursor=pointer]:
+          - img [ref=e122]
+          - generic [ref=e125]: Reference catalogues
+        - button "Toggle Reference catalogues submenu" [ref=e126] [cursor=pointer]:
+          - img [ref=e127]
+      - generic [ref=e130]:
+        - button "Sources & ingestion" [ref=e131] [cursor=pointer]:
+          - img [ref=e132]
+          - generic [ref=e135]: Sources & ingestion
+        - button "Toggle Sources & ingestion submenu" [ref=e136] [cursor=pointer]:
+          - img [ref=e137]
+      - generic [ref=e140]:
+        - button "Presentation & exports" [ref=e141] [cursor=pointer]:
+          - img [ref=e142]
+          - generic [ref=e145]: Presentation & exports
+        - button "Toggle Presentation & exports submenu" [ref=e146] [cursor=pointer]:
+          - img [ref=e147]
+    - generic "Workspace context" [ref=e149]:
+      - generic [ref=e150]:
+        - paragraph [ref=e151]: Working accounting round
+        - paragraph [ref=e152]: No open accounting rounds
+      - generic [ref=e153]:
+        - generic [ref=e156]: No published release
+        - paragraph [ref=e157]: The first approved package will appear here.
+  - generic [ref=e158]:
+    - banner "Application header" [ref=e159]:
+      - generic [ref=e161]:
+        - generic [ref=e162]: Data Hub /
+        - generic [ref=e163]: Overview
+      - generic [ref=e164]:
+        - button "Notifications" [ref=e166] [cursor=pointer]:
+          - img [ref=e167]
+        - button "Guidance and reference" [ref=e170] [cursor=pointer]:
+          - img [ref=e171]
+        - link "Go to public site" [ref=e174] [cursor=pointer]:
+          - /url: http://127.0.0.1:8000
+          - img [ref=e175]
+        - button "Change language" [ref=e179] [cursor=pointer]:
+          - generic [ref=e180]: EN
+        - button "Open account menu" [ref=e184] [cursor=pointer]:
+          - generic [ref=e185]: "N"
+          - generic [ref=e186]:
+            - generic [ref=e187]: Nahom Tamerat Endale
+            - generic [ref=e188]: Data analyst
+          - img [ref=e189]
+    - main [ref=e191]:
+      - generic [ref=e193]:
+        - generic [ref=e194]:
+          - generic [ref=e195]:
+            - paragraph [ref=e196]: Health Financing Data Hub
+            - heading "Workspace overview" [level=1] [ref=e197]
+            - paragraph [ref=e198]: A clear view of the current release, data quality, and work that needs attention.
+          - button "Export summary" [ref=e200] [cursor=pointer]:
+            - img [ref=e201]
+            - text: Export summary
+        - generic [ref=e203]:
+          - generic [ref=e204]:
+            - paragraph [ref=e205]: Current release
+            - paragraph [ref=e206]: Not published
+            - paragraph [ref=e207]: No approved current package
+          - generic [ref=e208]:
+            - paragraph [ref=e209]: Source datasets in catalogue
+            - paragraph [ref=e210]: "0"
+            - paragraph [ref=e211]: 0 staged and verified
+          - generic [ref=e212]:
+            - paragraph [ref=e213]: Quality coverage
+            - paragraph [ref=e214]: 0%
+            - paragraph [ref=e215]: Indicators passing quality checks
+          - generic [ref=e216]:
+            - paragraph [ref=e217]: Open review items
+            - paragraph [ref=e218]: "0"
+            - paragraph [ref=e219]: Across active review queues
+        - generic [ref=e220]:
+          - generic [ref=e221]:
+            - generic [ref=e223]:
+              - heading "Current release summary" [level=2] [ref=e224]
+              - paragraph [ref=e225]: No approved current statistical release
+            - generic [ref=e226]:
+              - generic [ref=e227]:
+                - generic [ref=e228]:
+                  - paragraph [ref=e229]: Indicators
+                  - paragraph [ref=e230]: "0"
+                  - paragraph [ref=e231]: Included in current release
+                - generic [ref=e232]:
+                  - paragraph [ref=e233]: Coverage
+                  - paragraph [ref=e234]: —
+                  - paragraph [ref=e235]: Reference period
+                - generic [ref=e236]:
+                  - paragraph [ref=e237]: Assurance
+                  - paragraph [ref=e238]:
+                    - generic [ref=e239]: Release required
+                  - paragraph [ref=e241]: Assemble and approve a package
+              - link "View release details" [ref=e243] [cursor=pointer]:
+                - /url: http://127.0.0.1:8000/workspace/releases
+                - text: View release details
+                - img [ref=e244]
+          - generic [ref=e246]:
+            - generic [ref=e248]:
+              - heading "Data-quality summary" [level=2] [ref=e249]
+              - paragraph [ref=e250]: Across active release inputs
+            - generic [ref=e252]:
+              - generic [ref=e253]:
+                - generic [ref=e254]:
+                  - generic [ref=e255]: Quality pass rate
+                  - generic [ref=e256]: 0%
+                - progressbar "Quality pass rate" [ref=e257]
+              - generic [ref=e258]:
+                - generic [ref=e259]:
+                  - generic [ref=e260]: Source-dataset staging
+                  - generic [ref=e261]: 0%
+                - progressbar "Source-dataset staging" [ref=e262]
+              - generic [ref=e263]:
+                - generic [ref=e264]:
+                  - generic [ref=e265]: Release readiness
+                  - generic [ref=e266]: 0%
+                - progressbar "Release readiness" [ref=e267]
+        - generic [ref=e268]:
+          - generic [ref=e269]:
+            - generic [ref=e271]:
+              - heading "Recent activity" [level=2] [ref=e272]
+              - paragraph [ref=e273]: Latest changes across the workspace
+            - generic [ref=e276]:
+              - img [ref=e278]
+              - heading "No authorization activity yet" [level=3] [ref=e281]
+              - paragraph [ref=e282]: Recent approval decisions and audit events will appear here.
+          - generic [ref=e283]:
+            - generic [ref=e285]:
+              - heading "My work" [level=2] [ref=e286]
+              - paragraph [ref=e287]: Items connected to your account and current review responsibilities
+            - generic [ref=e288]:
+              - generic [ref=e289]:
+                - link "Approval work you own 0 open" [ref=e290] [cursor=pointer]:
+                  - /url: http://127.0.0.1:8000/workspace/sources/decisions
+                  - generic [ref=e291]: Approval work you own
+                  - generic [ref=e292]: 0 open
+                - link "Quarantined submissions 0 open" [ref=e293] [cursor=pointer]:
+                  - /url: http://127.0.0.1:8000/workspace/sources
+                  - generic [ref=e294]: Quarantined submissions
+                  - generic [ref=e295]: 0 open
+                - link "Disclosure reviews 0 open" [ref=e296] [cursor=pointer]:
+                  - /url: http://127.0.0.1:8000/workspace/governance/disclosure-clearances
+                  - generic [ref=e297]: Disclosure reviews
+                  - generic [ref=e298]: 0 open
+                - link "Simulator runs in progress 0 open" [ref=e299] [cursor=pointer]:
+                  - /url: http://127.0.0.1:8000/workspace/simulator/status
+                  - generic [ref=e300]: Simulator runs in progress
+                  - generic [ref=e301]: 0 open
+              - link "View team queues" [ref=e303] [cursor=pointer]:
+                - /url: http://127.0.0.1:8000/workspace/governance/disclosure-clearances
+                - text: View team queues
+                - img [ref=e304]

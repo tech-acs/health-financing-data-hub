@@ -77,6 +77,8 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $legacyRun = $processing->execute($steward, $legacy->fresh(), []);
     expect($legacyRun->status)->toBe('SUCCEEDED')
         ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $legacyRun->id)->status)->toBe('PENDING');
+    $this->actingAs($reviewer)->get(route('exchange.reviews.show', $exchange->reviews($reviewer)->firstWhere('processing_run_id', $legacyRun->id)))
+        ->assertSuccessful()->assertSee('Legacy dataset key inferred from');
     $thirdRun = $processing->execute($steward, $workflow, []);
     $third = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $thirdRun->id);
     $grant->update(['operations' => ['staging', 'access', 'transformation', 'export']]);

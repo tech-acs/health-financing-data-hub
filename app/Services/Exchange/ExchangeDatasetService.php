@@ -393,7 +393,7 @@ class ExchangeDatasetService
         foreach ($requirements as $required) {
             $field = collect($dataset->metadata['fields'])->firstWhere('name', $required['name']);
             foreach (['type', 'meaning', 'unit', 'currency'] as $attribute) {
-                if ($field === null || (isset($required[$attribute]) && ($field[$attribute] ?? null) !== $required[$attribute])) {
+                if ($field === null || (array_key_exists($attribute, $required) && ($field[$attribute] ?? null) !== $required[$attribute])) {
                     throw ValidationException::withMessages(['inputs' => 'Exchange version #'.$dataset->id.' has an incompatible '.$required['name'].' '.$attribute.'. Select a compatible version or update the workflow.']);
                 }
             }

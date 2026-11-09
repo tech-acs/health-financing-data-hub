@@ -394,6 +394,31 @@ test('each correction checks type drift against the latest preceding ready versi
     expect($processing->execute($user, $verified, [])->status)->toBe('SUCCEEDED');
 });
 
+test('an Exchange input requirement explicitly declaring no currency rejects a currency-bearing version', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $version = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national',
+        'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget allocation', 'currency' => 'USD']]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Budget amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+    $processing = app(ProcessingWorkflowService::class);
+    $upstream = $processing->configure($manager, ['name' => 'Upstream budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'mapped']], 'outputs' => ['mapped'],
+        'exchange' => ['mapped' => ['dataset_key' => 'usd-budget', 'name' => 'USD budget', 'coverage' => 'March', 'requires_review' => false,
+            'fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'currency' => 'USD']]]]]);
+    expect($processing->execute($user, $upstream, [])->status)->toBe('SUCCEEDED');
+    $exchangeVersion = app(ExchangeDatasetService::class)->catalogue($user)->sole();
+    $downstream = $processing->configure($manager, ['name' => 'Currency-free budget', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $exchangeVersion->id,
+        'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'currency' => null]]]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'mapped']], 'outputs' => ['mapped']]);
+    expect($processing->resolveInputs($user, $downstream)['budget']['status'])->toBe('incompatible')
+        ->and($processing->resolveInputs($user, $downstream)['budget']['message'])->toContain('currency');
+});
+
 test('version dependencies can trace outputs through further Exchange processing', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();

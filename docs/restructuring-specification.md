@@ -106,6 +106,8 @@ Keep an integration seam for future modelling tools, but do not implement OneHea
 
 Authoritative documentation supports file-based workflows, including HAPT Excel imports and study import. Exact supported templates and export formats still need verification against the chosen version and country setup. Public integration APIs, headless operation and software redistribution rights were not established by the investigation. Availability of free access does not establish an open-source licence.
 
+The [HAPT handoff evidence and blockers](hapt-handoff-research.md) record the documented file paths and the outstanding access and artifact verification required before implementing adapters.
+
 ## User experience
 
 Navigation exposes Data Warehouse, Data Processing and Data Exchange as distinct modules. An Applications grouping contains Health Accounts and other implemented products. Administration stays separate. This intentionally replaces the existing four-module navigation organization when implementation is approved.

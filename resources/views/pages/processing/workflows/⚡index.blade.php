@@ -15,6 +15,7 @@ new class extends Component
     public ?int $secondDefaultVersionId = null;
     public string $groupBy = 'department';
     public string $valueField = 'amount';
+    public string $targetLevel = '';
     public string $outputName = 'totals';
     public string $secondOutputName = '';
     public string $secondGroupBy = 'department';
@@ -61,7 +62,8 @@ new class extends Component
         if (filled($this->secondInputName)) {
             $inputs[] = ['name' => $this->secondInputName, 'default_version_id' => $this->secondDefaultVersionId];
         }
-        $steps = [['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName]];
+        $steps = [['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
+            'target_level' => $this->targetLevel ?: null]];
         if (filled($this->secondOutputName)) {
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
                 'group_by' => array_map('trim', explode(',', $this->secondGroupBy)), 'value_field' => $this->secondValueField, 'output' => $this->secondOutputName];
@@ -99,7 +101,7 @@ new class extends Component
     @if ($message)<x-ui.alert :variant="$this->selectedRun?->status === 'FAILED' ? 'danger' : 'success'" title="Processing status">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())<x-ui.alert variant="danger" title="Action needs attention"><ul class="list-disc pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></x-ui.alert>@endif
 
-    @if (auth()->user()->hasRole('administrator') && auth()->user()->hasPermissionTo('manage:ingestion-pipelines'))
+    @if (auth()->user()->hasPermissionTo('manage:ingestion-pipelines'))
         <x-ui.panel title="Configure a budget workflow" description="Create a new immutable version. Name a Warehouse input, bind its default version and select the aggregated output.">
             <form wire:submit="configure" class="grid gap-4 sm:grid-cols-2">
                 <x-ui.input id="processing-name" label="Workflow name" wire:model="name" required />
@@ -109,6 +111,7 @@ new class extends Component
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
                 <x-ui.input id="processing-group" label="Group by fields (comma-separated)" wire:model="groupBy" required />
                 <x-ui.input id="processing-value" label="Numeric value field" wire:model="valueField" required />
+                <x-ui.select id="processing-target" label="Geographic rollup (optional)" wire:model="targetLevel" hint="Include geography among the group fields to roll up to an ancestor level."><option value="">None</option>@foreach (\App\Enums\GeographyLevel::cases() as $level)<option value="{{ $level->value }}">{{ str($level->value)->lower()->headline() }}</option>@endforeach</x-ui.select>
                 <x-ui.input id="processing-output" label="First step output name" wire:model="outputName" required />
                 <x-ui.input id="processing-second-output" label="Second step output name (optional)" wire:model="secondOutputName" hint="If a second input is named, aggregate it; otherwise aggregate the first step's output." />
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />

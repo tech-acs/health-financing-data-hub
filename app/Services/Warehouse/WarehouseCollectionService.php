@@ -143,7 +143,7 @@ class WarehouseCollectionService
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $version->country_code === $actor->country_code, 403);
         $grant = $version->grant;
-        abort_unless(($actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines'))
+        abort_unless($actor->hasPermissionTo('manage:ingestion-pipelines')
             || ($grant !== null && SourceAuthorizationGrant::query()->whereKey($grant->id)->where('status', 'ACTIVE')
                 ->where('effective_from', '<=', now())
                 ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
@@ -170,7 +170,7 @@ class WarehouseCollectionService
     public function catalogue(User $actor): Collection
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
-        $manager = $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines');
+        $manager = $actor->hasPermissionTo('manage:ingestion-pipelines');
 
         return WarehouseDatasetVersion::query()->with('edition.series.dataSource', 'grant')
             ->where('country_code', $actor->country_code)
@@ -187,20 +187,25 @@ class WarehouseCollectionService
         return Storage::disk(config('filesystems.default'))->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
 
-    /** @return array<int, array<string, mixed>> */
+    /** @return array<int, array{record: array<string, mixed>, locator: string}> */
     public function processingRecords(User $actor, WarehouseDatasetVersion $version): array
     {
         $this->authorizeProcessing($actor, $version);
         if ($version->status !== 'READY') {
-            throw ValidationException::withMessages(['inputs' => 'Only ready Warehouse versions can be processed.']);
+            throw ValidationException::withMessages(['inputs' => 'Only ready Warehouse versions can be processed. '.implode(' ', $version->findings ?? [])]);
+        }
+        if (! Storage::disk(config('filesystems.default'))->exists($version->file_path)) {
+            throw ValidationException::withMessages(['inputs' => 'The preserved source file is missing. Restore the Warehouse original before retrying.']);
         }
         $payload = Storage::disk(config('filesystems.default'))->get($version->file_path);
         if (hash('sha256', $payload) !== $version->checksum) {
-            throw ValidationException::withMessages(['inputs' => 'The preserved input checksum does not match its recorded version.']);
+            throw ValidationException::withMessages(['inputs' => 'The preserved input checksum does not match its recorded version. Restore the Warehouse original before retrying.']);
         }
         $configuration = $version->getAttribute('pipeline_manifest')['parser_configuration'] ?? [];
         try {
             [$records, $findings] = $this->preview($payload, $version->format, $configuration, null);
+        } catch (ValidationException $exception) {
+            throw $exception;
         } catch (Throwable) {
             throw ValidationException::withMessages(['inputs' => 'The preserved input could not be decoded.']);
         }
@@ -208,7 +213,12 @@ class WarehouseCollectionService
             throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit.']);
         }
 
-        return $records;
+        return array_map(function (array $record): array {
+            $locator = $record['__processing_locator'];
+            unset($record['__processing_locator']);
+
+            return ['record' => $record, 'locator' => $locator];
+        }, $records);
     }
 
     public function authorizeProcessing(User $actor, WarehouseDatasetVersion $version): void
@@ -238,6 +248,17 @@ class WarehouseCollectionService
             if (! is_array($records) || ! array_is_list($records)) {
                 return [[], ['JSON must contain a list of records.']];
             }
+            if ($limit === null) {
+                foreach ($records as $index => &$record) {
+                    if (is_array($record) && ! array_is_list($record)) {
+                        if (array_key_exists('__processing_locator', $record)) {
+                            throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
+                        }
+                        $record['__processing_locator'] = 'json:'.($configuration['records_path'] ?? 'records').':'.$index;
+                    }
+                }
+                unset($record);
+            }
         } elseif ($format === 'CSV') {
             $stream = fopen('php://temp', 'w+');
             if ($stream === false) {
@@ -253,11 +274,19 @@ class WarehouseCollectionService
                     fgetcsv($stream);
                 }
                 $headers = fgetcsv($stream) ?: [];
+                if ($limit === null && in_array('__processing_locator', $headers, true)) {
+                    throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
+                }
                 if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
                     $findings[] = 'Header contains empty or duplicate column names.';
                 }
                 $row = $headerRow;
-                while (($values = fgetcsv($stream)) !== false) {
+                while (true) {
+                    $offset = ftell($stream);
+                    $values = fgetcsv($stream);
+                    if ($values === false) {
+                        break;
+                    }
                     $row++;
                     if ($values === [null]) {
                         continue;
@@ -268,7 +297,11 @@ class WarehouseCollectionService
                         continue;
                     }
                     if ($limit === null || count($records) < $limit) {
-                        $records[] = array_combine($headers, $values);
+                        $record = array_combine($headers, $values);
+                        if ($limit === null) {
+                            $record['__processing_locator'] = 'csv:byte:'.$offset;
+                        }
+                        $records[] = $record;
                     }
                 }
             } finally {
@@ -300,6 +333,12 @@ class WarehouseCollectionService
                         $findings[] = 'Row '.($index + 2).' has different columns from the first row.';
                     }
                     if ($limit === null || count($records) < $limit) {
+                        if ($limit === null) {
+                            if (array_key_exists('__processing_locator', $row)) {
+                                throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
+                            }
+                            $row['__processing_locator'] = 'xlsx:'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.($index + (int) ($configuration['header_row'] ?? 1) + 1);
+                        }
                         $records[] = $row;
                     }
                 }

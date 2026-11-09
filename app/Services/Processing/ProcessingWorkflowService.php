@@ -2,9 +2,11 @@
 
 namespace App\Services\Processing;
 
+use App\Enums\GeographyLevel;
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Models\User;
+use App\Services\GeographyScopeResolver;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
@@ -17,7 +19,7 @@ use Throwable;
 
 class ProcessingWorkflowService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies) {}
 
     /** @param array<string, mixed> $definition */
     public function configure(User $actor, array $definition): ProcessingWorkflow
@@ -35,6 +37,7 @@ class ProcessingWorkflowService
             'steps.*.group_by' => ['required', 'array', 'min:1', 'max:5'],
             'steps.*.group_by.*' => ['required', 'string', 'max:100'],
             'steps.*.value_field' => ['required', 'string', 'max:100'],
+            'steps.*.target_level' => ['nullable', Rule::enum(GeographyLevel::class)],
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*' => ['required', 'string', 'distinct'],
         ])->validate();
@@ -105,8 +108,8 @@ class ProcessingWorkflowService
         try {
             foreach ($versions as $name => $version) {
                 $sourceRows = $this->warehouse->processingRecords($actor, $version);
-                $records[$name] = array_map(fn (array $row, int $index): array => [...$row,
-                    'lineage' => [['version_id' => $version->id, 'row' => $index + 1]]], $sourceRows, array_keys($sourceRows));
+                $records[$name] = array_map(fn (array $source, int $index): array => [...$source['record'],
+                    'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
             }
             $run->update(['results' => $records]);
             foreach ($workflow->steps as $step) {
@@ -117,7 +120,7 @@ class ProcessingWorkflowService
         } catch (ValidationException $exception) {
             $run->update(['status' => 'FAILED', 'findings' => $exception->errors()]);
         } catch (Throwable $exception) {
-            $run->update(['status' => 'FAILED', 'findings' => ['processing' => ['Processing could not finish. Check the configured fields and input data.']]]);
+            $run->update(['status' => 'FAILED', 'findings' => ['processing' => ['Processing could not finish. Check the input file and configured fields; contact support with run #'.$run->id.' if the problem persists.']]]);
             report($exception);
         }
 
@@ -151,7 +154,11 @@ class ProcessingWorkflowService
         return $run;
     }
 
-    /** @param array<int, array<string, mixed>> $rows @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  array{group_by: array<int, string>, value_field: string, target_level?: string}  $step
+     * @return array<int, array<string, mixed>>
+     */
     private function aggregate(array $rows, array $step): array
     {
         $groups = [];
@@ -160,6 +167,12 @@ class ProcessingWorkflowService
                 if (! array_key_exists($field, $row) || ! is_scalar($row[$field])) {
                     throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' is missing the configured field '.$field.'.']);
                 }
+            }
+            if (isset($step['target_level'])) {
+                if (! in_array('geography', $step['group_by'], true)) {
+                    throw ValidationException::withMessages(['steps' => 'Geographic rollup requires geography among the group fields.']);
+                }
+                $row['geography'] = $this->geographies->ancestorAtLevel((string) $row['geography'], GeographyLevel::from($step['target_level']))->code;
             }
             $key = json_encode(array_map(fn (string $field): mixed => $row[$field], $step['group_by']), JSON_THROW_ON_ERROR);
             if (! isset($groups[$key])) {
@@ -190,11 +203,10 @@ class ProcessingWorkflowService
     {
         $this->authorizeUser($actor);
         Gate::forUser($actor)->authorize('manage:ingestion-pipelines');
-        abort_unless($actor->hasRole('administrator'), 403);
     }
 
     private function isManager(User $actor): bool
     {
-        return $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines');
+        return $actor->hasPermissionTo('manage:ingestion-pipelines');
     }
 }

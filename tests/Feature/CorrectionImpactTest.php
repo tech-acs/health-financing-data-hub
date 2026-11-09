@@ -85,6 +85,50 @@ test('a correction flags versioned downstream results without starting a run or 
     expect($processing->execute($user, $resolvedJoin, [])->status)->toBe('SUCCEEDED');
 });
 
+test('impact ignores versions already consumed alongside an earlier edition version', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national',
+        'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]];
+    $first = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
+    $second = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,12"));
+    $processing = app(ProcessingWorkflowService::class);
+    $exchange = app(ExchangeDatasetService::class);
+    $contract = fn (string $key) => ['combined' => ['dataset_key' => $key, 'name' => $key, 'coverage' => 'March', 'requires_review' => false,
+        'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]]];
+    $inputs = [['name' => 'old', 'default_version_id' => $first->id], ['name' => 'new', 'default_version_id' => $second->id]];
+    $steps = [['type' => 'union', 'input' => 'old', 'with' => 'new', 'output' => 'combined']];
+    $combined = $processing->configure($manager, ['name' => 'Combined Warehouse versions', 'inputs' => $inputs, 'steps' => $steps, 'outputs' => ['combined'], 'exchange' => $contract('warehouse-combined')]);
+    expect($processing->execute($user, $combined, [])->status)->toBe('SUCCEEDED');
+    $warehouseResult = $exchange->catalogue($user)->first();
+    expect($exchange->impact($user, $warehouseResult)['updated_inputs'])->toBeFalse();
+
+    $upstreamInputs = [['name' => 'old', 'default_version_id' => $first->id]];
+    $upstreamSteps = [['type' => 'union', 'input' => 'old', 'with' => 'old', 'output' => 'combined']];
+    $upstream = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => $upstreamInputs, 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
+    $processing->execute($user, $upstream, []);
+    $oldExchange = $exchange->catalogue($user)->first();
+    $upstreamNew = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $second->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
+    $processing->execute($user, $upstreamNew, []);
+    $newExchange = $exchange->catalogue($user)->first();
+    $downstream = $processing->configure($manager, ['name' => 'Combined Exchange versions', 'inputs' => [['name' => 'old', 'source' => 'exchange', 'default_version_id' => $oldExchange->id], ['name' => 'new', 'source' => 'exchange', 'default_version_id' => $newExchange->id]],
+        'steps' => $steps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-combined')]);
+    expect($processing->execute($user, $downstream, [])->status)->toBe('SUCCEEDED');
+    $exchangeResult = $exchange->catalogue($user)->first();
+    expect($exchange->impact($user, $exchangeResult)['updated_inputs'])->toBeFalse();
+    $third = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,14"));
+    expect($exchange->impact($user, $warehouseResult)['newer_versions'])->toContain(['source' => 'warehouse', 'version_id' => $third->id]);
+    $upstreamThird = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $third->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
+    $processing->execute($user, $upstreamThird, []);
+    $thirdExchange = $exchange->catalogue($user)->first();
+    expect($exchange->impact($user, $exchangeResult)['newer_versions'])->toContain(['source' => 'exchange', 'version_id' => $thirdExchange->id]);
+});
+
 test('renamed columns block a rerun until a manager versions the mapping and contract', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();

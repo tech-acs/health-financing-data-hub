@@ -175,7 +175,7 @@ class ExchangeDatasetService
         $newer = [];
         $ancestors = collect($this->dependencies->ancestors($dataset->country_code, 'exchange', $dataset->id))->groupBy('kind');
         $warehouseVersions = WarehouseDatasetVersion::query()->whereIn('id', $ancestors->get('warehouse', collect())->pluck('id'))->get();
-        $warehouseEditions = $warehouseVersions->groupBy('warehouse_dataset_edition_id')->map(fn ($versions): int => $versions->min('version_number'));
+        $warehouseEditions = $warehouseVersions->groupBy('warehouse_dataset_edition_id')->map(fn ($versions): int => $versions->max('version_number'));
         if ($warehouseEditions->isNotEmpty()) {
             $authorizedGrants = [];
             foreach (WarehouseDatasetVersion::query()->whereIn('warehouse_dataset_edition_id', $warehouseEditions->keys())
@@ -204,7 +204,7 @@ class ExchangeDatasetService
         $exchangeVersions = ExchangeDataset::query()->select(['id', 'exchange_dataset_edition_id', 'version_number'])
             ->whereIn('id', $ancestors->get('exchange', collect())->pluck('id'))->get();
         $exchangeEditions = $exchangeVersions->whereNotNull('exchange_dataset_edition_id')->groupBy('exchange_dataset_edition_id')
-            ->map(fn ($versions): int => $versions->min('version_number'));
+            ->map(fn ($versions): int => $versions->max('version_number'));
         if ($exchangeEditions->isNotEmpty()) {
             $conditionAccess = [];
             foreach (ExchangeDataset::query()->select(['id', 'country_code', 'exchange_dataset_edition_id', 'version_number', 'metadata'])

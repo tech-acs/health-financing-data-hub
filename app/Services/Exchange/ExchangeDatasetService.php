@@ -11,6 +11,7 @@ use App\Models\ProcessingRun;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Processing\DatasetDependencyService;
+use App\Services\Processing\ProcessingFieldSemantics;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -23,7 +24,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ExchangeDatasetService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics) {}
 
     public function admit(User $actor, ProcessingRun $run): void
     {
@@ -480,16 +481,7 @@ class ExchangeDatasetService
             }
         }
         foreach ($run->configuration['steps'] as $step) {
-            $sourceFields = $fieldsByNode[$step['input']] ?? [];
-            $fieldsByNode[$step['output']] = match ($step['type']) {
-                'map' => $this->mappedFieldMeanings($sourceFields, $step['mapping']['fields']),
-                'aggregate' => array_values(array_filter($sourceFields, fn (array $field): bool => in_array($field['name'], [...$step['group_by'], $step['value_field']], true))),
-                'union' => [...$sourceFields, ...($fieldsByNode[$step['with']] ?? [])],
-                'join' => [...$sourceFields, ...collect($fieldsByNode[$step['with']] ?? [])->flatMap(function (array $field) use ($step): array {
-                    return collect($step['select'])->where('field', $field['name'])->map(fn (array $selection): array => [...$field, 'name' => $selection['as']])->all();
-                })->all()],
-                default => throw ValidationException::withMessages(['admission' => 'The pinned workflow contains an unsupported step. Ask a manager to configure a supported workflow.']),
-            };
+            $fieldsByNode[$step['output']] = $this->fieldSemantics->advance($fieldsByNode, $step);
         }
         foreach ($fieldsByNode[$output] ?? [] as $field) {
             $outputField = collect($contract['fields'])->firstWhere('name', $field['name']);
@@ -502,29 +494,6 @@ class ExchangeDatasetService
                 }
             }
         }
-    }
-
-    /** @param array<int, array<string, mixed>> $fields @param array<int, array<string, mixed>> $mappings @return array<int, array<string, mixed>> */
-    private function mappedFieldMeanings(array $fields, array $mappings): array
-    {
-        $mapped = [];
-        foreach ($mappings as $mapping) {
-            foreach ($fields as $field) {
-                if ($field['name'] !== $mapping['source']) {
-                    continue;
-                }
-                $meaning = $field['meaning'] ?? null;
-                if (isset($mapping['source_meaning']) || isset($mapping['target_meaning']) || isset($mapping['meaning_resolution'])) {
-                    if ($meaning !== ($mapping['source_meaning'] ?? null) || blank($mapping['target_meaning'] ?? null) || blank($mapping['meaning_resolution'] ?? null)) {
-                        throw ValidationException::withMessages(['admission' => $mapping['source'].' meaning resolution must match its pinned source meaning and declare a target meaning and rationale.']);
-                    }
-                    $meaning = $mapping['target_meaning'];
-                }
-                $mapped[] = [...$field, 'name' => $mapping['target'], 'meaning' => $meaning];
-            }
-        }
-
-        return $mapped;
     }
 
     private function authorizeCapability(User $actor, string $permission): void

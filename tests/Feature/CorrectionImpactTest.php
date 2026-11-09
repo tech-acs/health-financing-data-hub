@@ -376,3 +376,37 @@ test('a changed value type blocks an undeclared correction and cannot be silentl
     $run = $processing->execute($user, $resolved, []);
     expect($run->status)->toBe('FAILED')->and($run->findings['steps'][0])->toContain('incompatible value types');
 });
+
+test('union blocks conflicting field meaning units and currencies even without Exchange admission', function (string $attribute, string $newValue) {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'];
+    $amount = ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'thousands', 'currency' => 'ETB'];
+    $original = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [$amount]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $changed = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [[...$amount, $attribute => $newValue]]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Combined budget', 'inputs' => [['name' => 'before', 'default_version_id' => $original->id], ['name' => 'after', 'default_version_id' => $changed->id]],
+        'steps' => [['type' => 'union', 'input' => 'before', 'with' => 'after', 'output' => 'combined']], 'outputs' => ['combined']]);
+    $failed = $processing->execute($user, $workflow, []);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('amount', $attribute);
+    if ($attribute === 'meaning') {
+        $mappings = app(ProcessingMappingService::class);
+        $identity = $mappings->configure($manager, ['name' => 'Original amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+        $unresolved = $mappings->configure($manager, ['name' => 'Corrected amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+        $steps = [['type' => 'map', 'input' => 'before', 'mapping_id' => $identity->id, 'output' => 'beforeMapped'],
+            ['type' => 'map', 'input' => 'after', 'mapping_id' => $unresolved->id, 'output' => 'afterMapped'],
+            ['type' => 'union', 'input' => 'beforeMapped', 'with' => 'afterMapped', 'output' => 'combined']];
+        $inputs = [['name' => 'before', 'default_version_id' => $original->id], ['name' => 'after', 'default_version_id' => $changed->id]];
+        $unresolvedWorkflow = $processing->configure($manager, ['name' => 'Mapped budget', 'inputs' => $inputs, 'steps' => $steps, 'outputs' => ['combined']]);
+        expect($processing->execute($user, $unresolvedWorkflow, [])->status)->toBe('FAILED');
+        $resolved = $mappings->configure($manager, ['name' => 'Corrected amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true,
+            'source_meaning' => $newValue, 'target_meaning' => $amount['meaning'], 'meaning_resolution' => 'Manager reconciled this changed classification for the combined dataset.']]]);
+        $steps[1]['mapping_id'] = $resolved->id;
+        $resolvedWorkflow = $processing->configure($manager, ['name' => 'Mapped budget', 'inputs' => $inputs, 'steps' => $steps, 'outputs' => ['combined']]);
+        expect($processing->execute($user, $resolvedWorkflow, [])->status)->toBe('SUCCEEDED');
+    }
+})->with(['meaning' => ['meaning', 'Claims paid'], 'unit' => ['unit', 'millions'], 'currency' => ['currency', 'USD']]);

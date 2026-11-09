@@ -24,7 +24,7 @@ use Throwable;
 
 class ProcessingWorkflowService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange, private readonly ProcessingMappingService $mappings, private readonly DatasetDependencyService $dependencies) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange, private readonly ProcessingMappingService $mappings, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics) {}
 
     /** @param array<string, mixed> $definition */
     public function configure(User $actor, array $definition): ProcessingWorkflow
@@ -170,14 +170,18 @@ class ProcessingWorkflowService
             $this->dependencies->record($run->country_code, $input['source'], $input['version_id'], 'processing_run', $run->id);
         }
         try {
+            $fieldsByNode = [];
             foreach ($pinned as $name => $input) {
                 if ($input['source'] === 'warehouse') {
                     $version = $this->warehouse->processingVersion($actor, $input['version_id']);
                     $sourceRows = $this->warehouse->processingRecords($actor, $version);
                     $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
                         'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
+                    $manifest = $version->getAttribute('pipeline_manifest');
+                    $fieldsByNode[$name] = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
                 } else {
                     $records[$name] = $this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']);
+                    $fieldsByNode[$name] = $this->exchange->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
                 }
                 $this->validateInputFields($records[$name], collect($workflow->inputs)->firstWhere('name', $name)['required_fields'] ?? [], $name);
             }
@@ -190,6 +194,7 @@ class ProcessingWorkflowService
                         $this->exchange->processingInput($actor, $input['version_id']);
                     }
                 }
+                $fieldsByNode[$step['output']] = $this->fieldSemantics->advance($fieldsByNode, $step);
                 $records[$step['output']] = match ($step['type']) {
                     'union' => $this->union($records[$step['input']], $records[$step['with']]),
                     'map' => $this->map($records[$step['input']], $step),

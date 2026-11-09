@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Spatie\SimpleExcel\SimpleExcelWriter;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 function warehouseGrant(User $user): SourceAuthorizationGrant
@@ -165,4 +166,75 @@ test('a contributor can execute the assigned pipeline from the warehouse screen'
         ->call('collect')->assertHasNoErrors()->assertSee('Parsing preview');
 
     expect(WarehouseDatasetVersion::query()->firstOrFail()->status)->toBe('READY');
+});
+
+test('quoted multiline CSV stays readable and structural errors after preview rows still block readiness', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $service = app(WarehouseCollectionService::class);
+    $multiline = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('quoted.csv', "item,notes\nA,\"one\ntwo\""));
+    $rows = implode('', array_fill(0, 11, "A,5\n"));
+    $lateError = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('late.csv', "item,amount\n".$rows.'B'));
+
+    expect($multiline->status)->toBe('READY')->and($multiline->preview[0]['notes'])->toBe("one\ntwo")
+        ->and($lateError->status)->toBe('NEEDS_ATTENTION')->and($lateError->preview)->toHaveCount(10);
+});
+
+test('a file with a misleading supported extension cannot become ready', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('fake.csv', '%PDF-1.4 invalid'));
+
+    expect($version->status)->toBe('UNREADABLE')->and($version->findings)->not->toBeEmpty();
+});
+
+test('an XLSX extract remains intact and exposes a bounded generic preview', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $temporaryPath = tempnam('/tmp/opencode', 'warehouse-');
+    $path = $temporaryPath.'.xlsx';
+    $writer = SimpleExcelWriter::create($path);
+    foreach (range(1, 12) as $number) {
+        $writer->addRow(['department' => 'Hospital '.$number, 'allocation' => $number * 10]);
+    }
+    $writer->close();
+    $original = file_get_contents($path);
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.xlsx', $original));
+    unlink($path);
+    unlink($temporaryPath);
+
+    expect($version->status)->toBe('READY')->and($version->preview)->toHaveCount(10)
+        ->and($version->preview[0]['department'])->toBe('Hospital 1')
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($original);
+});
+
+test('withdrawn source authorization removes catalogue and blocks preview and original download', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5"));
+    $grant->update(['status' => 'REVOKED']);
+
+    expect(app(WarehouseCollectionService::class)->catalogue($user))->toBeEmpty();
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $version->id))->assertForbidden();
+    $this->get(route('warehouse.datasets.download', $version->id))->assertForbidden();
+    Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
+});
+
+test('the assigned file parser configuration is executed without NHA normalization', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $pipeline->steps()->firstOrFail()->update(['configuration' => [
+        'allowed_formats' => ['CSV'], 'header_row' => 2, 'field_mapping' => ['label' => 'department'],
+    ]]);
+
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "Report title\ndepartment,allocated\nHospital,125"));
+
+    expect($version->status)->toBe('READY')->and($version->preview[0]['label'])->toBe('Hospital')
+        ->and($version->pipeline_manifest['parser_version'])->not->toBeNull();
 });

@@ -11,7 +11,7 @@ use App\Models\WarehouseDatasetSeries;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
-use App\Services\SourceIngestionPipelines\SourceIngestionAdapterRegistry;
+use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +28,7 @@ class WarehouseCollectionService
 {
     public function __construct(
         private readonly SourceAuthorizationGrantService $grants,
-        private readonly SourceIngestionAdapterRegistry $adapters,
+        private readonly SourceIngestionPipelineRunner $runner,
     ) {}
 
     /** @param array<string, mixed> $attributes */
@@ -48,7 +48,7 @@ class WarehouseCollectionService
             'period' => $input['period'], 'geography' => $input['geography'],
         ]);
         $pipeline = SourceIngestionPipeline::query()->with('steps')->where('data_source_id', $grant->data_source_id)
-            ->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')->first();
+            ->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')->latest('id')->first();
         if ($pipeline === null) {
             throw ValidationException::withMessages(['grant_id' => 'This source has no active collection pipeline.']);
         }
@@ -60,28 +60,29 @@ class WarehouseCollectionService
         if ($file !== null) {
             Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
         }
-        $context = new IngestionPipelineContext($actor, $file?->get() ?? '', ['format' => strtoupper((string) ($file?->getClientOriginalExtension() ?? ''))]);
-        if ($acquisition) {
-            $context = $this->adapters->resolve($first)->handle($context, fn (IngestionPipelineContext $result): IngestionPipelineContext => $result);
-        }
-        $format = strtoupper((string) ($context->metadata['format'] ?? ''));
-        $parserStep = $pipeline->steps->firstWhere('adapter_key', 'file_parser');
-        if ($parserStep === null) {
+        if (! $pipeline->steps->contains('adapter_key', 'file_parser')) {
             throw ValidationException::withMessages(['grant_id' => 'The assigned pipeline needs a file parser before collection.']);
         }
-        $configuration = $parserStep->getAttribute('configuration');
-        $configuration = is_array($configuration) ? $configuration : [];
-        $allowedFormats = $configuration['allowed_formats'] ?? ['CSV', 'JSON', 'XLSX'];
-        $findings = [];
-        $preview = [];
-        if (! in_array($format, ['CSV', 'JSON', 'XLSX'], true) || ! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true)) {
-            $findings[] = 'Unsupported format. Configure a CSV, JSON or XLSX source.';
+        $context = new IngestionPipelineContext($actor, $file?->get() ?? '', ['format' => strtoupper((string) ($file?->getClientOriginalExtension() ?? ''))], warehousePreview: $this->preview(...));
+        $format = $acquisition ? strtoupper((string) data_get($first->configuration, 'format')) : (string) $context->metadata['format'];
+        $mimeType = $file?->getMimeType();
+        $expectedMimeTypes = match ($format) {
+            'CSV' => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
+            'JSON' => ['application/json', 'text/plain'],
+            'XLSX' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+            default => [],
+        };
+        if ($file !== null && $context->payload === '') {
+            $preview = [];
+            $findings = ['The source is empty. Upload a readable spreadsheet or structured extract.'];
+        } elseif ($file !== null && ($mimeType === null || ! in_array($mimeType, $expectedMimeTypes, true))) {
+            $preview = [];
+            $findings = ['Unsupported format. Configure a CSV, JSON or XLSX source.'];
         } else {
-            try {
-                [$preview, $findings] = $this->preview($context->payload, $format, $configuration);
-            } catch (Throwable) {
-                $findings[] = 'The source could not be read as '.$format.'. Check the file and parsing configuration.';
-            }
+            $context = $this->runner->collect($pipeline, $context);
+            $format = strtoupper((string) ($context->metadata['format'] ?? ''));
+            $preview = $context->records;
+            $findings = $context->manifest['structural_findings'] ?? [];
         }
         if ($pipeline->steps->contains('adapter_key', 'aggregation')) {
             $findings[] = 'This pipeline contains semantic aggregation. A manager must reconfigure it in Data Processing before the dataset is ready.';
@@ -194,25 +195,40 @@ class WarehouseCollectionService
                 return [[], ['JSON must contain a list of records.']];
             }
         } elseif ($format === 'CSV') {
-            $lines = preg_split('/\r\n|\r|\n/', trim($payload));
-            $lines = array_slice($lines ?: [], max(0, (int) ($configuration['header_row'] ?? 1) - 1));
-            $headers = str_getcsv(array_shift($lines) ?? '');
+            $stream = fopen('php://temp', 'w+');
+            if ($stream === false) {
+                throw new \RuntimeException('Unable to read CSV.');
+            }
+            fwrite($stream, $payload);
+            rewind($stream);
             $records = [];
             $findings = [];
-            if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
-                $findings[] = 'Header contains empty or duplicate column names.';
-            }
-            foreach ($lines as $index => $line) {
-                if (trim($line) === '') {
-                    continue;
+            try {
+                $headerRow = max(1, (int) ($configuration['header_row'] ?? 1));
+                for ($line = 1; $line < $headerRow; $line++) {
+                    fgetcsv($stream);
                 }
-                $values = str_getcsv($line);
-                if (count($values) !== count($headers)) {
-                    $findings[] = 'Row '.($index + 2).' has a different column count.';
+                $headers = fgetcsv($stream) ?: [];
+                if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
+                    $findings[] = 'Header contains empty or duplicate column names.';
+                }
+                $row = $headerRow;
+                while (($values = fgetcsv($stream)) !== false) {
+                    $row++;
+                    if ($values === [null]) {
+                        continue;
+                    }
+                    if (count($values) !== count($headers)) {
+                        $findings[] = 'Row '.$row.' has a different column count.';
 
-                    continue;
+                        continue;
+                    }
+                    if (count($records) < 10) {
+                        $records[] = array_combine($headers, $values);
+                    }
                 }
-                $records[] = array_combine($headers, $values);
+            } finally {
+                fclose($stream);
             }
         } else {
             $path = tempnam(sys_get_temp_dir(), 'warehouse-');
@@ -230,8 +246,19 @@ class WarehouseCollectionService
                 if (($configuration['header_row'] ?? 1) > 1) {
                     $reader = $reader->headerOnRow((int) $configuration['header_row'] - 1);
                 }
-                $records = $reader->getRows()->take(10)->all();
+                $records = [];
                 $findings = [];
+                $headers = [];
+                foreach ($reader->getRows() as $index => $row) {
+                    if ($headers === []) {
+                        $headers = array_keys($row);
+                    } elseif (array_keys($row) !== $headers) {
+                        $findings[] = 'Row '.($index + 2).' has different columns from the first row.';
+                    }
+                    if (count($records) < 10) {
+                        $records[] = $row;
+                    }
+                }
             } finally {
                 @unlink($xlsx);
             }
@@ -254,6 +281,20 @@ class WarehouseCollectionService
             }
         }
 
-        return [array_slice(array_values(array_filter($records, 'is_array')), 0, 10), array_values(array_unique($findings))];
+        $mapping = $configuration['field_mapping'] ?? [];
+        $preview = array_slice(array_values(array_filter($records, 'is_array')), 0, 10);
+        if (is_array($mapping)) {
+            $preview = array_map(function (array $record) use ($mapping): array {
+                foreach ($mapping as $target => $source) {
+                    if (is_string($target) && is_string($source) && data_get($record, $source) !== null) {
+                        $record[$target] = data_get($record, $source);
+                    }
+                }
+
+                return $record;
+            }, $preview);
+        }
+
+        return [$preview, array_values(array_unique($findings))];
     }
 }

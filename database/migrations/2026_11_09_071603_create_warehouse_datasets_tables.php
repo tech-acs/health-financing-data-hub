@@ -49,6 +49,9 @@ return new class extends Migration
             $table->index(['country_code', 'status']);
             $table->timestamps();
         });
+        Schema::table('warehouse_dataset_editions', function (Blueprint $table) {
+            $table->foreign('current_version_id')->references('id')->on('warehouse_dataset_versions')->restrictOnDelete();
+        });
     }
 
     /**

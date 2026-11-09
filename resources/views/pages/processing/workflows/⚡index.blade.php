@@ -169,7 +169,8 @@ new class extends Component
                     <h2 class="text-sm font-semibold text-foreground">{{ $name }} @if (in_array($name, $run->configuration['outputs'], true)) · Selected output @else · Intermediate/input @endif</h2>
                     @foreach ($rows as $row)
                         <dl class="grid gap-2 rounded border border-border bg-surface-muted p-3 text-sm sm:grid-cols-2 lg:grid-cols-3" wire:key="result-{{ $run->id }}-{{ $name }}-{{ $loop->index }}">
-                            @foreach ($row as $field => $value)<div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field }}</dt><dd class="break-words text-foreground">{{ is_scalar($value) ? $value : json_encode($value) }}</dd></div>@endforeach
+                            @foreach ($row['data'] as $field => $value)<div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field }}</dt><dd class="break-words text-foreground">{{ is_scalar($value) ? $value : json_encode($value) }}</dd></div>@endforeach
+                            <div class="min-w-0"><dt class="text-xs font-semibold text-muted">Source lineage</dt><dd class="break-words text-foreground">{{ json_encode($row['lineage']) }}</dd></div>
                         </dl>
                     @endforeach
                 </section>

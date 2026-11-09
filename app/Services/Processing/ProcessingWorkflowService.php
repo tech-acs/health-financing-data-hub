@@ -111,7 +111,7 @@ class ProcessingWorkflowService
         try {
             foreach ($versions as $name => $version) {
                 $sourceRows = $this->warehouse->processingRecords($actor, $version);
-                $records[$name] = array_map(fn (array $source, int $index): array => [...$source['record'],
+                $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
                     'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
             }
             $run->update(['results' => $records]);
@@ -173,8 +173,9 @@ class ProcessingWorkflowService
     {
         $groups = [];
         foreach ($rows as $index => $row) {
+            $data = $row['data'];
             foreach ([...$step['group_by'], $step['value_field']] as $field) {
-                if (! array_key_exists($field, $row) || ! is_scalar($row[$field])) {
+                if (! array_key_exists($field, $data) || ! is_scalar($data[$field])) {
                     throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' is missing the configured field '.$field.'.']);
                 }
             }
@@ -183,17 +184,17 @@ class ProcessingWorkflowService
                     throw ValidationException::withMessages(['steps' => 'Geographic rollup requires geography among the group fields.']);
                 }
                 try {
-                    $row['geography'] = $this->geographies->ancestorAtLevel((string) $row['geography'], GeographyLevel::from($step['target_level']))->code;
+                    $data['geography'] = $this->geographies->ancestorAtLevel((string) $data['geography'], GeographyLevel::from($step['target_level']))->code;
                 } catch (ModelNotFoundException) {
                     throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' cannot reach the configured geography level. Check the active geography hierarchy.']);
                 }
             }
-            $key = json_encode(array_map(fn (string $field): mixed => $row[$field], $step['group_by']), JSON_THROW_ON_ERROR);
+            $key = json_encode(array_map(fn (string $field): mixed => $data[$field], $step['group_by']), JSON_THROW_ON_ERROR);
             if (! isset($groups[$key])) {
-                $groups[$key] = ['value' => BigDecimal::zero(), 'fields' => array_intersect_key($row, array_flip($step['group_by'])), 'lineage' => []];
+                $groups[$key] = ['value' => BigDecimal::zero(), 'fields' => array_intersect_key($data, array_flip($step['group_by'])), 'lineage' => []];
             }
             try {
-                $groups[$key]['value'] = $groups[$key]['value']->plus(BigDecimal::of((string) $row[$step['value_field']]));
+                $groups[$key]['value'] = $groups[$key]['value']->plus(BigDecimal::of((string) $data[$step['value_field']]));
             } catch (Throwable) {
                 throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' has a non-numeric '.$step['value_field'].'.']);
             }
@@ -204,7 +205,7 @@ class ProcessingWorkflowService
         return array_values(array_map(function (array $group) use ($step): array {
             $value = (string) $group['value'];
 
-            return [...$group['fields'], $step['value_field'] => str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value, 'lineage' => $group['lineage']];
+            return ['data' => [...$group['fields'], $step['value_field'] => str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value], 'lineage' => $group['lineage']];
         }, $groups));
     }
 
@@ -213,7 +214,7 @@ class ProcessingWorkflowService
     {
         $fields = null;
         foreach ([...$first, ...$second] as $index => $row) {
-            $rowFields = array_keys(array_diff_key($row, ['lineage' => true]));
+            $rowFields = array_keys($row['data']);
             sort($rowFields);
             $fields ??= $rowFields;
             if ($fields !== $rowFields) {

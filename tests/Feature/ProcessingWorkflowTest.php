@@ -40,8 +40,8 @@ test('a manager configures a budget workflow and an authorized contributor expli
         ->and($run->inputs['budget']['version_id'])->toBe($version->id)
         ->and($run->inputs['budget']['checksum'])->toBe($version->checksum)
         ->and($run->results['totals'])->toBe([
-            ['department' => 'Clinic', 'amount' => '22', 'lineage' => array_map(fn (int $row): array => ['version_id' => $version->id, 'row' => $row, 'payload_locator' => 'csv:byte:'.(18 + ($row - 1) * 9)], range(1, 11))],
-            ['department' => 'Hospital', 'amount' => '5', 'lineage' => [['version_id' => $version->id, 'row' => 12, 'payload_locator' => 'csv:byte:117']]],
+            ['data' => ['department' => 'Clinic', 'amount' => '22'], 'lineage' => array_map(fn (int $row): array => ['version_id' => $version->id, 'row' => $row, 'payload_locator' => 'csv:byte:'.(18 + ($row - 1) * 9)], range(1, 11))],
+            ['data' => ['department' => 'Hospital', 'amount' => '5'], 'lineage' => [['version_id' => $version->id, 'row' => 12, 'payload_locator' => 'csv:byte:117']]],
         ])
         ->and($run->processor_versions['aggregate'])->toBe('1.0.0')
         ->and($run->parameters['period'])->toBe('2024')
@@ -81,14 +81,14 @@ test('multiple exact inputs are pinned, failed runs retain findings and revoked 
     $service = app(ProcessingWorkflowService::class);
     $success = $service->execute($user, $workflow, []);
     expect($success->inputs)->toHaveKeys(['march', 'april'])
-        ->and($success->results['april_totals'][0]['amount'])->toBe('7')
+        ->and($success->results['april_totals'][0]['data']['amount'])->toBe('7')
         ->and($success->configuration['outputs'])->toBe(['totals']);
     expect(fn () => $service->viewRun(User::factory()->create(), $success))->toThrow(HttpException::class);
 
     $bad = $collect('May', "department,amount\nClinic,not-a-number");
     $failed = $service->execute($user, $workflow, ['march' => $bad->id]);
     expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('non-numeric')
-        ->and($service->viewRun($user, $success)->results['totals'][0]['amount'])->toBe('10');
+        ->and($service->viewRun($user, $success)->results['totals'][0]['data']['amount'])->toBe('10');
     $messy = $collect('June', "department,amount\nClinic,3\nHospital");
     $structuralFailure = $service->execute($user, $workflow, ['march' => $messy->id]);
     expect($structuralFailure->status)->toBe('FAILED')
@@ -157,8 +157,8 @@ test('processing rolls up descendant geographies without changing collected sour
 
     expect($version->preview)->toHaveCount(2)->and($version->preview[0]['geography'])->toBe($one->code);
     $run = $processing->execute($user, $workflow, []);
-    expect($run->status)->toBe('SUCCEEDED')->and($run->results['regions'][0]['geography'])->toBe($region->code)
-        ->and($run->results['regions'][0]['amount'])->toBe('13')
+    expect($run->status)->toBe('SUCCEEDED')->and($run->results['regions'][0]['data']['geography'])->toBe($region->code)
+        ->and($run->results['regions'][0]['data']['amount'])->toBe('13')
         ->and($run->results['regions'][0]['lineage'])->toHaveCount(2)
         ->and($version->fresh()->preview[1]['geography'])->toBe($two->code);
 });
@@ -198,7 +198,7 @@ test('a workflow combines two pinned budget editions before aggregating their va
 
     $run = $processing->execute($user, $workflow, []);
     expect($run->status)->toBe('SUCCEEDED')->and($run->results['combined'])->toHaveCount(2)
-        ->and($run->results['totals'][0]['amount'])->toBe('13')
+        ->and($run->results['totals'][0]['data']['amount'])->toBe('13')
         ->and(array_column($run->results['totals'][0]['lineage'], 'version_id'))->toBe([$march->id, $april->id]);
 
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')
@@ -207,5 +207,29 @@ test('a workflow combines two pinned budget editions before aggregating their va
         ->set('secondInputName', 'april')->set('secondDefaultVersionId', $april->id)
         ->set('combineInputs', true)->call('configure')->assertHasNoErrors();
     $screenWorkflow = $processing->workflows($user)->firstOrFail();
-    expect($processing->execute($user, $screenWorkflow, [])->results['totals'][0]['amount'])->toBe('13');
+    expect($processing->execute($user, $screenWorkflow, [])->results['totals'][0]['data']['amount'])->toBe('13');
+});
+
+test('source columns named lineage and locator do not overwrite processing provenance', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $grant->dataSource->ingestionPipelines()->firstOrFail()->steps()->firstOrFail()->update(['configuration' => [
+        'field_mapping' => ['__processing_locator' => 'lineage'],
+    ]]);
+    $version = app(WarehouseCollectionService::class)->collect($user,
+        ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'],
+        UploadedFile::fake()->createWithContent('budget.csv', "lineage,__processing_locator,amount\nsource-tag,original,2"));
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Source columns', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['lineage'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']]);
+
+    $run = $processing->execute($user, $workflow, []);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($run->results['budget'][0]['data']['lineage'])->toBe('source-tag')
+        ->and($run->results['budget'][0]['data']['__processing_locator'])->toBe('source-tag')
+        ->and($run->results['totals'][0]['data']['lineage'])->toBe('source-tag')
+        ->and($run->results['totals'][0]['lineage'][0]['payload_locator'])->toBe('csv:byte:36');
 });

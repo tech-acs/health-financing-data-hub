@@ -203,9 +203,7 @@ class WarehouseCollectionService
         }
         $configuration = $version->getAttribute('pipeline_manifest')['parser_configuration'] ?? [];
         try {
-            [$records, $findings] = $this->preview($payload, $version->format, $configuration, null);
-        } catch (ValidationException $exception) {
-            throw $exception;
+            [$records, $findings, $locators] = $this->preview($payload, $version->format, $configuration, null);
         } catch (Throwable) {
             throw ValidationException::withMessages(['inputs' => 'The preserved '.$version->format.' input could not be decoded with its pinned parser configuration. Ask a manager to correct the parser and recollect this dataset.']);
         }
@@ -213,12 +211,7 @@ class WarehouseCollectionService
             throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit.']);
         }
 
-        return array_map(function (array $record): array {
-            $locator = $record['__processing_locator'];
-            unset($record['__processing_locator']);
-
-            return ['record' => $record, 'locator' => $locator];
-        }, $records);
+        return array_map(fn (array $record, string $locator): array => ['record' => $record, 'locator' => $locator], $records, $locators);
     }
 
     public function authorizeProcessing(User $actor, WarehouseDatasetVersion $version): void
@@ -239,25 +232,20 @@ class WarehouseCollectionService
         return $this->view($actor, WarehouseDatasetVersion::findOrFail($versionId));
     }
 
-    /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>} */
+    /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>, array<int, string>} */
     private function preview(string $payload, string $format, array $configuration, ?int $limit = 10): array
     {
+        $locators = [];
         if ($format === 'JSON') {
             $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
             $records = data_get($decoded, $configuration['records_path'] ?? 'records') ?? $decoded;
             if (! is_array($records) || ! array_is_list($records)) {
-                return [[], ['JSON must contain a list of records.']];
+                return [[], ['JSON must contain a list of records.'], []];
             }
             if ($limit === null) {
-                foreach ($records as $index => &$record) {
-                    if (is_array($record) && ! array_is_list($record)) {
-                        if (array_key_exists('__processing_locator', $record)) {
-                            throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
-                        }
-                        $record['__processing_locator'] = 'json:'.($configuration['records_path'] ?? 'records').':'.$index;
-                    }
+                foreach ($records as $index => $record) {
+                    $locators[] = 'json:'.($configuration['records_path'] ?? 'records').':'.$index;
                 }
-                unset($record);
             }
         } elseif ($format === 'CSV') {
             $stream = fopen('php://temp', 'w+');
@@ -274,9 +262,6 @@ class WarehouseCollectionService
                     fgetcsv($stream);
                 }
                 $headers = fgetcsv($stream) ?: [];
-                if ($limit === null && in_array('__processing_locator', $headers, true)) {
-                    throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
-                }
                 if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
                     $findings[] = 'Header contains empty or duplicate column names.';
                 }
@@ -297,11 +282,10 @@ class WarehouseCollectionService
                         continue;
                     }
                     if ($limit === null || count($records) < $limit) {
-                        $record = array_combine($headers, $values);
                         if ($limit === null) {
-                            $record['__processing_locator'] = 'csv:byte:'.$offset;
+                            $locators[] = 'csv:byte:'.$offset;
                         }
-                        $records[] = $record;
+                        $records[] = array_combine($headers, $values);
                     }
                 }
             } finally {
@@ -334,10 +318,7 @@ class WarehouseCollectionService
                     }
                     if ($limit === null || count($records) < $limit) {
                         if ($limit === null) {
-                            if (array_key_exists('__processing_locator', $row)) {
-                                throw ValidationException::withMessages(['inputs' => 'The source uses the reserved __processing_locator field. Rename it in the source before processing.']);
-                            }
-                            $row['__processing_locator'] = 'xlsx:'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.($index + (int) ($configuration['header_row'] ?? 1) + 1);
+                            $locators[] = 'xlsx:'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.($index + (int) ($configuration['header_row'] ?? 1) + 1);
                         }
                         $records[] = $row;
                     }
@@ -378,6 +359,6 @@ class WarehouseCollectionService
             }, $preview);
         }
 
-        return [$preview, array_values(array_unique($findings))];
+        return [$preview, array_values(array_unique($findings)), $locators];
     }
 }

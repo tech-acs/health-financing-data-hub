@@ -46,6 +46,7 @@ class ProcessingWorkflowService
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*' => ['required', 'string', 'distinct'],
             'exchange' => ['sometimes', 'array'],
+            'exchange.*.dataset_key' => ['required', 'alpha_dash', 'max:100'],
             'exchange.*.name' => ['required', 'string', 'max:255'],
             'exchange.*.coverage' => ['required', 'string', 'max:100'],
             'exchange.*.requires_review' => ['required', 'boolean'],
@@ -86,6 +87,7 @@ class ProcessingWorkflowService
             }
         }
         foreach ($data['exchange'] ?? [] as $output => $contract) {
+            $data['exchange'][$output]['dataset_key'] = mb_strtolower($contract['dataset_key']);
             if (! in_array($output, $data['outputs'], true) || count(array_unique(array_column($contract['fields'], 'name'))) !== count($contract['fields'])) {
                 throw ValidationException::withMessages(['exchange' => 'Every Exchange contract must describe one selected output with distinct fields.']);
             }

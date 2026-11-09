@@ -22,7 +22,7 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,3\nClinic,4"));
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
-    $workflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['name' => 'Budget by department', 'coverage' => '2024', 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Responsible department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocated budget', 'unit' => 'ETB']], 'requires_review' => false]]]);
+    $workflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['dataset_key' => 'budget-department', 'name' => 'Budget by department', 'coverage' => '2024', 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Responsible department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocated budget', 'unit' => 'ETB']], 'requires_review' => false]]]);
 
     expect($exchange->catalogue($analyst))->toBeEmpty();
     $run = $processing->execute($steward, $workflow, []);
@@ -83,7 +83,7 @@ test('an organization register and a budget extract share the lifecycle but keep
     $first = $mappings->configure($manager, ['name' => 'Organization fields', 'fields' => $fields]);
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
-    $contract = ['name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false, 'fields' => [
+    $contract = ['dataset_key' => 'organizations', 'name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false, 'fields' => [
         ['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'],
         ['name' => 'category', 'type' => 'string', 'meaning' => 'Organization category'],
         ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title'],
@@ -110,7 +110,7 @@ test('an organization register and a budget extract share the lifecycle but keep
         ->and($run->inputs)->toBe($secondRun->inputs)
         ->and($secondRun->configuration['steps'][0]['mapping']['version'])->toBe(2);
 
-    $budgetWorkflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['name' => 'Budget', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount']]]]]);
+    $budgetWorkflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['dataset_key' => 'budget', 'name' => 'Budget', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount']]]]]);
     expect($processing->execute($steward, $budgetWorkflow, [])->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(3);
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $organizationDataset))->assertSuccessful()->assertSee('Organizations');
@@ -133,20 +133,20 @@ test('a register mapping reports a missing required source without changing unre
     $mappings = app(ProcessingMappingService::class);
     $processing = app(ProcessingWorkflowService::class);
     $good = $mappings->configure($manager, ['name' => 'Register identifier', 'fields' => [['source' => 'Org ID', 'target' => 'organization_id', 'required' => true]]]);
-    $contract = ['name' => 'Identifiers', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier']]];
+    $contract = ['dataset_key' => 'identifiers', 'name' => 'Identifiers', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier']]];
     $base = ['inputs' => [['name' => 'register', 'default_version_id' => $version->id]], 'outputs' => ['organizations']];
     $passing = $processing->configure($manager, ['name' => 'Identifiers', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $good->id]], 'exchange' => ['organizations' => $contract]]);
     expect($processing->execute($steward, $passing, [])->status)->toBe('SUCCEEDED');
     $dataset = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
     $mapping = $mappings->configure($manager, ['name' => 'Register category', 'fields' => [['source' => 'Kind', 'target' => 'category', 'required' => true]]]);
-    $workflow = $processing->configure($manager, ['name' => 'Categories', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'exchange' => ['organizations' => ['name' => 'Categories', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
+    $workflow = $processing->configure($manager, ['name' => 'Categories', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'exchange' => ['organizations' => ['dataset_key' => 'categories', 'name' => 'Categories', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
     $failed = $processing->execute($steward, $workflow, []);
     expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('Kind')
         ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toHaveCount(1)
         ->and(app(ExchangeDatasetService::class)->preview($analyst, $dataset)[0]['data'])->toBe(['organization_id' => '001']);
     $wrongContract = $processing->configure($manager, ['name' => 'Incompatible register contract', ...$base,
         'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $good->id]],
-        'exchange' => ['organizations' => ['name' => 'Unrelated schema', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'sha_code', 'type' => 'string', 'meaning' => 'Wrong requirement']]]]]);
+        'exchange' => ['organizations' => ['dataset_key' => 'unrelated-schema', 'name' => 'Unrelated schema', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'sha_code', 'type' => 'string', 'meaning' => 'Wrong requirement']]]]]);
     $contractFailure = $processing->execute($steward, $wrongContract, []);
     expect($contractFailure->findings['admission'][0])->toContain('Missing: sha_code')->toContain('unexpected: organization_id')
         ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toHaveCount(1)
@@ -165,8 +165,8 @@ test('independent output contracts admit unlike schemas while invalid and review
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
     $base = ['inputs' => [['name' => 'source', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'source', 'group_by' => ['scheme'], 'value_field' => 'premium', 'output' => 'premiums']], 'outputs' => ['premiums']];
-    $contract = ['name' => 'Insurance premiums', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'premium', 'type' => 'decimal', 'meaning' => 'Collected premiums', 'unit' => 'ETB']]];
-    $households = ['name' => 'Covered households', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'households', 'type' => 'integer', 'meaning' => 'Households covered']]];
+    $contract = ['dataset_key' => 'insurance-premiums', 'name' => 'Insurance premiums', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'premium', 'type' => 'decimal', 'meaning' => 'Collected premiums', 'unit' => 'ETB']]];
+    $households = ['dataset_key' => 'covered-households', 'name' => 'Covered households', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'households', 'type' => 'integer', 'meaning' => 'Households covered']]];
     $workflow = $processing->configure($manager, ['name' => 'Insurance', ...$base, 'steps' => [...$base['steps'], ['type' => 'aggregate', 'input' => 'source', 'group_by' => ['scheme'], 'value_field' => 'households', 'output' => 'coverage']], 'outputs' => ['premiums', 'coverage'], 'exchange' => ['premiums' => $contract, 'coverage' => $households]]);
     expect($processing->execute($steward, $workflow, [])->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(2)
@@ -202,7 +202,7 @@ test('a source grant and Exchange capability are both required for direct access
         'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
         'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
         'outputs' => ['totals'],
-        'exchange' => ['totals' => ['name' => 'Totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [
+        'exchange' => ['totals' => ['dataset_key' => 'totals', 'name' => 'Totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [
             ['name' => 'department', 'type' => 'string', 'meaning' => 'Department'],
             ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Amount'],
         ]]],
@@ -224,7 +224,7 @@ test('a manager configures an admission contract on screen and an ordinary user 
     $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
     $grant->authorizedUsers()->attach($steward);
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,9"));
-    $contract = ['totals' => ['name' => 'Clinic totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
+    $contract = ['totals' => ['dataset_key' => 'clinic-totals', 'name' => 'Clinic totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Clinic totals')->set('defaultVersionId', $version->id)->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->firstOrFail();
     Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse Data Exchange');
@@ -242,7 +242,7 @@ test('managers version register mappings on screen while ordinary users can only
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')
         ->set('mappingName', 'Register')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertHasNoErrors()->assertSee('Mapping version saved');
     $mapping = app(ProcessingMappingService::class)->mappings($manager)->sole();
-    $contract = ['organizations' => ['name' => 'Register', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']]]];
+    $contract = ['organizations' => ['dataset_key' => 'register', 'name' => 'Register', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']]]];
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Register')->set('inputName', 'register')->set('defaultVersionId', $version->id)
         ->set('outputName', 'organizations')->set('selectedOutputs', 'organizations')->set('useMapping', true)->set('mappingId', $mapping->id)
         ->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();

@@ -36,7 +36,7 @@ class ExchangeDatasetService
                 $rows = $run->results[$output] ?? [];
                 $this->validateRows($rows, $contract['fields']);
                 if ($contract['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)
-                    ->where('dataset_name', mb_strtolower(trim($contract['name'])))->where('requires_review', true)->exists()) {
+                    ->where('dataset_key', $contract['dataset_key'])->where('requires_review', true)->exists()) {
                     ExchangeAdmissionReview::create([
                         'country_code' => $run->country_code, 'processing_run_id' => $run->id,
                         'output_name' => $output, 'status' => 'PENDING',
@@ -55,13 +55,13 @@ class ExchangeDatasetService
         });
     }
 
-    public function requireReview(User $actor, string $datasetName, bool $required): ExchangeAdmissionPolicy
+    public function requireReview(User $actor, string $datasetKey, bool $required): ExchangeAdmissionPolicy
     {
         $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
-        $data = Validator::make(['dataset_name' => $datasetName], ['dataset_name' => ['required', 'string', 'max:255']])->validate();
+        $data = Validator::make(['dataset_key' => $datasetKey], ['dataset_key' => ['required', 'alpha_dash', 'max:100']])->validate();
 
         return ExchangeAdmissionPolicy::query()->updateOrCreate(
-            ['country_code' => $actor->country_code, 'dataset_name' => mb_strtolower(trim($data['dataset_name']))],
+            ['country_code' => $actor->country_code, 'dataset_key' => mb_strtolower($data['dataset_key'])],
             ['requires_review' => $required, 'configured_by_user_id' => $actor->id],
         );
     }
@@ -133,7 +133,7 @@ class ExchangeDatasetService
     private function metadata(ProcessingRun $run, array $contract, array $conditions, ?array $decision = null): array
     {
         return [
-            'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
+            'dataset_key' => $contract['dataset_key'], 'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
             'quality' => ['status' => 'PASSED', 'findings' => []],
             'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
                 'mappings' => array_values(array_map(fn (array $step): array => $step['mapping'], array_filter($run->configuration['steps'], fn (array $step): bool => $step['type'] === 'map'))),

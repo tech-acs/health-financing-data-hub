@@ -24,8 +24,9 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,3"));
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
-    $definition = ['name' => 'Budget review', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['name' => 'Budget totals', 'coverage' => '2024', 'requires_review' => true, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget', 'unit' => 'ETB']]]]];
+    $definition = ['name' => 'Budget review', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['dataset_key' => 'budget-totals', 'name' => 'Budget totals', 'coverage' => '2024', 'requires_review' => true, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget', 'unit' => 'ETB']]]]];
     $workflow = $processing->configure($manager, $definition);
+    expect(fn () => $processing->configure($manager, [...$definition, 'exchange' => ['totals' => array_diff_key($definition['exchange']['totals'], ['dataset_key' => true])]]))->toThrow(ValidationException::class);
     $run = $processing->execute($steward, $workflow, []);
     $pending = $exchange->reviews($reviewer)->sole();
     expect($pending->status)->toBe('PENDING')->and($pending->processing_run_id)->toBe($run->id)
@@ -61,9 +62,10 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     expect($processing->execute($steward, $direct, [])->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);
     expect(fn () => $exchange->requireReview($steward, 'Budget totals', true))->toThrow(HttpException::class);
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.index')->set('reviewDatasetName', 'Budget totals')->call('saveReviewRequirement')->assertHasNoErrors()->assertSee('Review required');
-    Livewire::actingAs($steward)->test('pages::exchange.datasets.index')->set('reviewDatasetName', 'Budget totals')->call('saveReviewRequirement')->assertForbidden();
-    $alternateRun = $processing->execute($steward, $direct, []);
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.index')->set('reviewDatasetKey', 'budget-totals')->call('saveReviewRequirement')->assertHasNoErrors()->assertSee('Review required');
+    Livewire::actingAs($steward)->test('pages::exchange.datasets.index')->set('reviewDatasetKey', 'budget-totals')->call('saveReviewRequirement')->assertForbidden();
+    $renamed = $processing->configure($manager, [...$definition, 'name' => 'Renamed workflow', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'name' => 'Renamed budget display', 'requires_review' => false]]]);
+    $alternateRun = $processing->execute($steward, $renamed, []);
     expect($alternateRun->status)->toBe('SUCCEEDED')
         ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $alternateRun->id)->status)->toBe('PENDING')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);

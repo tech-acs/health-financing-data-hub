@@ -13,7 +13,7 @@ new class extends Component
 
     public string $sort = 'newest';
 
-    public string $reviewDatasetName = '';
+    public string $reviewDatasetKey = '';
 
     public bool $requiresReview = true;
 
@@ -39,7 +39,7 @@ new class extends Component
 
     public function saveReviewRequirement(): void
     {
-        $this->exchange->requireReview(auth()->user(), $this->reviewDatasetName, $this->requiresReview);
+        $this->exchange->requireReview(auth()->user(), $this->reviewDatasetKey, $this->requiresReview);
         $this->reviewMessage = 'Dataset admission requirement saved. Existing output decisions remain associated with their runs.';
         unset($this->reviewRequirements);
     }
@@ -83,23 +83,23 @@ new class extends Component
     <x-layout.page-header eyebrow="Data Exchange" title="Exchange datasets" description="Discover governed processed datasets. Admission makes data available here, not publicly published." />
     @if (auth()->user()->can('approve:review'))<div><x-ui.button variant="secondary" :href="route('exchange.reviews.index')">Admission review queue</x-ui.button></div>@endif
     @if (auth()->user()->can('manage:ingestion-pipelines') && $datasetId === null)
-        <x-ui.panel title="Dataset admission governance" description="Require a separate reviewer for a named dataset, independently of workflow execution and public access. The rule applies to future outputs from every workflow with that dataset name.">
+        <x-ui.panel title="Dataset admission governance" description="Require a separate reviewer for a stable dataset key, independently of workflow execution and public access. The rule applies to future outputs from every workflow bound to that key, even if its display name changes.">
             @if ($reviewMessage)<x-ui.alert variant="success" title="Governance saved">{{ $reviewMessage }}</x-ui.alert>@endif
             @if ($errors->any())<x-ui.alert variant="danger" title="Requirement needs attention">{{ implode(' ', $errors->all()) }}</x-ui.alert>@endif
             <form wire:submit="saveReviewRequirement" class="mt-4 grid items-end gap-4 sm:grid-cols-2">
-                <x-ui.input id="exchange-review-name" label="Dataset name in the admission contract" wire:model="reviewDatasetName" required hint="Applies to all workflows declaring this dataset name (case-insensitive)." />
+                <x-ui.input id="exchange-review-key" label="Dataset key in the admission contract" wire:model="reviewDatasetKey" required hint="Stable identifier shared by all workflows producing versions of this dataset (letters, numbers, dashes or underscores)." />
                 <x-ui.checkbox id="exchange-review-required" label="Require separate admission review" wire:model="requiresReview" />
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveReviewRequirement">Save admission requirement</x-ui.button></div>
             </form>
             @if ($this->reviewRequirements->isEmpty())<x-ui.empty-state title="No dataset rules yet" description="Save a requirement for a dataset before its next output is submitted." icon="sources" />
-            @else <ul class="mt-4 space-y-2 text-sm text-muted">@foreach ($this->reviewRequirements as $requirement)<li wire:key="exchange-requirement-{{ $requirement->id }}">{{ $requirement->dataset_name }} · {{ $requirement->requires_review ? 'Review required' : 'Direct admission allowed when the workflow permits it' }}</li>@endforeach</ul>@endif
+            @else <ul class="mt-4 space-y-2 text-sm text-muted">@foreach ($this->reviewRequirements as $requirement)<li wire:key="exchange-requirement-{{ $requirement->id }}">{{ $requirement->dataset_key }} · {{ $requirement->requires_review ? 'Review required' : 'Direct admission allowed when the workflow permits it' }}</li>@endforeach</ul>@endif
         </x-ui.panel>
     @endif
     @if ($this->selected)
         @php($dataset = $this->selected)
         @php($metadata = $dataset->metadata)
         <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Version #'.$dataset->id">
-            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] }}</x-ui.badge><span class="text-sm text-muted">Exchange only · Not publicly published</span></div>
+            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] }}</x-ui.badge><span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Exchange only · Not publicly published</span></div>
             <div class="mt-4 flex flex-wrap gap-3"><x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Back to catalogue</x-ui.button>@if ($this->canExport)<x-ui.button :href="route('exchange.datasets.export', $dataset)">Export CSV</x-ui.button>@else <p class="self-center text-sm text-muted">Export is not permitted by the current source grant.</p>@endif</div>
             <section class="mt-6" aria-label="Dataset fields"><h2 class="text-sm font-semibold text-foreground">Schema and meaning</h2><dl class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($metadata['fields'] as $field)
                 <div class="rounded border border-border bg-surface-muted p-3"><dt class="font-semibold text-foreground">{{ $field['name'] }} <span class="font-normal text-muted">({{ $field['type'] }})</span></dt><dd class="mt-1 text-sm text-muted">{{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · Unit: {{ $field['unit'] }} @endif</dd></div>

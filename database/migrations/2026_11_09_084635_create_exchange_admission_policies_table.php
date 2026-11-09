@@ -14,10 +14,10 @@ return new class extends Migration
         Schema::create('exchange_admission_policies', function (Blueprint $table) {
             $table->id();
             $table->string('country_code', 3)->index();
-            $table->string('dataset_name');
+            $table->string('dataset_key', 100);
             $table->boolean('requires_review');
             $table->foreignId('configured_by_user_id')->constrained('users')->restrictOnDelete();
-            $table->unique(['country_code', 'dataset_name']);
+            $table->unique(['country_code', 'dataset_key']);
             $table->timestamps();
         });
     }

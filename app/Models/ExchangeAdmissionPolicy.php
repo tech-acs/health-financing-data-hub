@@ -9,7 +9,7 @@ class ExchangeAdmissionPolicy extends Model
 {
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'dataset_name', 'requires_review', 'configured_by_user_id'];
+    protected $fillable = ['country_code', 'dataset_key', 'requires_review', 'configured_by_user_id'];
 
     protected function casts(): array
     {

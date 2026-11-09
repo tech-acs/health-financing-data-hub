@@ -58,6 +58,22 @@ new class extends Component
         $this->runId = $run;
     }
 
+    public function updatedJoinInputs(bool $enabled): void
+    {
+        if ($enabled) {
+            $this->combineInputs = false;
+            $this->useMapping = false;
+            $this->selectedOutputs = $this->outputName;
+        }
+    }
+
+    public function updatedOutputName(string $name): void
+    {
+        if ($this->joinInputs) {
+            $this->selectedOutputs = $name;
+        }
+    }
+
     #[Computed]
     public function workflows()
     {
@@ -223,7 +239,7 @@ new class extends Component
                 <x-ui.select id="processing-target" label="Geographic rollup (optional)" wire:model="targetLevel" hint="Include geography among the group fields to roll up to an ancestor level."><option value="">None</option>@foreach (\App\Enums\GeographyLevel::cases() as $level)<option value="{{ $level->value }}">{{ str($level->value)->lower()->headline() }}</option>@endforeach</x-ui.select>
                 @endif
                 @if (! $useMapping)
-                <x-ui.input id="processing-output" label="First step output name" wire:model="outputName" required />
+                <x-ui.input id="processing-output" label="First step output name" wire:model.live="outputName" required />
                 <x-ui.input id="processing-second-output" label="Second step output name (optional)" wire:model="secondOutputName" hint="If a second input is named, aggregate it; otherwise aggregate the first step's output." />
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />

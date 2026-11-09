@@ -54,6 +54,12 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     expect($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('available')
         ->and(ProcessingRun::count())->toBe(1)
         ->and(ExchangeDataset::count())->toBe(1);
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('name', 'Join through manager screen')->set('inputName', 'budget')->set('defaultVersionId', $budget->id)
+        ->set('secondInputName', 'reference')->set('secondInputSource', 'exchange')->set('secondDefaultVersionId', $reference->id)
+        ->set('joinInputs', true)->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
+        ->set('selectedOutputs', 'totals')->call('configure')->assertHasNoErrors();
+    expect(ProcessingRun::count())->toBe(1);
     $relationship = $exchange->relate($manager, $reference, 'organization_id', $reference, 'organization_id', 'Same source identifier');
     expect($exchange->relationships($manager, $reference)->first()->id)->toBe($relationship->id)
         ->and(ProcessingRun::count())->toBe(1);
@@ -73,6 +79,11 @@ test('an explicit join pins budget and admitted reference versions, retains comb
         ->and($exchange->preview($analyst, $joined)[0]['data']['organization_name'])->toBe('North Clinic');
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $joined))->assertSuccessful()->assertSee('North Clinic');
     $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Exchange version');
+    $registerGrant->update(['operations' => ['staging', 'access', 'reuse', 'export']]);
+    expect($exchange->catalogue($analyst))->toHaveCount(2)
+        ->and($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('restricted');
+    expect(fn () => $processing->execute($steward, $workflow, []))->toThrow(AuthorizationException::class);
+    $registerGrant->update(['operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
     $registerGrant->update(['status' => 'REVOKED']);
     expect($exchange->catalogue($analyst))->toBeEmpty()
         ->and($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('restricted');
@@ -92,6 +103,11 @@ test('missing, incompatible and unauthorized bindings prevent a run and a failed
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $workflow)['reference']['status'])->toBe('missing');
     expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
+    expect(ProcessingRun::count())->toBe(0);
+    $fieldRequirement = $processing->configure($manager, ['name' => 'Required budget field', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id, 'required_fields' => [['name' => 'currency', 'type' => 'string']]]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['organization_id'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $fieldRequirement)['budget']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $fieldRequirement, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(0);
     $foreign = User::factory()->create();
     $foreign->update(['country_code' => 'KEN']);

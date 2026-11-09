@@ -261,6 +261,8 @@ class ProcessingWorkflowService
                         if ($version->status !== 'READY') {
                             throw ValidationException::withMessages(['inputs' => 'Warehouse version is not ready: '.implode(' ', $version->findings ?? [])]);
                         }
+                        $sourceRows = $this->warehouse->processingRecords($actor, $version);
+                        $this->validateInputFields(array_map(fn (array $row): array => ['data' => $row['record']], $sourceRows), $input['required_fields'] ?? [], $name);
                     } else {
                         $dataset = $this->exchange->processingInput($actor, $id);
                         $entry['checksum'] = hash('sha256', json_encode($dataset->records, JSON_THROW_ON_ERROR));

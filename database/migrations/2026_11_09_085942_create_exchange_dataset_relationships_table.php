@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::create('exchange_dataset_relationships', function (Blueprint $table) {
             $table->id();
-            $table->string('country_code', 3);
+            $table->string('country_code', 3)->index();
             $table->foreignId('left_dataset_id')->constrained('exchange_datasets');
             $table->string('left_field');
             $table->foreignId('right_dataset_id')->constrained('exchange_datasets');

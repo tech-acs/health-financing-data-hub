@@ -255,6 +255,12 @@ class WarehouseCollectionService
     }
 
     /** @param array{grant_id: int, scope: array<string, string>, terms: string} $condition */
+    public function authorizeExchangeTransformation(User $actor, array $condition): void
+    {
+        $this->grants->authorizeForTransformation($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id']]);
+    }
+
+    /** @param array{grant_id: int, scope: array<string, string>, terms: string} $condition */
     private function authorizeExchangeReuse(User $actor, array $condition): void
     {
         $this->grants->authorize($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id'], 'operation' => 'reuse']);

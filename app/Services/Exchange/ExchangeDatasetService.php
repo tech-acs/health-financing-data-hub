@@ -222,6 +222,7 @@ class ExchangeDatasetService
         $this->detail($actor, $dataset);
         foreach ($dataset->metadata['access_conditions'] as $condition) {
             $this->warehouse->authorizeExchangeAccess($actor, $condition);
+            $this->warehouse->authorizeExchangeTransformation($actor, $condition);
         }
 
         return $dataset;

@@ -310,11 +310,11 @@ class ProcessingWorkflowService
                             if ($missing !== []) {
                                 throw ValidationException::withMessages(['inputs' => $name.': Corrected source columns need meaning descriptions: '.implode(', ', $missing).'. Collect a fully described correction before processing.']);
                             }
-                            $earliest = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->oldest('version_number')->first();
-                            if ($earliest !== null) {
+                            $previousReady = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->latest('version_number')->first();
+                            if ($previousReady !== null) {
                                 $currentKinds = $this->fieldKinds($sourceRows);
                                 try {
-                                    $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $earliest));
+                                    $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $previousReady));
                                 } catch (AuthorizationException|HttpException|ValidationException) {
                                     $missingTypes = array_diff(array_keys($currentKinds), array_column($input['required_fields'] ?? [], 'name'));
                                     if ($missingTypes !== []) {

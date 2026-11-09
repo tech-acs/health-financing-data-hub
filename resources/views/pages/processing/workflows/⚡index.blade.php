@@ -235,7 +235,7 @@ new class extends Component
                 <x-ui.input id="processing-input" label="Input requirement name" wire:model="inputName" required />
                 <x-ui.select id="processing-input-source" label="First input source" wire:model="inputSource"><option value="warehouse">Warehouse</option><option value="exchange">Exchange</option></x-ui.select>
                 <x-ui.input id="processing-default" label="Default first input version ID (optional)" type="number" min="1" wire:model="defaultVersionId" />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-requirements" label="First input required fields (JSON list, optional)" wire:model="inputRequirements" hint='Example: [{"name":"organization_id","type":"string"}]' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-requirements" label="First input required fields (JSON list, optional)" wire:model="inputRequirements" hint='Example: [{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"thousands","currency":"ETB"}]. Meaning, unit and currency require an exact source description or Exchange contract.' /></div>
                 <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
                 <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Warehouse</option><option value="exchange">Exchange</option></x-ui.select>
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />

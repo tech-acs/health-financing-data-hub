@@ -6,6 +6,7 @@ use App\Enums\GeographyLevel;
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\GeographyScopeResolver;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -23,7 +24,7 @@ use Throwable;
 
 class ProcessingWorkflowService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange, private readonly ProcessingMappingService $mappings) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange, private readonly ProcessingMappingService $mappings, private readonly DatasetDependencyService $dependencies) {}
 
     /** @param array<string, mixed> $definition */
     public function configure(User $actor, array $definition): ProcessingWorkflow
@@ -40,6 +41,7 @@ class ProcessingWorkflowService
             'inputs.*.required_fields.*.type' => ['required', Rule::in(['string', 'integer', 'decimal', 'boolean'])],
             'inputs.*.required_fields.*.meaning' => ['sometimes', 'string', 'max:500'],
             'inputs.*.required_fields.*.unit' => ['sometimes', 'string', 'max:100'],
+            'inputs.*.required_fields.*.currency' => ['sometimes', 'string', 'max:20'],
             'steps' => ['required', 'array', 'min:1', 'max:10'],
             'steps.*.type' => ['required', Rule::in(['aggregate', 'union', 'map', 'join'])],
             'steps.*.input' => ['required', 'string'],
@@ -68,6 +70,7 @@ class ProcessingWorkflowService
             'exchange.*.fields.*.type' => ['required', Rule::in(['string', 'integer', 'decimal', 'boolean'])],
             'exchange.*.fields.*.meaning' => ['required', 'string', 'max:500'],
             'exchange.*.fields.*.unit' => ['nullable', 'string', 'max:100'],
+            'exchange.*.fields.*.currency' => ['nullable', 'string', 'max:20'],
         ])->validate();
         $available = [];
         foreach ($data['inputs'] as $input) {
@@ -163,6 +166,9 @@ class ProcessingWorkflowService
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
             'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs', 'exchange']),
             'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0', 'map' => '1.0.0', 'join' => '1.0.0'], 'results' => [], 'findings' => []]);
+        foreach ($pinned as $input) {
+            $this->dependencies->record($run->country_code, $input['source'], $input['version_id'], 'processing_run', $run->id);
+        }
         try {
             foreach ($pinned as $name => $input) {
                 if ($input['source'] === 'warehouse') {
@@ -223,6 +229,24 @@ class ProcessingWorkflowService
             ->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
     }
 
+    /** @return Collection<int, ProcessingRun> */
+    public function dependentRuns(User $actor, WarehouseDatasetVersion $version): Collection
+    {
+        $this->warehouse->view($actor, $version);
+        $ids = collect($this->dependencies->dependents($version->country_code, 'warehouse', $version->id, 500))
+            ->filter(fn (array $node): bool => $node['kind'] === 'processing_run')->pluck('id');
+
+        return ProcessingRun::query()->select(['id', 'country_code', 'executed_by_user_id', 'inputs', 'status', 'created_at'])
+            ->where('country_code', $actor->country_code)->whereIn('id', $ids)->latest('id')->limit(200)->get()
+            ->filter(function (ProcessingRun $run) use ($actor): bool {
+                if ($run->executed_by_user_id !== $actor->id && ! $this->isManager($actor)) {
+                    return false;
+                }
+
+                return $this->viewRun($actor, $run)->getAttribute('audit_redacted') === false;
+            })->take(50)->values();
+    }
+
     public function viewRun(User $actor, ProcessingRun $run): ProcessingRun
     {
         $this->authorizeUser($actor);
@@ -269,19 +293,85 @@ class ProcessingWorkflowService
             if ($id !== null) {
                 try {
                     if ($source === 'warehouse') {
-                        if (collect($input['required_fields'] ?? [])->contains(fn (array $field): bool => isset($field['meaning']) || isset($field['unit']))) {
-                            throw ValidationException::withMessages(['inputs' => 'Warehouse versions have no verified field meaning or units. Admit a contracted Exchange version before requiring those attributes.']);
-                        }
                         $version = $this->warehouse->processingVersion($actor, $id);
                         $this->warehouse->authorizeProcessing($actor, $version);
-                        $entry['checksum'] = $version->checksum;
-                        if ($version->status !== 'READY') {
-                            throw ValidationException::withMessages(['inputs' => 'Warehouse version is not ready: '.implode(' ', $version->findings ?? [])]);
-                        }
                         $sourceRows = $this->warehouse->processingRecords($actor, $version);
                         $this->validateInputFields(array_map(fn (array $row): array => ['data' => $row['record']], $sourceRows), $input['required_fields'] ?? [], $name);
+                        $manifest = $version->getAttribute('pipeline_manifest');
+                        $descriptions = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
+                        if ($version->version_number > 1) {
+                            $columns = collect($sourceRows)->flatMap(fn (array $row): array => array_keys($row['record']))->unique()->all();
+                            $missing = array_diff($columns, array_column($descriptions, 'name'));
+                            if ($missing !== []) {
+                                throw ValidationException::withMessages(['inputs' => $name.': Corrected source columns need meaning descriptions: '.implode(', ', $missing).'. Collect a fully described correction before processing.']);
+                            }
+                            $earliest = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->oldest('version_number')->first();
+                            if ($earliest !== null) {
+                                $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $earliest));
+                                $currentKinds = $this->fieldKinds($sourceRows);
+                                foreach ($currentKinds as $field => $kind) {
+                                    if (isset($originalKinds[$field]) && $originalKinds[$field] !== $kind) {
+                                        $requirement = collect($input['required_fields'] ?? [])->firstWhere('name', $field);
+                                        if ($requirement === null || ! in_array($requirement['type'], $kind === 'numeric' ? ['integer', 'decimal'] : [$kind], true)) {
+                                            throw ValidationException::withMessages(['inputs' => $name.': Corrected '.$field.' changed from '.$originalKinds[$field].' to '.$kind.'. Ask a manager to declare its new type in a new workflow before rerunning.']);
+                                        }
+                                    }
+                                }
+                            }
+                            foreach ($version->edition->versions()->where('version_number', '<', $version->version_number)->lazyById(200) as $previous) {
+                                $priorManifest = $previous->getAttribute('pipeline_manifest');
+                                $priorFields = is_array($priorManifest) ? ($priorManifest['field_descriptions'] ?? []) : [];
+                                foreach ($priorFields as $priorField) {
+                                    $declared = collect($descriptions)->firstWhere('name', $priorField['name']);
+                                    foreach (['unit', 'currency'] as $attribute) {
+                                        if (filled($priorField[$attribute] ?? null) && blank($declared[$attribute] ?? null)) {
+                                            throw ValidationException::withMessages(['inputs' => $name.': Corrected '.$priorField['name'].' must declare '.$attribute.' explicitly; do not silently drop prior semantics.']);
+                                        }
+                                    }
+                                }
+                                if (! isset($input['default_version_id']) && $priorFields !== $descriptions) {
+                                    throw ValidationException::withMessages(['inputs' => $name.': Source field meaning, units or currency changed. A manager must bind the corrected version in a new workflow before rerunning.']);
+                                }
+                            }
+                        }
+                        if (isset($input['default_version_id']) && $id !== $input['default_version_id']) {
+                            $baseline = $this->warehouse->processingVersion($actor, $input['default_version_id']);
+                            if ($baseline->warehouse_dataset_edition_id === $version->warehouse_dataset_edition_id) {
+                                $baselineManifest = $baseline->getAttribute('pipeline_manifest');
+                                $baselineDescriptions = is_array($baselineManifest) ? ($baselineManifest['field_descriptions'] ?? []) : [];
+                                if ($baselineDescriptions !== $descriptions) {
+                                    throw ValidationException::withMessages(['inputs' => $name.': Source field meaning, units or currency changed since the configured edition version. Ask a manager to resolve the contract or mapping in a new workflow version before rerunning.']);
+                                }
+                            }
+                        }
+                        foreach ($input['required_fields'] ?? [] as $required) {
+                            foreach (['meaning', 'unit', 'currency'] as $attribute) {
+                                if (! isset($required[$attribute])) {
+                                    continue;
+                                }
+                                $declared = collect($descriptions)->firstWhere('name', $required['name']);
+                                if (($declared[$attribute] ?? null) !== $required[$attribute]) {
+                                    throw ValidationException::withMessages(['inputs' => 'Warehouse version #'.$id.' has no verified field meaning or units matching '.$required['name'].' '.$attribute.'. Ask a manager to update the workflow or correct the source description before rerunning.']);
+                                }
+                            }
+                        }
+                        $entry['checksum'] = $version->checksum;
+                        if ($version->version_number > 1 && $descriptions === []) {
+                            throw ValidationException::withMessages(['inputs' => $name.': This corrected edition has no declared field meaning, units or currency. Collect a described correction and ask a manager to bind it in a new workflow before processing.']);
+                        }
                     } else {
                         $dataset = $this->exchange->processingInput($actor, $id);
+                        if (! isset($input['default_version_id']) && $dataset->version_number > 1) {
+                            $this->exchange->ensureStableEditionContract($actor, $dataset);
+                        }
+                        if (isset($input['default_version_id']) && $id !== $input['default_version_id']) {
+                            $baseline = $this->exchange->processingInput($actor, $input['default_version_id']);
+                            if (($baseline->metadata['dataset_key'] ?? null) === ($dataset->metadata['dataset_key'] ?? null)
+                                && ($baseline->metadata['coverage'] ?? null) === ($dataset->metadata['coverage'] ?? null)
+                                && ($baseline->metadata['fields'] ?? []) !== ($dataset->metadata['fields'] ?? [])) {
+                                throw ValidationException::withMessages(['inputs' => $name.': Exchange field structure, meaning, units or currency changed since the configured version. Ask a manager to update the workflow contract or mapping before rerunning.']);
+                            }
+                        }
                         $entry['checksum'] = hash('sha256', json_encode($dataset->records, JSON_THROW_ON_ERROR));
                         $this->exchange->validateProcessingRequirements($actor, $dataset, $input['required_fields'] ?? []);
                         $this->validateInputFields($dataset->records, $input['required_fields'] ?? [], $name);
@@ -354,6 +444,16 @@ class ProcessingWorkflowService
                         } catch (ValidationException $exception) {
                             $resolved[$name]['status'] = 'incompatible';
                             $resolved[$name]['message'] = implode(' ', array_merge(...array_values($exception->errors())));
+
+                            return $resolved;
+                        }
+                    } elseif (isset($resolved[$name]) && $resolved[$name]['source'] === 'warehouse') {
+                        $version = $this->warehouse->processingVersion($actor, $resolved[$name]['version_id']);
+                        $manifest = $version->getAttribute('pipeline_manifest');
+                        $description = collect(is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [])->firstWhere('name', $field);
+                        if ($description !== null && $description['meaning'] !== $step['key_meaning']) {
+                            $resolved[$name]['status'] = 'incompatible';
+                            $resolved[$name]['message'] = 'Warehouse join field '.$field.' has a different meaning from the manager-declared key. Choose compatible inputs or reconfigure the mapping.';
 
                             return $resolved;
                         }
@@ -430,6 +530,25 @@ class ProcessingWorkflowService
                 }
             }
         }
+    }
+
+    /** @param array<int, array{record: array<string, mixed>}> $rows @return array<string, string> */
+    private function fieldKinds(array $rows): array
+    {
+        $values = [];
+        foreach ($rows as $row) {
+            foreach ($row['record'] as $field => $value) {
+                $values[$field][] = $value;
+            }
+        }
+
+        return array_map(static function (array $fieldValues): string {
+            if (collect($fieldValues)->every(fn (mixed $value): bool => is_bool($value))) {
+                return 'boolean';
+            }
+
+            return collect($fieldValues)->every(fn (mixed $value): bool => is_scalar($value) && is_numeric($value)) ? 'numeric' : 'string';
+        }, $values);
     }
 
     /** @param array<int, array<string, mixed>> $left @param array<int, array<string, mixed>> $right @param array<string, mixed> $step @return array<int, array<string, mixed>> */
@@ -512,7 +631,7 @@ class ProcessingWorkflowService
         }, $groups));
     }
 
-    /** @param array<int, array<string, mixed>> $first @param array<int, array<string, mixed>> $second @return array<int, array<string, mixed>> */
+    /** @param array<int, array{data: array<string, mixed>, lineage: array<int, array<string, mixed>>}> $first @param array<int, array{data: array<string, mixed>, lineage: array<int, array<string, mixed>>}> $second @return array<int, array<string, mixed>> */
     private function union(array $first, array $second): array
     {
         $fields = null;
@@ -522,6 +641,15 @@ class ProcessingWorkflowService
             $fields ??= $rowFields;
             if ($fields !== $rowFields) {
                 throw ValidationException::withMessages(['steps' => 'Combined input row '.($index + 1).' has different fields. Configure compatible fields before combining datasets.']);
+            }
+        }
+        if ($first !== [] && $second !== []) {
+            $firstKinds = $this->fieldKinds(array_map(fn (array $row): array => ['record' => $row['data']], $first));
+            $secondKinds = $this->fieldKinds(array_map(fn (array $row): array => ['record' => $row['data']], $second));
+            foreach ($firstKinds as $field => $kind) {
+                if ($kind !== ($secondKinds[$field] ?? null)) {
+                    throw ValidationException::withMessages(['steps' => 'Combined input field '.$field.' has incompatible value types. Configure a mapping before combining these versions.']);
+                }
             }
         }
 

@@ -18,6 +18,7 @@ new class extends Component
     public bool $requiresReview = true;
 
     public ?string $reviewMessage = null;
+    public ?string $selectionMessage = null;
 
     public ?int $relatedDatasetId = null;
     public string $leftField = '';
@@ -56,6 +57,25 @@ new class extends Component
             ExchangeDataset::findOrFail($this->relatedDatasetId), $this->rightField, $this->relationshipDescription);
         $this->relationshipMessage = 'Relationship recorded. No processing or join was started.';
         unset($this->relationships);
+    }
+
+    public function chooseCurrent(): void
+    {
+        $this->exchange->selectCurrent(auth()->user(), $this->selected);
+        $this->selectionMessage = 'Current Exchange version selected. Earlier versions remain available under their own access conditions.';
+        unset($this->selected);
+    }
+
+    #[Computed]
+    public function impact(): array
+    {
+        return $this->selected ? $this->exchange->impact(auth()->user(), $this->selected) : [];
+    }
+
+    #[Computed]
+    public function currentVersion(): ?ExchangeDataset
+    {
+        return $this->selected ? $this->exchange->current(auth()->user(), $this->selected) : null;
     }
 
     #[Computed]
@@ -118,8 +138,18 @@ new class extends Component
     @if ($this->selected)
         @php($dataset = $this->selected)
         @php($metadata = $dataset->metadata)
-        <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Version #'.$dataset->id">
-            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] }}</x-ui.badge><span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Exchange only · Not publicly published</span></div>
+        <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Edition version '.($dataset->version_number ?? '#'.$dataset->id).' · ID #'.$dataset->id">
+            @if ($selectionMessage)<x-ui.alert variant="success" title="Current selection">{{ $selectionMessage }}</x-ui.alert>@endif
+            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Exchange only · Not publicly published</span></div>
+            @if ($this->impact['updated_inputs'])
+                <x-ui.alert variant="warning" title="Updated inputs">Newer source versions are available (up to 25 shown): @foreach ($this->impact['newer_versions'] as $input){{ str($input['source'])->headline() }} #{{ $input['version_id'] }}@if (! $loop->last), @endif @endforeach. This result has not changed. Choose compatible inputs and explicitly rerun its workflow; admission and current selection remain separate.</x-ui.alert>
+            @else
+                <p class="mt-3 text-sm text-muted">No newer accessible inputs are recorded for this result.</p>
+            @endif
+            @if ($this->currentVersion && ! $dataset->is_current)<p class="mt-2 text-sm text-muted">Selected current edition version: <a class="text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('exchange.datasets.show', $this->currentVersion) }}">#{{ $this->currentVersion->id }}</a>. This earlier version remains accessible.</p>@endif
+            @if (auth()->user()->can('manage:ingestion-pipelines') && ! $dataset->is_current)
+                <div class="mt-3"><x-ui.button type="button" wire:click="chooseCurrent" wire:loading.attr="disabled" wire:target="chooseCurrent">Select as current</x-ui.button></div>
+            @endif
             <div class="mt-4 flex flex-wrap gap-3"><x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Back to catalogue</x-ui.button>@if ($this->canExport)<x-ui.button :href="route('exchange.datasets.export', $dataset)">Export CSV</x-ui.button>@else <p class="self-center text-sm text-muted">Export is not permitted by the current source grant.</p>@endif</div>
             <section class="mt-6" aria-label="Dataset fields"><h2 class="text-sm font-semibold text-foreground">Schema and meaning</h2><dl class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($metadata['fields'] as $field)
                 <div class="rounded border border-border bg-surface-muted p-3"><dt class="font-semibold text-foreground">{{ $field['name'] }} <span class="font-normal text-muted">({{ $field['type'] }})</span></dt><dd class="mt-1 text-sm text-muted">{{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · Unit: {{ $field['unit'] }} @endif</dd></div>
@@ -155,7 +185,7 @@ new class extends Component
             <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>
             <div class="mb-4 flex flex-wrap items-end gap-3"><x-data.search-input placeholder="Search accessible datasets" wire:model.live.debounce.300ms="search" /><x-ui.select id="exchange-sort" label="Order" wire:model.live="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></x-ui.select></div>
             @if ($this->datasets->isEmpty())<x-ui.empty-state title="No matching datasets" description="No admitted datasets match your search and current source-use access. Ask a steward about processing and grants." icon="sources" />
-            @else <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($this->datasets as $dataset)<a href="{{ route('exchange.datasets.show', $dataset) }}" wire:navigate wire:key="exchange-{{ $dataset->id }}" class="block rounded border border-border bg-surface p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><span class="font-semibold text-foreground">{{ $dataset->metadata['name'] }}</span><span class="mt-2 block text-sm text-muted">{{ $dataset->metadata['coverage'] }} · Version #{{ $dataset->id }} · Admitted</span></a>@endforeach</div>@endif
+            @else <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($this->datasets as $dataset)<a href="{{ route('exchange.datasets.show', $dataset) }}" wire:navigate wire:key="exchange-{{ $dataset->id }}" class="block rounded border border-border bg-surface p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><span class="font-semibold text-foreground">{{ $dataset->metadata['name'] }}</span><span class="mt-2 block text-sm text-muted">{{ $dataset->metadata['coverage'] }} · Version {{ $dataset->version_number ?? '#'.$dataset->id }} · Admitted @if ($dataset->is_current) · Current @endif</span></a>@endforeach</div>@endif
         </x-ui.panel>
     @endif
 </div>

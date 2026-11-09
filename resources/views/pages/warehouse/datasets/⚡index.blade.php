@@ -3,6 +3,7 @@
 use App\Models\SourceSubmission;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
+use App\Services\Processing\ProcessingWorkflowService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -19,14 +20,17 @@ new class extends Component
     public string $period = '';
     public string $geography = '';
     public string $provenanceUri = '';
+    public string $fieldDescriptions = '';
     public ?int $versionId = null;
     public ?string $message = null;
 
     private WarehouseCollectionService $warehouse;
+    private ProcessingWorkflowService $processing;
 
-    public function boot(WarehouseCollectionService $warehouse): void
+    public function boot(WarehouseCollectionService $warehouse, ProcessingWorkflowService $processing): void
     {
         $this->warehouse = $warehouse;
+        $this->processing = $processing;
     }
 
     public function mount(?int $version = null): void
@@ -55,11 +59,16 @@ new class extends Component
     public function collect(): void
     {
         $this->authorize('create', SourceSubmission::class);
+        $descriptions = $this->fieldDescriptions === '' ? [] : json_decode($this->fieldDescriptions, true);
+        if (! is_array($descriptions) || ! array_is_list($descriptions)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fieldDescriptions' => 'Enter a JSON list of field descriptions.']);
+        }
         $version = $this->warehouse->collect(auth()->user(), [
             'grant_id' => $this->grantId, 'series_name' => $this->seriesName,
             'coverage' => $this->coverage, 'concept' => $this->concept,
             'period' => $this->period, 'geography' => $this->geography,
             'provenance_uri' => $this->provenanceUri ?: null,
+            'field_descriptions' => $descriptions,
         ], $this->file);
         $this->reset('file');
         $this->versionId = $version->id;
@@ -71,6 +80,12 @@ new class extends Component
         $version = $this->warehouse->view(auth()->user(), WarehouseDatasetVersion::findOrFail($versionId));
         $this->warehouse->selectCurrent(auth()->user(), $version->edition, $version);
         $this->message = 'Current version selected explicitly.';
+    }
+
+    #[Computed]
+    public function dependentRuns(): \Illuminate\Support\Collection
+    {
+        return $this->selectedVersion ? $this->processing->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
     }
 
     public function render(): mixed
@@ -104,9 +119,20 @@ new class extends Component
                 @endif
             </div>
             <p class="mt-3 break-all text-xs text-muted">Provenance: {{ $version->provenance_uri ?: 'Not supplied' }} · Pipeline {{ $version->pipeline_manifest['pipeline_version'] ?? 'Unknown' }} · {{ $version->original_filename ?? 'Connector acquisition' }}</p>
+            @foreach ($version->pipeline_manifest['field_descriptions'] ?? [] as $field)
+                <p class="mt-2 text-sm text-muted">{{ $field['name'] }}: {{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · {{ $field['unit'] }} @endif @if (filled($field['currency'] ?? null)) · {{ $field['currency'] }} @endif</p>
+            @endforeach
             @foreach ($version->findings ?? [] as $finding)
                 <x-ui.alert variant="warning" title="Structural finding">{{ $finding }}</x-ui.alert>
             @endforeach
+            <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
+                <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
+                @if ($this->dependentRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
+                @else
+                    <p class="text-sm text-muted">These runs used this exact version. Corrections do not alter their outputs or start new runs.</p>
+                    @foreach ($this->dependentRuns as $run)<a class="block text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.runs.show', $run) }}" wire:key="warehouse-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
+                @endif
+            </section>
             @if ($version->preview)
                 <div class="mt-5 space-y-3">
                     <h2 class="text-sm font-semibold text-foreground">Parsing preview (first 10 rows)</h2>
@@ -145,6 +171,7 @@ new class extends Component
                     <x-ui.select id="warehouse-geography" label="Authorized geography" wire:model="geography" required><option value="">Select geography</option>@foreach ($selectedGrant?->geographies ?? [] as $item)<option value="{{ $item }}">{{ $item }}</option>@endforeach</x-ui.select>
                 </div>
                 <x-ui.input id="warehouse-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
+                <x-ui.textarea id="warehouse-field-descriptions" label="Field descriptions (JSON list, required to process corrections)" wire:model="fieldDescriptions" hint='Record exact meaning, unit and currency for fields used in processing. Example: [{"name":"amount","meaning":"Budget allocation","unit":"thousands","currency":"ETB"}]. Corrections without descriptions remain preserved but cannot be processed.' />
                 @if (! in_array($activePipeline?->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
                     <x-ui.input id="warehouse-file" label="Source file" type="file" wire:model="file" required />
                     <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>

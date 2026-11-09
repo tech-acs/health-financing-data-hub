@@ -1,0 +1,264 @@
+<?php
+
+use App\Models\ProcessingRun;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\DatasetDependencyService;
+use App\Services\Processing\ProcessingMappingService;
+use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+test('a correction flags versioned downstream results without starting a run or replacing current evidence', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $collect = fn (string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March 2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', $csv));
+    $first = $collect("department,amount\nClinic,10");
+    $warehouse->selectCurrent($manager, $first->edition, $first);
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id, 'required_fields' => [['name' => 'department', 'type' => 'string'], ['name' => 'amount', 'type' => 'decimal']]]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'],
+        'exchange' => ['totals' => ['dataset_key' => 'monthly-budget', 'name' => 'Monthly budget', 'coverage' => 'March 2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]]]]);
+    $run = $processing->execute($user, $workflow, []);
+    expect($run->findings)->toBe([]);
+    $exchange = app(ExchangeDatasetService::class);
+    $old = $exchange->catalogue($user)->sole();
+    $corrected = $collect("department,amount\nClinic,12");
+
+    expect($corrected->version_number)->toBe(2)
+        ->and($first->edition->fresh()->current_version_id)->toBe($first->id)
+        ->and(ProcessingRun::count())->toBe(1)
+        ->and($exchange->impact($user, $old)['updated_inputs'])->toBeTrue()
+        ->and($exchange->preview($user, $old)[0]['data']['amount'])->toBe('10');
+    $this->actingAs($user)->get(route('exchange.datasets.show', $old))->assertSuccessful()->assertSee('Updated inputs');
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Processing impact and history')->assertSee('Run #'.$run->id);
+    $this->actingAs($manager)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Run #'.$run->id);
+    $rerun = $processing->execute($user, $workflow, ['budget' => $corrected->id]);
+    $new = $exchange->catalogue($user)->first();
+    expect($rerun->status)->toBe('SUCCEEDED')
+        ->and($new->id)->not->toBe($old->id)
+        ->and($new->version_number)->toBe(2)
+        ->and($exchange->impact($user, $old)['updated_inputs'])->toBeTrue()
+        ->and($exchange->current($user, $old))->toBeNull();
+    $exchange->selectCurrent($manager, $new);
+    expect($exchange->current($user, $old)->id)->toBe($new->id)
+        ->and($exchange->preview($user, $old)[0]['data']['amount'])->toBe('10');
+    expect(fn () => $exchange->selectCurrent($user, $old))->toThrow(HttpException::class);
+    Livewire::actingAs($user)->test('pages::exchange.datasets.index', ['dataset' => $old->id])->call('chooseCurrent')->assertForbidden();
+    $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertSuccessful();
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant->authorizedUsers()->attach($reviewer);
+    $exchange->requireReview($manager, 'monthly-budget', true);
+    $third = $collect("department,amount\nClinic,14");
+    $reviewRun = $processing->execute($user, $workflow, ['budget' => $third->id]);
+    expect($reviewRun->status)->toBe('SUCCEEDED')
+        ->and($exchange->catalogue($user))->toHaveCount(2)
+        ->and($exchange->current($user, $old)->id)->toBe($new->id);
+    $review = $exchange->reviews($reviewer)->sole();
+    expect($review->status)->toBe('PENDING');
+    $exchange->decide($reviewer, $review, 'APPROVED', 'Verified corrected source and output.');
+    $approved = $exchange->catalogue($user)->first();
+    expect($approved->version_number)->toBe(3)
+        ->and($exchange->current($user, $old)->id)->toBe($new->id);
+    $exchange->selectCurrent($manager, $approved);
+    expect($exchange->current($user, $old)->id)->toBe($approved->id);
+    $joinDefinition = ['name' => 'Compare budgets', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $old->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $old->id]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'department', 'right_field' => 'department', 'key_meaning' => 'Department', 'select' => [['field' => 'amount', 'as' => 'reference_amount']], 'output' => 'joined']], 'outputs' => ['joined'],
+        'exchange' => ['joined' => ['dataset_key' => 'budget-comparison', 'name' => 'Budget comparison', 'coverage' => 'March 2024', 'requires_review' => false,
+            'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB'], ['name' => 'reference_amount', 'type' => 'decimal', 'meaning' => 'Reference allocation', 'unit' => 'ETB', 'currency' => 'USD']]]]];
+    $join = $processing->configure($manager, $joinDefinition);
+    $failedJoin = $processing->execute($user, $join, []);
+    expect($failedJoin->status)->toBe('FAILED')->and($failedJoin->findings['admission'][0])->toContain('currency');
+    $joinDefinition['exchange']['joined']['fields'][2]['currency'] = 'ETB';
+    $resolvedJoin = $processing->configure($manager, $joinDefinition);
+    expect($processing->execute($user, $resolvedJoin, [])->status)->toBe('SUCCEEDED');
+});
+
+test('renamed columns block a rerun until a manager versions the mapping and contract', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $collect = fn (string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', $csv));
+    $first = $collect("department,amount\nClinic,10");
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Budget total', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal']]]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']];
+    $workflow = $processing->configure($manager, $definition);
+    $original = $processing->execute($user, $workflow, []);
+    $renamed = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'allocated', 'meaning' => 'Budget allocation']]], UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,12"));
+    expect($processing->resolveInputs($user, $workflow, ['budget' => $renamed->id])['budget']['message'])->toContain('amount')
+        ->and(ProcessingRun::count())->toBe(1);
+    expect(fn () => $processing->execute($user, $workflow, ['budget' => $renamed->id]))->toThrow(ValidationException::class);
+    $updated = $processing->configure($manager, [...$definition, 'inputs' => [['name' => 'budget', 'default_version_id' => $renamed->id, 'required_fields' => [['name' => 'allocated', 'type' => 'decimal']]]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'allocated', 'output' => 'totals']]]);
+    expect($processing->execute($user, $updated, [])->results['totals'][0]['data']['allocated'])->toBe('12')
+        ->and($processing->viewRun($user, $original)->results['totals'][0]['data']['amount'])->toBe('10');
+    $join = ['name' => 'Join corrected source', 'inputs' => [['name' => 'budget', 'default_version_id' => $renamed->id], ['name' => 'reference', 'default_version_id' => $renamed->id]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'department', 'right_field' => 'department', 'key_meaning' => 'Other meaning', 'select' => [['field' => 'allocated', 'as' => 'reference_amount']], 'output' => 'joined']], 'outputs' => ['joined']];
+    $incompatibleJoin = $processing->configure($manager, $join);
+    expect($processing->resolveInputs($user, $incompatibleJoin)['budget']['message'])->toContain('different meaning');
+    expect(fn () => $processing->execute($user, $incompatibleJoin, []))->toThrow(ValidationException::class);
+    $join['steps'][0]['key_meaning'] = 'Department';
+    $compatibleJoin = $processing->configure($manager, $join);
+    expect($processing->execute($user, $compatibleJoin, [])->status)->toBe('SUCCEEDED');
+});
+
+test('source meaning unit and currency drift block processing without invalidating prior results', function (string $attribute, string $value) {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $description = ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'thousands', 'currency' => 'ETB'];
+    $collect = fn (array $field) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], $field]], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
+    $original = $collect($description);
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Declared budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $original->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'thousands', 'currency' => 'ETB']]]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']];
+    $workflow = $processing->configure($manager, $definition);
+    $run = $processing->execute($user, $workflow, []);
+    $changed = $collect([...$description, $attribute => $value]);
+    $unbound = $processing->configure($manager, [...$definition, 'name' => 'Unbound budget', 'inputs' => [['name' => 'budget']]]);
+    expect($processing->resolveInputs($user, $unbound, ['budget' => $changed->id])['budget']['message'])->toContain('meaning');
+    $partial = $processing->configure($manager, [...$definition, 'name' => 'Partial contract', 'inputs' => [['name' => 'budget', 'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation']]]]]);
+    expect($processing->resolveInputs($user, $partial, ['budget' => $changed->id])['budget']['status'])->toBe('incompatible');
+    expect($processing->resolveInputs($user, $workflow, ['budget' => $changed->id])['budget']['message'])->toContain($attribute)
+        ->and(ProcessingRun::count())->toBe(1);
+    expect(fn () => $processing->execute($user, $workflow, ['budget' => $changed->id]))->toThrow(ValidationException::class);
+    $newRequirement = ['name' => 'amount', 'type' => 'decimal', 'meaning' => $attribute === 'meaning' ? $value : $description['meaning'], 'unit' => $attribute === 'unit' ? $value : $description['unit'], 'currency' => $attribute === 'currency' ? $value : $description['currency']];
+    $updated = $processing->configure($manager, [...$definition, 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id, 'required_fields' => [$newRequirement]]]]);
+    expect($processing->execute($user, $updated, [])->status)->toBe('SUCCEEDED')
+        ->and($processing->viewRun($user, $run)->results['totals'][0]['data']['amount'])->toBe('10');
+    $output = ['totals' => ['dataset_key' => 'budget-contract', 'name' => 'Budget contract', 'coverage' => 'March', 'requires_review' => false,
+        'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'thousands', 'currency' => 'ETB']]]];
+    $stale = $processing->configure($manager, [...$definition, 'name' => 'Contract drift', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]], 'exchange' => $output]);
+    $failed = $processing->execute($user, $stale, []);
+    expect($failed->status)->toBe('FAILED')
+        ->and($failed->findings['admission'][0])->toContain($attribute);
+    $output['totals']['fields'][1][$attribute] = $value;
+    $resolved = $processing->configure($manager, [...$definition, 'name' => 'Contract drift', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]], 'exchange' => $output]);
+    expect($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED');
+    if ($attribute === 'meaning') {
+        $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Interpret budget', 'fields' => [
+            ['source' => 'department', 'target' => 'department', 'required' => true],
+            ['source' => 'amount', 'target' => 'amount', 'required' => true],
+        ]]);
+        $output['totals']['fields'][1]['meaning'] = 'Harmonized allocation';
+        $mapped = $processing->configure($manager, ['name' => 'Mapped budget meaning', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]],
+            'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => $output]);
+        expect($processing->execute($user, $mapped, [])->status)->toBe('SUCCEEDED');
+    }
+    if ($attribute === 'currency') {
+        $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Rename amount', 'fields' => [
+            ['source' => 'department', 'target' => 'department', 'required' => true],
+            ['source' => 'amount', 'target' => 'renamed_amount', 'required' => true],
+        ]]);
+        $renamedOutput = $output;
+        $renamedOutput['totals']['fields'][1]['name'] = 'renamed_amount';
+        $renamedOutput['totals']['fields'][1]['currency'] = 'ETB';
+        $mapped = $processing->configure($manager, ['name' => 'Renamed currency', 'inputs' => [['name' => 'budget', 'default_version_id' => $changed->id]],
+            'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => $renamedOutput]);
+        $failed = $processing->execute($user, $mapped, []);
+        expect($failed->status)->toBe('FAILED')->and($failed->findings['admission'][0])->toContain('currency');
+    }
+})->with(['meaning' => ['meaning', 'Disbursed allocation'], 'unit' => ['unit', 'millions'], 'currency' => ['currency', 'USD']]);
+
+test('version dependencies can trace outputs through further Exchange processing', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $first = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
+    $processing = app(ProcessingWorkflowService::class);
+    $contract = fn (string $key) => ['totals' => ['dataset_key' => $key, 'name' => $key, 'coverage' => 'March', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
+    $step = ['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals'];
+    $prepare = $processing->configure($manager, ['name' => 'Prepare budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget')]);
+    $processing->execute($user, $prepare, []);
+    $upstream = app(ExchangeDatasetService::class)->catalogue($user)->sole();
+    $followup = $processing->configure($manager, ['name' => 'Further totals', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $upstream->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget-further')]);
+    $processing->execute($user, $followup, []);
+    $downstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
+    $corrected = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Disbursed budget', 'unit' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,12"));
+    $dependencies = app(DatasetDependencyService::class);
+    expect($dependencies->dependents($user->country_code, 'warehouse', $first->id))->toContain(['kind' => 'exchange', 'id' => $downstream->id])
+        ->and(app(ExchangeDatasetService::class)->impact($user, $downstream)['newer_versions'])->toContain(['source' => 'warehouse', 'version_id' => $corrected->id]);
+    $changedContract = $contract('budget');
+    $changedContract['totals']['fields'][1]['meaning'] = 'Disbursed budget';
+    $reconfigured = $processing->configure($manager, ['name' => 'Prepare budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $changedContract]);
+    $newRun = $processing->execute($user, $reconfigured, []);
+    expect($newRun->findings)->toBe([]);
+    expect($newRun->status)->toBe('SUCCEEDED');
+    $newUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
+    expect($processing->resolveInputs($user, $followup, ['budget' => $newUpstream->id])['budget']['message'])->toContain('meaning')
+        ->and($downstream->records[0]['data']['amount'])->toBe('10');
+    $unbound = $processing->configure($manager, ['name' => 'Unbound downstream', 'inputs' => [['name' => 'budget', 'source' => 'exchange']], 'steps' => [$step], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $unbound, ['budget' => $newUpstream->id])['budget']['message'])->toContain('meaning');
+    $processing->execute($user, $reconfigured, []);
+    $thirdUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
+    expect($thirdUpstream->version_number)->toBe(3)
+        ->and($processing->resolveInputs($user, $unbound, ['budget' => $thirdUpstream->id])['budget']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $followup, ['budget' => $newUpstream->id]))->toThrow(ValidationException::class);
+});
+
+test('an incompatible correction remains preserved with actionable findings and cannot enter processing', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Allocation', 'currency' => 'ETB']]];
+    $first = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
+    $corrected = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,12"));
+    expect($corrected->version_number)->toBe(2)
+        ->and($corrected->status)->toBe('NEEDS_ATTENTION')
+        ->and($corrected->findings[0])->toContain('amount')
+        ->and($first->status)->toBe('READY');
+    expect(fn () => $warehouse->processingRecords($user, $corrected))->toThrow(ValidationException::class);
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Declared source columns are missing');
+    $unannotated = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,13"));
+    $manager = User::factory()->administrator()->create();
+    $grant->authorizedUsers()->attach($manager);
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Unannotated correction', 'inputs' => [['name' => 'budget', 'default_version_id' => $unannotated->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'allocated', 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $workflow)['budget']['message'])->toContain('need meaning descriptions')
+        ->and($unannotated->status)->toBe('READY');
+    expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
+});
+
+test('a changed value type blocks an undeclared correction and cannot be silently unioned', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation']]];
+    $original = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
+    $changed = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,unknown"));
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Combine editions', 'inputs' => [['name' => 'before', 'default_version_id' => $original->id], ['name' => 'after', 'default_version_id' => $changed->id]],
+        'steps' => [['type' => 'union', 'input' => 'before', 'with' => 'after', 'output' => 'combined']], 'outputs' => ['combined']];
+    $workflow = $processing->configure($manager, $definition);
+    expect($processing->resolveInputs($user, $workflow)['after']['message'])->toContain('changed from numeric to string');
+    expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
+    $resolved = $processing->configure($manager, [...$definition, 'inputs' => [['name' => 'before', 'default_version_id' => $original->id], ['name' => 'after', 'default_version_id' => $changed->id, 'required_fields' => [['name' => 'amount', 'type' => 'string']]]]]);
+    $run = $processing->execute($user, $resolved, []);
+    expect($run->status)->toBe('FAILED')->and($run->findings['steps'][0])->toContain('incompatible value types');
+});

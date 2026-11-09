@@ -42,6 +42,11 @@ class WarehouseCollectionService
             'period' => ['required', 'string'],
             'geography' => ['required', 'string'],
             'provenance_uri' => ['nullable', 'url', 'max:2048'],
+            'field_descriptions' => ['sometimes', 'array'],
+            'field_descriptions.*.name' => ['required', 'string', 'max:100'],
+            'field_descriptions.*.meaning' => ['required', 'string', 'max:500'],
+            'field_descriptions.*.unit' => ['nullable', 'string', 'max:100'],
+            'field_descriptions.*.currency' => ['nullable', 'string', 'max:20'],
         ])->validate();
         $grant = $this->grants->authorizeForStaging($actor, [
             'grant_id' => (int) $input['grant_id'], 'concept' => $input['concept'],
@@ -88,6 +93,14 @@ class WarehouseCollectionService
             $findings[] = 'This pipeline contains semantic aggregation. A manager must reconfigure it in Data Processing before the dataset is ready.';
         }
         $status = $preview === [] ? 'UNREADABLE' : ($findings === [] ? 'READY' : 'NEEDS_ATTENTION');
+        $descriptions = $input['field_descriptions'] ?? [];
+        if (count(array_unique(array_column($descriptions, 'name'))) !== count($descriptions)) {
+            throw ValidationException::withMessages(['field_descriptions' => 'Field descriptions must name distinct source columns.']);
+        }
+        if ($preview !== [] && ($missingDescriptions = array_diff(array_column($descriptions, 'name'), array_keys($preview[0]))) !== []) {
+            $findings[] = 'Declared source columns are missing: '.implode(', ', $missingDescriptions).'. Preserve this correction and ask a manager to update its field descriptions or mapping before processing.';
+            $status = 'NEEDS_ATTENTION';
+        }
         $disk = config('filesystems.default');
         $path = 'warehouse/originals/'.Str::uuid();
         Storage::disk($disk)->put($path, $context->payload);
@@ -117,7 +130,7 @@ class WarehouseCollectionService
                     'checksum' => hash('sha256', $context->payload),
                     'preview' => $preview,
                     'findings' => $findings,
-                    'pipeline_manifest' => [...$context->manifest, 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
+                    'pipeline_manifest' => [...$context->manifest, 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
                         'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
                     'authorized_scope' => ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']],
                 ]);

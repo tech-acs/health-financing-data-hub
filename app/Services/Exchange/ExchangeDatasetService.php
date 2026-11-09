@@ -5,9 +5,12 @@ namespace App\Services\Exchange;
 use App\Models\ExchangeAdmissionPolicy;
 use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
+use App\Models\ExchangeDatasetEdition;
 use App\Models\ExchangeDatasetRelationship;
 use App\Models\ProcessingRun;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
+use App\Services\Processing\DatasetDependencyService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -20,7 +23,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ExchangeDatasetService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies) {}
 
     public function admit(User $actor, ProcessingRun $run): void
     {
@@ -43,6 +46,7 @@ class ExchangeDatasetService
             foreach ($contracts as $output => $contract) {
                 $rows = $run->results[$output] ?? [];
                 $this->validateRows($rows, $contract['fields']);
+                $this->validateInheritedFieldMeaning($actor, $run, $output, $contract);
                 if ($contract['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)
                     ->where('dataset_key', $this->datasetKey($contract))->where('requires_review', true)->exists()) {
                     ExchangeAdmissionReview::create([
@@ -54,11 +58,7 @@ class ExchangeDatasetService
 
                     continue;
                 }
-                ExchangeDataset::create([
-                    'country_code' => $actor->country_code, 'processing_run_id' => $run->id,
-                    'output_name' => $output, 'records' => $rows,
-                    'metadata' => $this->metadata($run, $contract, $conditions),
-                ]);
+                $this->createVersion($run, $output, $rows, $this->metadata($run, $contract, $conditions));
             }
         });
     }
@@ -122,13 +122,11 @@ class ExchangeDatasetService
             $contract = $review->run->configuration['exchange'][$review->output_name];
             $rows = $review->run->results[$review->output_name] ?? [];
             $this->validateRows($rows, $contract['fields']);
+            $this->validateInheritedFieldMeaning($actor, $review->run, $review->output_name, $contract);
             if ($data['decision'] === 'APPROVED') {
-                ExchangeDataset::create([
-                    'country_code' => $review->country_code, 'processing_run_id' => $review->processing_run_id,
-                    'output_name' => $review->output_name, 'records' => $rows,
-                    'metadata' => $this->metadata($review->run, $contract, $review->access_conditions,
-                        ['reviewer_id' => $actor->id, 'finding' => $data['finding'], 'review_id' => $review->id]),
-                ]);
+                $this->createVersion($review->run, $review->output_name, $rows,
+                    $this->metadata($review->run, $contract, $review->access_conditions,
+                        ['reviewer_id' => $actor->id, 'finding' => $data['finding'], 'review_id' => $review->id]));
             }
             $review->update(['status' => $data['decision'], 'findings' => $data['decision'] === 'REJECTED' ? [$data['finding'], $data['correction']] : [$data['finding']],
                 'reviewed_by_user_id' => $actor->id, 'decided_at' => now()]);
@@ -148,6 +146,105 @@ class ExchangeDatasetService
                 ...($decision === null ? [] : ['review' => $decision])],
             'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
         ];
+    }
+
+    /** @param array<int, array<string, mixed>> $rows @param array<string, mixed> $metadata */
+    private function createVersion(ProcessingRun $run, string $output, array $rows, array $metadata): ExchangeDataset
+    {
+        ExchangeDatasetEdition::query()->insertOrIgnore([
+            'country_code' => $run->country_code, 'dataset_key' => $metadata['dataset_key'],
+            'coverage' => $metadata['coverage'], 'last_version' => 0,
+        ]);
+        $edition = ExchangeDatasetEdition::query()->where('country_code', $run->country_code)
+            ->where('dataset_key', $metadata['dataset_key'])->where('coverage', $metadata['coverage'])
+            ->lockForUpdate()->firstOrFail();
+        $edition->increment('last_version');
+        $version = ExchangeDataset::create([
+            'country_code' => $run->country_code, 'processing_run_id' => $run->id, 'exchange_dataset_edition_id' => $edition->id,
+            'output_name' => $output, 'version_number' => $edition->last_version, 'records' => $rows, 'metadata' => $metadata,
+        ]);
+        $this->dependencies->record($run->country_code, 'processing_run', $run->id, 'exchange', $version->id);
+
+        return $version;
+    }
+
+    /** @return array{updated_inputs: bool, newer_versions: array<int, array{source: string, version_id: int}>} */
+    public function impact(User $actor, ExchangeDataset $dataset): array
+    {
+        $this->detail($actor, $dataset);
+        $newer = [];
+        $ancestors = collect($this->dependencies->ancestors($dataset->country_code, 'exchange', $dataset->id))->groupBy('kind');
+        $warehouseVersions = WarehouseDatasetVersion::query()->whereIn('id', $ancestors->get('warehouse', collect())->pluck('id'))->get();
+        $warehouseEditions = $warehouseVersions->groupBy('warehouse_dataset_edition_id')->map(fn ($versions): int => $versions->min('version_number'));
+        if ($warehouseEditions->isNotEmpty()) {
+            $authorizedGrants = [];
+            foreach (WarehouseDatasetVersion::query()->whereIn('warehouse_dataset_edition_id', $warehouseEditions->keys())
+                ->where('country_code', $actor->country_code)->lazyByIdDesc(200) as $candidate) {
+                if ($candidate->version_number <= $warehouseEditions->get($candidate->warehouse_dataset_edition_id)) {
+                    continue;
+                }
+                $grantId = $candidate->source_authorization_grant_id;
+                if (! array_key_exists($grantId, $authorizedGrants)) {
+                    try {
+                        $this->warehouse->view($actor, $candidate);
+                        $authorizedGrants[$grantId] = true;
+                    } catch (AuthorizationException|HttpException) {
+                        $authorizedGrants[$grantId] = false;
+                    }
+                }
+                if (! $authorizedGrants[$grantId]) {
+                    continue;
+                }
+                $newer['warehouse:'.$candidate->id] = ['source' => 'warehouse', 'version_id' => $candidate->id];
+                if (count($newer) >= 25) {
+                    break;
+                }
+            }
+        }
+        $exchangeVersions = ExchangeDataset::query()->select(['id', 'exchange_dataset_edition_id', 'version_number'])
+            ->whereIn('id', $ancestors->get('exchange', collect())->pluck('id'))->get();
+        $exchangeEditions = $exchangeVersions->whereNotNull('exchange_dataset_edition_id')->groupBy('exchange_dataset_edition_id')
+            ->map(fn ($versions): int => $versions->min('version_number'));
+        if ($exchangeEditions->isNotEmpty()) {
+            $conditionAccess = [];
+            foreach (ExchangeDataset::query()->select(['id', 'country_code', 'exchange_dataset_edition_id', 'version_number', 'metadata'])
+                ->whereIn('exchange_dataset_edition_id', $exchangeEditions->keys())->where('country_code', $actor->country_code)->lazyByIdDesc(200) as $candidate) {
+                if (count($newer) >= 25) {
+                    break;
+                }
+                $key = hash('sha256', json_encode($candidate->metadata['access_conditions'] ?? [], JSON_THROW_ON_ERROR));
+                $conditionAccess[$key] ??= $this->canAccess($actor, $candidate);
+                if ($candidate->version_number > $exchangeEditions->get($candidate->exchange_dataset_edition_id) && $conditionAccess[$key]) {
+                    $newer['exchange:'.$candidate->id] = ['source' => 'exchange', 'version_id' => $candidate->id];
+                }
+            }
+        }
+
+        return ['updated_inputs' => $newer !== [], 'newer_versions' => array_values($newer)];
+    }
+
+    public function current(User $actor, ExchangeDataset $dataset): ?ExchangeDataset
+    {
+        $this->detail($actor, $dataset);
+
+        return ExchangeDataset::query()->where('country_code', $dataset->country_code)->where('is_current', true)
+            ->where('exchange_dataset_edition_id', $dataset->exchange_dataset_edition_id)->get()
+            ->first(fn (ExchangeDataset $candidate): bool => $this->canAccess($actor, $candidate));
+    }
+
+    public function selectCurrent(User $actor, ExchangeDataset $dataset): void
+    {
+        $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
+        $this->detail($actor, $dataset);
+        if ($dataset->exchange_dataset_edition_id === null) {
+            throw ValidationException::withMessages(['version' => 'Only admitted versions with a dataset edition can be selected as current.']);
+        }
+        DB::transaction(function () use ($dataset): void {
+            ExchangeDatasetEdition::query()->whereKey($dataset->exchange_dataset_edition_id)->lockForUpdate()->firstOrFail();
+            ExchangeDataset::query()->where('exchange_dataset_edition_id', $dataset->exchange_dataset_edition_id)
+                ->where('is_current', true)->update(['is_current' => false]);
+            ExchangeDataset::query()->whereKey($dataset->id)->update(['is_current' => true]);
+        });
     }
 
     /** @param array<string, mixed> $contract */
@@ -233,6 +330,20 @@ class ExchangeDatasetService
         return $this->detail($actor, ExchangeDataset::findOrFail($id));
     }
 
+    public function ensureStableEditionContract(User $actor, ExchangeDataset $dataset): void
+    {
+        $this->processingInput($actor, $dataset->id);
+        if ($dataset->exchange_dataset_edition_id === null || $dataset->version_number === null) {
+            return;
+        }
+        foreach (ExchangeDataset::query()->select(['id', 'metadata'])->where('exchange_dataset_edition_id', $dataset->exchange_dataset_edition_id)
+            ->where('version_number', '<', $dataset->version_number)->lazyById(200) as $previous) {
+            if (($previous->metadata['fields'] ?? []) !== ($dataset->metadata['fields'] ?? [])) {
+                throw ValidationException::withMessages(['inputs' => 'Exchange field structure, meaning, units or currency changed within this edition. Ask a manager to bind this version in a new workflow before rerunning.']);
+            }
+        }
+    }
+
     public function relate(User $actor, ExchangeDataset $left, string $leftField, ExchangeDataset $right, string $rightField, string $description): ExchangeDatasetRelationship
     {
         $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
@@ -280,7 +391,7 @@ class ExchangeDatasetService
         $this->processingInput($actor, $dataset->id);
         foreach ($requirements as $required) {
             $field = collect($dataset->metadata['fields'])->firstWhere('name', $required['name']);
-            foreach (['type', 'meaning', 'unit'] as $attribute) {
+            foreach (['type', 'meaning', 'unit', 'currency'] as $attribute) {
                 if ($field === null || (isset($required[$attribute]) && ($field[$attribute] ?? null) !== $required[$attribute])) {
                     throw ValidationException::withMessages(['inputs' => 'Exchange version #'.$dataset->id.' has an incompatible '.$required['name'].' '.$attribute.'. Select a compatible version or update the workflow.']);
                 }
@@ -350,6 +461,62 @@ class ExchangeDatasetService
                 };
                 if (! $valid) {
                     throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' has an invalid '.$field['name'].' (expected '.$field['type'].').']);
+                }
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $contract */
+    private function validateInheritedFieldMeaning(User $actor, ProcessingRun $run, string $output, array $contract): void
+    {
+        $needed = [$output];
+        $steps = [];
+        foreach (array_reverse($run->configuration['steps']) as $step) {
+            if (in_array($step['output'], $needed, true)) {
+                $steps[] = $step;
+                $needed[] = $step['input'];
+                if (isset($step['with'])) {
+                    $needed[] = $step['with'];
+                }
+            }
+        }
+        $steps = collect($steps);
+        $primaryInputs = $steps->pluck('input')->merge($steps->where('type', 'union')->pluck('with'))->all();
+        foreach ($run->inputs as $name => $input) {
+            $joins = $steps->where('type', 'join')->where('with', $name);
+            if (! in_array($name, $primaryInputs, true) && $joins->isEmpty()) {
+                continue;
+            }
+            $mappings = $steps->where('type', 'map')->where('input', $name)
+                ->flatMap(fn (array $step): array => $step['mapping']['fields'] ?? []);
+            if (($input['source'] ?? 'warehouse') === 'warehouse') {
+                $version = $this->warehouse->processingVersion($actor, $input['version_id']);
+                $manifest = $version->getAttribute('pipeline_manifest');
+                $fields = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
+            } else {
+                $fields = $this->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
+            }
+            foreach ($fields as $field) {
+                $targets = in_array($name, $primaryInputs, true) ? collect([$field['name']]) : collect();
+                $targets = $targets->merge($mappings->where('source', $field['name'])->pluck('target'));
+                foreach ($joins as $join) {
+                    $targets = $targets->merge(collect($join['select'])->where('field', $field['name'])->pluck('as'));
+                }
+                $targets = $targets->unique();
+                foreach ($targets as $target) {
+                    $outputField = collect($contract['fields'])->firstWhere('name', $target);
+                    if ($outputField === null) {
+                        continue;
+                    }
+                    foreach (['meaning', 'unit', 'currency'] as $attribute) {
+                        if ($attribute === 'meaning' && ($mappings->contains('target', $target)
+                            || $joins->contains(fn (array $join): bool => collect($join['select'])->contains(fn (array $selection): bool => $selection['field'] === $field['name'] && $selection['as'] === $target)))) {
+                            continue;
+                        }
+                        if (filled($field[$attribute] ?? null) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
+                            throw ValidationException::withMessages(['admission' => $field['name'].' '.$attribute.' no longer matches the pinned input. Ask a manager to resolve the output contract or mapping before rerunning.']);
+                        }
+                    }
                 }
             }
         }

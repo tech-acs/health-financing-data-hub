@@ -475,7 +475,10 @@ class ExchangeDatasetService
             if (($input['source'] ?? 'warehouse') === 'warehouse') {
                 $version = $this->warehouse->processingVersion($actor, $input['version_id']);
                 $manifest = $version->getAttribute('pipeline_manifest');
-                $fieldsByNode[$name] = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
+                $fields = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
+                $fieldsByNode[$name] = $version->version_number > 1
+                    ? array_map(fn (array $field): array => [...$field, 'unit' => $field['unit'] ?? null, 'currency' => $field['currency'] ?? null], $fields)
+                    : $fields;
             } else {
                 $fieldsByNode[$name] = $this->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
             }
@@ -489,7 +492,7 @@ class ExchangeDatasetService
                 continue;
             }
             foreach (['meaning', 'unit', 'currency'] as $attribute) {
-                if (filled($field[$attribute] ?? null) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
+                if (array_key_exists($attribute, $field) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
                     throw ValidationException::withMessages(['admission' => $field['name'].' '.$attribute.' no longer matches the pinned input. Ask a manager to resolve the output contract or mapping before rerunning.']);
                 }
             }

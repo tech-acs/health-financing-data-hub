@@ -312,12 +312,16 @@ class ProcessingWorkflowService
                             }
                             $earliest = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->oldest('version_number')->first();
                             if ($earliest !== null) {
+                                $currentKinds = $this->fieldKinds($sourceRows);
                                 try {
                                     $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $earliest));
                                 } catch (AuthorizationException|HttpException|ValidationException) {
+                                    $missingTypes = array_diff(array_keys($currentKinds), array_column($input['required_fields'] ?? [], 'name'));
+                                    if ($missingTypes !== []) {
+                                        throw ValidationException::withMessages(['inputs' => $name.': The earlier version cannot be inspected to verify field type changes. Ask a manager to declare types for corrected fields: '.implode(', ', $missingTypes).'.']);
+                                    }
                                     $originalKinds = [];
                                 }
-                                $currentKinds = $this->fieldKinds($sourceRows);
                                 foreach ($currentKinds as $field => $kind) {
                                     if (isset($originalKinds[$field]) && $originalKinds[$field] !== $kind) {
                                         $requirement = collect($input['required_fields'] ?? [])->firstWhere('name', $field);

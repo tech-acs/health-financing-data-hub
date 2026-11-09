@@ -307,6 +307,13 @@ test('a manager can explicitly resolve a corrected field with no longer applicab
     $unresolved = $processing->configure($manager, $definition);
     expect($processing->resolveInputs($user, $unresolved)['budget']['status'])->toBe('incompatible');
     $definition['inputs'][0]['required_fields'] = [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget share', 'unit' => null, 'currency' => null]];
+    $definition['exchange'] = ['shares' => ['dataset_key' => 'budget-shares', 'name' => 'Budget shares', 'coverage' => 'March', 'requires_review' => false,
+        'fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget share', 'unit' => 'ETB', 'currency' => 'ETB']]]];
+    $staleOutput = $processing->configure($manager, $definition);
+    $failed = $processing->execute($user, $staleOutput, []);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['admission'][0])->toContain('unit');
+    $definition['exchange']['shares']['fields'][0]['unit'] = null;
+    $definition['exchange']['shares']['fields'][0]['currency'] = null;
     $resolved = $processing->configure($manager, $definition);
     expect($processing->resolveInputs($user, $resolved)['budget']['status'])->toBe('available')
         ->and($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED')
@@ -333,6 +340,31 @@ test('a corrected version does not depend on continued access to an older versio
     expect($processing->resolveInputs($user, $workflow)['budget']['status'])->toBe('available')
         ->and($processing->execute($user, $workflow, [])->status)->toBe('SUCCEEDED');
     expect(fn () => $warehouse->processingRecords($user, $old))->toThrow(HttpException::class);
+});
+
+test('unavailable historical evidence requires explicit types for corrected fields', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $oldGrant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $oldGrant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget allocation']]];
+    $warehouse->collect($user, [...$attributes, 'grant_id' => $oldGrant->id], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $newGrant = SourceAuthorizationGrant::factory()->create(['data_source_id' => $oldGrant->data_source_id, 'status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $newGrant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $corrected = $warehouse->collect($user, [...$attributes, 'grant_id' => $newGrant->id], UploadedFile::fake()->createWithContent('budget.csv', "amount\nunknown"));
+    $oldGrant->update(['effective_until' => now()->subDay()]);
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Corrected amount', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'mapped']], 'outputs' => ['mapped']];
+    $unverified = $processing->configure($manager, $definition);
+    expect($processing->resolveInputs($user, $unverified)['budget']['status'])->toBe('incompatible')
+        ->and($processing->resolveInputs($user, $unverified)['budget']['message'])->toContain('type');
+    $definition['inputs'][0]['required_fields'] = [['name' => 'amount', 'type' => 'string', 'meaning' => 'Budget allocation']];
+    $verified = $processing->configure($manager, $definition);
+    expect($processing->execute($user, $verified, [])->status)->toBe('SUCCEEDED');
 });
 
 test('version dependencies can trace outputs through further Exchange processing', function () {

@@ -115,6 +115,68 @@ test('renamed columns block a rerun until a manager versions the mapping and con
     expect($processing->execute($user, $compatibleJoin, [])->status)->toBe('SUCCEEDED');
 });
 
+test('a described renamed column can be processed after a manager binds its corrected version', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'];
+    $first = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $corrected = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [['name' => 'allocated', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "allocated\n12"));
+    $processing = app(ProcessingWorkflowService::class);
+    $oldMapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Old budget', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+    $old = $processing->configure($manager, ['name' => 'Budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal']]]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $oldMapping->id, 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $old, ['budget' => $corrected->id])['budget']['status'])->toBe('incompatible');
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Renamed budget', 'fields' => [['source' => 'allocated', 'target' => 'amount', 'required' => true]]]);
+    $updated = $processing->configure($manager, ['name' => 'Budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id, 'required_fields' => [['name' => 'allocated', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $updated)['budget']['status'])->toBe('available')
+        ->and($processing->execute($user, $updated, [])->results['totals'][0]['data']['amount'])->toBe('12');
+});
+
+test('chained mappings cannot silently change the meaning of an admitted field', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $version = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $mappings = app(ProcessingMappingService::class);
+    $first = $mappings->configure($manager, ['name' => 'Intermediate budget', 'fields' => [['source' => 'amount', 'target' => 'intermediate', 'required' => true]]]);
+    $second = $mappings->configure($manager, ['name' => 'Final budget', 'fields' => [['source' => 'intermediate', 'target' => 'final_amount', 'required' => true]]]);
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Chained budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $first->id, 'output' => 'intermediate'], ['type' => 'map', 'input' => 'intermediate', 'mapping_id' => $second->id, 'output' => 'final']], 'outputs' => ['final'],
+        'exchange' => ['final' => ['dataset_key' => 'chained-budget', 'name' => 'Chained budget', 'coverage' => 'March', 'requires_review' => false,
+            'fields' => [['name' => 'final_amount', 'type' => 'decimal', 'meaning' => 'Insurance claims', 'unit' => 'ETB', 'currency' => 'ETB']]]]];
+    $workflow = $processing->configure($manager, $definition);
+    $failed = $processing->execute($user, $workflow, []);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['admission'][0])->toContain('meaning');
+    $explicit = $mappings->configure($manager, ['name' => 'Final budget', 'fields' => [['source' => 'intermediate', 'target' => 'final_amount', 'required' => true,
+        'source_meaning' => 'Budget allocation', 'target_meaning' => 'Insurance claims', 'meaning_resolution' => 'Manager documented why this classification represents the new output.']]]);
+    $definition['steps'][1]['mapping_id'] = $explicit->id;
+    $resolved = $processing->configure($manager, $definition);
+    expect($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED');
+});
+
+test('an undescribed correction remains preserved but visibly needs attention before processing', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'];
+    $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $corrected = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
+    expect($corrected->status)->toBe('NEEDS_ATTENTION')
+        ->and($corrected->findings[0])->toContain('amount');
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Corrected source columns need meaning descriptions');
+});
+
 test('source meaning unit and currency drift block processing without invalidating prior results', function (string $attribute, string $value) {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
@@ -246,7 +308,7 @@ test('an incompatible correction remains preserved with actionable findings and 
     $workflow = $processing->configure($manager, ['name' => 'Unannotated correction', 'inputs' => [['name' => 'budget', 'default_version_id' => $unannotated->id]],
         'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'allocated', 'output' => 'totals']], 'outputs' => ['totals']]);
     expect($processing->resolveInputs($user, $workflow)['budget']['message'])->toContain('need meaning descriptions')
-        ->and($unannotated->status)->toBe('READY');
+        ->and($unannotated->status)->toBe('NEEDS_ATTENTION');
     expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
 });
 

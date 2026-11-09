@@ -115,6 +115,14 @@ class WarehouseCollectionService
                     'warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage'],
                 ]);
                 $edition = WarehouseDatasetEdition::query()->whereKey($edition->id)->lockForUpdate()->firstOrFail();
+                if ($edition->versions()->exists() && $preview !== []) {
+                    $columns = collect($preview)->flatMap(fn (array $record): array => array_keys($record))->unique()->all();
+                    $missing = array_diff($columns, array_column($input['field_descriptions'] ?? [], 'name'));
+                    if ($missing !== []) {
+                        $findings[] = 'Corrected source columns need meaning descriptions: '.implode(', ', $missing).'. Collect a fully described correction before processing.';
+                        $status = 'NEEDS_ATTENTION';
+                    }
+                }
 
                 return $edition->versions()->create([
                     'source_ingestion_pipeline_id' => $pipeline->id,

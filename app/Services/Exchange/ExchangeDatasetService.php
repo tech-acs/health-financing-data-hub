@@ -469,60 +469,62 @@ class ExchangeDatasetService
     /** @param array<string, mixed> $contract */
     private function validateInheritedFieldMeaning(User $actor, ProcessingRun $run, string $output, array $contract): void
     {
-        $needed = [$output];
-        $steps = [];
-        foreach (array_reverse($run->configuration['steps']) as $step) {
-            if (in_array($step['output'], $needed, true)) {
-                $steps[] = $step;
-                $needed[] = $step['input'];
-                if (isset($step['with'])) {
-                    $needed[] = $step['with'];
-                }
-            }
-        }
-        $steps = collect($steps);
-        $primaryInputs = $steps->pluck('input')->merge($steps->where('type', 'union')->pluck('with'))->all();
+        $fieldsByNode = [];
         foreach ($run->inputs as $name => $input) {
-            $joins = $steps->where('type', 'join')->where('with', $name);
-            if (! in_array($name, $primaryInputs, true) && $joins->isEmpty()) {
-                continue;
-            }
-            $mappings = $steps->where('type', 'map')->where('input', $name)
-                ->flatMap(fn (array $step): array => $step['mapping']['fields'] ?? []);
             if (($input['source'] ?? 'warehouse') === 'warehouse') {
                 $version = $this->warehouse->processingVersion($actor, $input['version_id']);
                 $manifest = $version->getAttribute('pipeline_manifest');
-                $fields = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
+                $fieldsByNode[$name] = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
             } else {
-                $fields = $this->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
+                $fieldsByNode[$name] = $this->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
             }
-            foreach ($fields as $field) {
-                $targets = in_array($name, $primaryInputs, true) ? collect([$field['name']]) : collect();
-                $targets = $targets->merge($mappings->where('source', $field['name'])->pluck('target'));
-                foreach ($joins as $join) {
-                    $targets = $targets->merge(collect($join['select'])->where('field', $field['name'])->pluck('as'));
-                }
-                $targets = $targets->unique();
-                foreach ($targets as $target) {
-                    $outputField = collect($contract['fields'])->firstWhere('name', $target);
-                    if ($outputField === null) {
-                        continue;
-                    }
-                    foreach (['meaning', 'unit', 'currency'] as $attribute) {
-                        if (filled($field[$attribute] ?? null) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
-                            if ($attribute === 'meaning' && $mappings->contains(fn (array $mapping): bool => $mapping['source'] === $field['name']
-                                && $mapping['target'] === $target
-                                && ($mapping['source_meaning'] ?? null) === $field['meaning']
-                                && ($mapping['target_meaning'] ?? null) === $outputField['meaning']
-                                && filled($mapping['meaning_resolution'] ?? null))) {
-                                continue;
-                            }
-                            throw ValidationException::withMessages(['admission' => $field['name'].' '.$attribute.' no longer matches the pinned input. Ask a manager to resolve the output contract or mapping before rerunning.']);
-                        }
-                    }
+        }
+        foreach ($run->configuration['steps'] as $step) {
+            $sourceFields = $fieldsByNode[$step['input']] ?? [];
+            $fieldsByNode[$step['output']] = match ($step['type']) {
+                'map' => $this->mappedFieldMeanings($sourceFields, $step['mapping']['fields']),
+                'aggregate' => array_values(array_filter($sourceFields, fn (array $field): bool => in_array($field['name'], [...$step['group_by'], $step['value_field']], true))),
+                'union' => [...$sourceFields, ...($fieldsByNode[$step['with']] ?? [])],
+                'join' => [...$sourceFields, ...collect($fieldsByNode[$step['with']] ?? [])->flatMap(function (array $field) use ($step): array {
+                    return collect($step['select'])->where('field', $field['name'])->map(fn (array $selection): array => [...$field, 'name' => $selection['as']])->all();
+                })->all()],
+                default => throw ValidationException::withMessages(['admission' => 'The pinned workflow contains an unsupported step. Ask a manager to configure a supported workflow.']),
+            };
+        }
+        foreach ($fieldsByNode[$output] ?? [] as $field) {
+            $outputField = collect($contract['fields'])->firstWhere('name', $field['name']);
+            if ($outputField === null) {
+                continue;
+            }
+            foreach (['meaning', 'unit', 'currency'] as $attribute) {
+                if (filled($field[$attribute] ?? null) && ($outputField[$attribute] ?? null) !== $field[$attribute]) {
+                    throw ValidationException::withMessages(['admission' => $field['name'].' '.$attribute.' no longer matches the pinned input. Ask a manager to resolve the output contract or mapping before rerunning.']);
                 }
             }
         }
+    }
+
+    /** @param array<int, array<string, mixed>> $fields @param array<int, array<string, mixed>> $mappings @return array<int, array<string, mixed>> */
+    private function mappedFieldMeanings(array $fields, array $mappings): array
+    {
+        $mapped = [];
+        foreach ($mappings as $mapping) {
+            foreach ($fields as $field) {
+                if ($field['name'] !== $mapping['source']) {
+                    continue;
+                }
+                $meaning = $field['meaning'] ?? null;
+                if (isset($mapping['source_meaning']) || isset($mapping['target_meaning']) || isset($mapping['meaning_resolution'])) {
+                    if ($meaning !== ($mapping['source_meaning'] ?? null) || blank($mapping['target_meaning'] ?? null) || blank($mapping['meaning_resolution'] ?? null)) {
+                        throw ValidationException::withMessages(['admission' => $mapping['source'].' meaning resolution must match its pinned source meaning and declare a target meaning and rationale.']);
+                    }
+                    $meaning = $mapping['target_meaning'];
+                }
+                $mapped[] = [...$field, 'name' => $mapping['target'], 'meaning' => $meaning];
+            }
+        }
+
+        return $mapped;
     }
 
     private function authorizeCapability(User $actor, string $permission): void

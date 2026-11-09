@@ -146,7 +146,7 @@ new class extends Component
             @else
                 <p class="mt-3 text-sm text-muted">No newer accessible inputs are recorded for this result.</p>
             @endif
-            @if ($this->currentVersion && ! $dataset->is_current)<p class="mt-2 text-sm text-muted">Selected current edition version: <a class="text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('exchange.datasets.show', $this->currentVersion) }}">#{{ $this->currentVersion->id }}</a>. This earlier version remains accessible.</p>@endif
+            @if ($this->currentVersion && ! $dataset->is_current)<p class="mt-2 text-sm text-muted">Selected current edition version: <a class="inline-flex min-h-10 items-center px-2 text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('exchange.datasets.show', $this->currentVersion) }}">#{{ $this->currentVersion->id }}</a>. This earlier version remains accessible.</p>@endif
             @if (auth()->user()->can('manage:ingestion-pipelines') && ! $dataset->is_current)
                 <div class="mt-3"><x-ui.button type="button" wire:click="chooseCurrent" wire:loading.attr="disabled" wire:target="chooseCurrent">Select as current</x-ui.button></div>
             @endif

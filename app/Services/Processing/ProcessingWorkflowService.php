@@ -323,6 +323,9 @@ class ProcessingWorkflowService
                                 $priorFields = is_array($priorManifest) ? ($priorManifest['field_descriptions'] ?? []) : [];
                                 foreach ($priorFields as $priorField) {
                                     $declared = collect($descriptions)->firstWhere('name', $priorField['name']);
+                                    if ($declared === null) {
+                                        continue;
+                                    }
                                     foreach (['unit', 'currency'] as $attribute) {
                                         if (filled($priorField[$attribute] ?? null) && blank($declared[$attribute] ?? null)) {
                                             throw ValidationException::withMessages(['inputs' => $name.': Corrected '.$priorField['name'].' must declare '.$attribute.' explicitly; do not silently drop prior semantics.']);

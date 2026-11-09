@@ -224,7 +224,7 @@ class ProcessingWorkflowService
         abort_unless($run->country_code === $actor->country_code && ($run->executed_by_user_id === $actor->id || $this->isManager($actor)), 403);
         foreach ($run->inputs as $input) {
             if (($input['source'] ?? 'warehouse') === 'exchange') {
-                $this->exchange->processingInput($actor, $input['version_id']);
+                $this->exchange->inspectProcessingInput($actor, $input['version_id']);
             } else {
                 $this->warehouse->processingVersion($actor, $input['version_id']);
             }
@@ -255,6 +255,9 @@ class ProcessingWorkflowService
             if ($id !== null) {
                 try {
                     if ($source === 'warehouse') {
+                        if (collect($input['required_fields'] ?? [])->contains(fn (array $field): bool => isset($field['meaning']) || isset($field['unit']))) {
+                            throw ValidationException::withMessages(['inputs' => 'Warehouse versions have no verified field meaning or units. Admit a contracted Exchange version before requiring those attributes.']);
+                        }
                         $version = $this->warehouse->processingVersion($actor, $id);
                         $this->warehouse->authorizeProcessing($actor, $version);
                         $entry['checksum'] = $version->checksum;
@@ -281,6 +284,31 @@ class ProcessingWorkflowService
                 }
             }
             $resolved[$name] = $entry;
+        }
+        foreach ($workflow->steps as $step) {
+            if ($step['type'] !== 'join' || ! isset($resolved[$step['input']], $resolved[$step['with']])
+                || $resolved[$step['input']]['status'] !== 'available' || $resolved[$step['with']]['status'] !== 'available') {
+                continue;
+            }
+            foreach ([$step['input'] => [$step['left_field']], $step['with'] => [$step['right_field'], ...array_column($step['select'], 'field')]] as $name => $fields) {
+                if (! isset($resolved[$name])) {
+                    continue;
+                }
+                $entry = $resolved[$name];
+                $rows = $entry['source'] === 'warehouse'
+                    ? array_map(fn (array $row): array => $row['record'], $this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $entry['version_id'])))
+                    : array_column($this->exchange->processingRecords($actor, $entry['version_id'], $entry['checksum']), 'data');
+                foreach ($rows as $index => $row) {
+                    foreach ($fields as $field) {
+                        if (! array_key_exists($field, $row) || ! is_scalar($row[$field]) || $row[$field] === '') {
+                            $resolved[$name]['status'] = 'incompatible';
+                            $resolved[$name]['message'] = 'Join row '.($index + 1).' needs a non-empty '.$field.'.';
+
+                            break 2;
+                        }
+                    }
+                }
+            }
         }
 
         return $resolved;

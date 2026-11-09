@@ -57,8 +57,9 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')
         ->set('name', 'Join through manager screen')->set('inputName', 'budget')->set('defaultVersionId', $budget->id)
         ->set('secondInputName', 'reference')->set('secondInputSource', 'exchange')->set('secondDefaultVersionId', $reference->id)
-        ->set('joinInputs', true)->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
-        ->set('selectedOutputs', 'totals')->call('configure')->assertHasNoErrors();
+        ->set('joinInputs', true)->set('outputName', 'enriched_budget')->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
+        ->call('configure')->assertHasNoErrors();
+    expect($processing->workflows($manager)->first()->outputs)->toBe(['enriched_budget']);
     expect(ProcessingRun::count())->toBe(1);
     $relationship = $exchange->relate($manager, $reference, 'organization_id', $reference, 'organization_id', 'Same source identifier');
     expect($exchange->relationships($manager, $reference)->first()->id)->toBe($relationship->id)
@@ -83,6 +84,7 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     expect($exchange->catalogue($analyst))->toHaveCount(2)
         ->and($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('restricted');
     expect(fn () => $processing->execute($steward, $workflow, []))->toThrow(AuthorizationException::class);
+    expect($processing->viewRun($steward, $run)->id)->toBe($run->id);
     $registerGrant->update(['operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
     $registerGrant->update(['status' => 'REVOKED']);
     expect($exchange->catalogue($analyst))->toBeEmpty()
@@ -109,6 +111,10 @@ test('missing, incompatible and unauthorized bindings prevent a run and a failed
     expect($processing->resolveInputs($user, $fieldRequirement)['budget']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $fieldRequirement, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(0);
+    $meaningRequirement = $processing->configure($manager, ['name' => 'Unverified currency', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'unit' => 'ETB']]]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['organization_id'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $meaningRequirement)['budget']['message'])->toContain('no verified field meaning or units');
+    expect(fn () => $processing->execute($user, $meaningRequirement, []))->toThrow(ValidationException::class);
     $foreign = User::factory()->create();
     $foreign->update(['country_code' => 'KEN']);
     expect(fn () => $processing->resolveInputs($foreign, $workflow))->toThrow(HttpException::class);
@@ -125,6 +131,12 @@ test('missing, incompatible and unauthorized bindings prevent a run and a failed
     $compatible = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'compatible_reference',
         'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []]],
         'metadata' => ['name' => 'Reference', 'coverage' => '2024', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Reference ID'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']], 'access_conditions' => []]]);
+    expect($processing->resolveInputs($user, $workflow, ['reference' => $compatible->id])['reference']['status'])->toBe('available');
+    $badFields = $processing->configure($manager, ['name' => 'Wrong join field', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'missing_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+    expect($processing->resolveInputs($user, $badFields)['reference']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $badFields, []))->toThrow(ValidationException::class);
+    expect(ProcessingRun::count())->toBe(1);
     $failed = $processing->execute($user, $workflow, ['reference' => $compatible->id]);
     expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('no reference match')
         ->and(ExchangeDataset::count())->toBe(2);

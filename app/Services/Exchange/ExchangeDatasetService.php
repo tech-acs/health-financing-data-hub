@@ -228,6 +228,11 @@ class ExchangeDatasetService
         return $dataset;
     }
 
+    public function inspectProcessingInput(User $actor, int $id): ExchangeDataset
+    {
+        return $this->detail($actor, ExchangeDataset::findOrFail($id));
+    }
+
     public function relate(User $actor, ExchangeDataset $left, string $leftField, ExchangeDataset $right, string $rightField, string $description): ExchangeDatasetRelationship
     {
         $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
@@ -255,12 +260,12 @@ class ExchangeDatasetService
     {
         $this->detail($actor, $dataset);
 
-        return ExchangeDatasetRelationship::query()->where('country_code', $actor->country_code)
+        return ExchangeDatasetRelationship::query()->with('leftDataset', 'rightDataset')->where('country_code', $actor->country_code)
             ->where(fn ($query) => $query->where('left_dataset_id', $dataset->id)->orWhere('right_dataset_id', $dataset->id))
             ->latest('id')->get()->filter(function (ExchangeDatasetRelationship $relationship) use ($actor): bool {
                 try {
-                    $this->detail($actor, ExchangeDataset::findOrFail($relationship->left_dataset_id));
-                    $this->detail($actor, ExchangeDataset::findOrFail($relationship->right_dataset_id));
+                    $this->detail($actor, $relationship->leftDataset);
+                    $this->detail($actor, $relationship->rightDataset);
 
                     return true;
                 } catch (AuthorizationException|HttpException) {

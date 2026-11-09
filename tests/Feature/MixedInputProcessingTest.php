@@ -157,6 +157,12 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
         'records' => [['data' => ['organization_id' => 1, 'name' => 'Clinic'], 'lineage' => []]], 'metadata' => $compatible->metadata]);
     expect($processing->resolveInputs($user, $workflow, ['reference' => $badValues->id])['reference']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $workflow, ['reference' => $badValues->id]))->toThrow(ValidationException::class);
+    $missingSelection = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'missing_selection',
+        'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []], ['data' => ['organization_id' => '002'], 'lineage' => []]], 'metadata' => $compatible->metadata]);
+    $unconstrained = $processing->configure($manager, ['name' => 'Inspect all reference rows', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $missingSelection->id]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+    expect($processing->resolveInputs($user, $unconstrained)['reference']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $unconstrained, []))->toThrow(ValidationException::class);
     expect($processing->resolveInputs($user, $workflow, ['reference' => $compatible->id])['reference']['status'])->toBe('available');
     $badFields = $processing->configure($manager, ['name' => 'Wrong join field', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'missing_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
@@ -176,7 +182,14 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
     expect($processing->resolveInputs($user, $intermediate)['budget']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $intermediate, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(1);
+    $unmatchedIntermediate = $processing->configure($manager, ['name' => 'Unmatched mapped join', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapped->id, 'output' => 'mapped'],
+            ['type' => 'join', 'input' => 'mapped', 'with' => 'reference', 'left_field' => 'budget_key', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+    expect($processing->resolveInputs($user, $unmatchedIntermediate)['budget']['status'])->toBe('available');
+    $failedRun = $processing->execute($user, $unmatchedIntermediate, []);
+    expect($failedRun->status)->toBe('FAILED')->and($failedRun->findings['steps'][0])->toContain('no reference match')
+        ->and($failedRun->results)->toHaveKey('mapped');
     expect(fn () => $processing->configure($manager, ['name' => 'No join source', 'inputs' => [['name' => 'budget']],
         'steps' => [['type' => 'join', 'input' => 'budget', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]))->toThrow(ValidationException::class);
-    expect(ExchangeDataset::count())->toBe(3);
+    expect(ExchangeDataset::count())->toBe(4);
 });

@@ -353,6 +353,18 @@ class ProcessingWorkflowService
 
                     return $resolved;
                 }
+                foreach ([$step['input'] => [$step['left_field']], $step['with'] => $required] as $name => $requiredFields) {
+                    foreach ($directRows[$name] ?? [] as $index => $row) {
+                        foreach ($requiredFields as $field) {
+                            if (! array_key_exists($field, $row) || ! is_scalar($row[$field]) || $row[$field] === '') {
+                                $resolved[$name]['status'] = 'incompatible';
+                                $resolved[$name]['message'] = 'Join row '.($index + 1).' needs a non-empty '.$field.'.';
+
+                                return $resolved;
+                            }
+                        }
+                    }
+                }
                 $fields[$step['output']] = [...$sourceFields, ...array_column($step['select'], 'as')];
                 if (isset($directRows[$step['input']], $directRows[$step['with']])) {
                     $keys = [];

@@ -290,6 +290,51 @@ test('source meaning unit and currency drift block processing without invalidati
     }
 })->with(['meaning' => ['meaning', 'Disbursed allocation'], 'unit' => ['unit', 'millions'], 'currency' => ['currency', 'USD']]);
 
+test('a manager can explicitly resolve a corrected field with no longer applicable units and currency', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'];
+    $original = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget share', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $corrected = $warehouse->collect($user, [...$attributes, 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget share']]], UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Budget share', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Budget share', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'shares']], 'outputs' => ['shares']];
+    $unresolved = $processing->configure($manager, $definition);
+    expect($processing->resolveInputs($user, $unresolved)['budget']['status'])->toBe('incompatible');
+    $definition['inputs'][0]['required_fields'] = [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget share', 'unit' => null, 'currency' => null]];
+    $resolved = $processing->configure($manager, $definition);
+    expect($processing->resolveInputs($user, $resolved)['budget']['status'])->toBe('available')
+        ->and($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED')
+        ->and($original->status)->toBe('READY');
+});
+
+test('a corrected version does not depend on continued access to an older version', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $oldGrant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $oldGrant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $attributes = ['series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]];
+    $old = $warehouse->collect($user, [...$attributes, 'grant_id' => $oldGrant->id], UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
+    $newGrant = SourceAuthorizationGrant::factory()->create(['data_source_id' => $oldGrant->data_source_id, 'status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $newGrant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $corrected = $warehouse->collect($user, [...$attributes, 'grant_id' => $newGrant->id], UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
+    $oldGrant->update(['effective_until' => now()->subDay()]);
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Budget amount', 'fields' => [['source' => 'amount', 'target' => 'amount', 'required' => true]]]);
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'New budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]]],
+        'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'totals']], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $workflow)['budget']['status'])->toBe('available')
+        ->and($processing->execute($user, $workflow, [])->status)->toBe('SUCCEEDED');
+    expect(fn () => $warehouse->processingRecords($user, $old))->toThrow(HttpException::class);
+});
+
 test('version dependencies can trace outputs through further Exchange processing', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();

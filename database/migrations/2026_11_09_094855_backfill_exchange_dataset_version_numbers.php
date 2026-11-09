@@ -48,8 +48,6 @@ return new class extends Migration
         });
     }
 
-    public function down(): void
-    {
-        // Historic version numbers and dependency edges remain valid after rollback.
-    }
+    /** Historical version numbers and dependency edges remain valid after rollback. */
+    public function down(): void {}
 };

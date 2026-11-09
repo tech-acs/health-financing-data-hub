@@ -40,8 +40,8 @@ class ProcessingWorkflowService
             'inputs.*.required_fields.*.name' => ['required', 'string', 'max:100'],
             'inputs.*.required_fields.*.type' => ['required', Rule::in(['string', 'integer', 'decimal', 'boolean'])],
             'inputs.*.required_fields.*.meaning' => ['sometimes', 'string', 'max:500'],
-            'inputs.*.required_fields.*.unit' => ['sometimes', 'string', 'max:100'],
-            'inputs.*.required_fields.*.currency' => ['sometimes', 'string', 'max:20'],
+            'inputs.*.required_fields.*.unit' => ['nullable', 'string', 'max:100'],
+            'inputs.*.required_fields.*.currency' => ['nullable', 'string', 'max:20'],
             'steps' => ['required', 'array', 'min:1', 'max:10'],
             'steps.*.type' => ['required', Rule::in(['aggregate', 'union', 'map', 'join'])],
             'steps.*.input' => ['required', 'string'],
@@ -312,7 +312,11 @@ class ProcessingWorkflowService
                             }
                             $earliest = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->oldest('version_number')->first();
                             if ($earliest !== null) {
-                                $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $earliest));
+                                try {
+                                    $originalKinds = $this->fieldKinds($this->warehouse->processingRecords($actor, $earliest));
+                                } catch (AuthorizationException|HttpException|ValidationException) {
+                                    $originalKinds = [];
+                                }
                                 $currentKinds = $this->fieldKinds($sourceRows);
                                 foreach ($currentKinds as $field => $kind) {
                                     if (isset($originalKinds[$field]) && $originalKinds[$field] !== $kind) {
@@ -333,7 +337,10 @@ class ProcessingWorkflowService
                                     }
                                     foreach (['unit', 'currency'] as $attribute) {
                                         if (filled($priorField[$attribute] ?? null) && blank($declared[$attribute] ?? null)) {
-                                            throw ValidationException::withMessages(['inputs' => $name.': Corrected '.$priorField['name'].' must declare '.$attribute.' explicitly; do not silently drop prior semantics.']);
+                                            $requirement = collect($input['required_fields'] ?? [])->firstWhere('name', $priorField['name']);
+                                            if ($id !== ($input['default_version_id'] ?? null) || $requirement === null || ! array_key_exists($attribute, $requirement) || ($requirement[$attribute] ?? null) !== ($declared[$attribute] ?? null)) {
+                                                throw ValidationException::withMessages(['inputs' => $name.': Corrected '.$priorField['name'].' dropped '.$attribute.'. Ask a manager to bind this version and explicitly declare '.$attribute.' as null in its required fields before rerunning.']);
+                                            }
                                         }
                                     }
                                 }
@@ -354,7 +361,7 @@ class ProcessingWorkflowService
                         }
                         foreach ($input['required_fields'] ?? [] as $required) {
                             foreach (['meaning', 'unit', 'currency'] as $attribute) {
-                                if (! isset($required[$attribute])) {
+                                if (! array_key_exists($attribute, $required)) {
                                     continue;
                                 }
                                 $declared = collect($descriptions)->firstWhere('name', $required['name']);

@@ -24,6 +24,7 @@ new class extends Component
     public bool $joinInputs = false;
     public string $joinLeftField = 'organization_id';
     public string $joinRightField = 'organization_id';
+    public string $joinKeyMeaning = '';
     public string $joinSelections = '';
     public bool $combineInputs = false;
     public string $groupBy = 'department';
@@ -151,7 +152,7 @@ new class extends Component
                 throw \Illuminate\Validation\ValidationException::withMessages(['joinSelections' => 'Enter a JSON list of reference fields to select.']);
             }
             $steps = [['type' => 'join', 'input' => $this->inputName, 'with' => $this->secondInputName,
-                'left_field' => $this->joinLeftField, 'right_field' => $this->joinRightField, 'select' => $selections, 'output' => $this->outputName]];
+                'left_field' => $this->joinLeftField, 'right_field' => $this->joinRightField, 'key_meaning' => $this->joinKeyMeaning, 'select' => $selections, 'output' => $this->outputName]];
         }
         if (filled($this->secondOutputName) && ! $this->useMapping) {
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
@@ -245,6 +246,7 @@ new class extends Component
                 @if ($joinInputs)
                     <x-ui.input id="processing-left-key" label="First input join field" wire:model="joinLeftField" required />
                     <x-ui.input id="processing-right-key" label="Second input join field" wire:model="joinRightField" required />
+                    <x-ui.input id="processing-key-meaning" label="Shared join key meaning" wire:model="joinKeyMeaning" required hint="Declare what both identifiers mean. For Exchange inputs this must match the admitted field meaning exactly; Warehouse meaning is a manager assertion." />
                     <div class="sm:col-span-2"><x-ui.textarea id="processing-join-select" label="Reference fields to add (JSON list)" wire:model="joinSelections" required hint='Example: [{"field":"organization_name","as":"provider_name"}]' /></div>
                 @endif
                 <x-ui.checkbox id="processing-use-mapping" label="Use a versioned mapping instead of aggregation" wire:model.live="useMapping" />
@@ -261,7 +263,7 @@ new class extends Component
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 @endif
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-steps" label="Ordered workflow steps (JSON list, optional advanced configuration)" wire:model="workflowSteps" hint='Overrides the controls above to combine three or more named inputs. Example: [{"type":"join","input":"budget","with":"reference","left_field":"organization_id","right_field":"organization_id","select":[{"field":"name","as":"organization_name"}],"output":"joined"}]. Select final outputs below.' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-steps" label="Ordered workflow steps (JSON list, optional advanced configuration)" wire:model="workflowSteps" hint='Overrides the controls above to combine three or more named inputs. Each join needs input, with, left_field, right_field, key_meaning, select and output. Select final outputs below.' /></div>
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>

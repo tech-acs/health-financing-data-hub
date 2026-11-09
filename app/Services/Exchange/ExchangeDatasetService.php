@@ -288,6 +288,15 @@ class ExchangeDatasetService
         }
     }
 
+    public function validateJoinKeyMeaning(User $actor, int $id, string $fieldName, string $meaning): void
+    {
+        $dataset = $this->processingInput($actor, $id);
+        $field = collect($dataset->metadata['fields'])->firstWhere('name', $fieldName);
+        if ($field === null || ($field['meaning'] ?? null) !== $meaning) {
+            throw ValidationException::withMessages(['inputs' => 'Exchange version #'.$id.' join field '.$fieldName.' has a different meaning from the manager-declared key. Choose compatible inputs or reconfigure the mapping.']);
+        }
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function processingRecords(User $actor, int $id, string $checksum): array
     {

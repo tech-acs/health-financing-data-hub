@@ -48,6 +48,7 @@ class ProcessingWorkflowService
             'steps.*.with' => ['nullable', 'string'],
             'steps.*.left_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
             'steps.*.right_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
+            'steps.*.key_meaning' => ['required_if:steps.*.type,join', 'string', 'max:500'],
             'steps.*.select' => ['required_if:steps.*.type,join', 'array', 'min:1'],
             'steps.*.select.*.field' => ['required', 'string', 'max:100'],
             'steps.*.select.*.as' => ['required', 'string', 'max:100'],
@@ -341,6 +342,23 @@ class ProcessingWorkflowService
             } elseif ($step['type'] === 'union') {
                 $fields[$step['output']] = $sourceFields;
             } elseif ($step['type'] === 'join') {
+                foreach ([$step['input'] => $step['left_field'], $step['with'] => $step['right_field']] as $name => $field) {
+                    if (isset($resolved[$name]) && $resolved[$name]['source'] === 'exchange') {
+                        try {
+                            $this->exchange->validateJoinKeyMeaning($actor, $resolved[$name]['version_id'], $field, $step['key_meaning']);
+                        } catch (AuthorizationException|HttpException) {
+                            $resolved[$name]['status'] = 'restricted';
+                            $resolved[$name]['message'] = 'Input access changed during inspection.';
+
+                            return $resolved;
+                        } catch (ValidationException $exception) {
+                            $resolved[$name]['status'] = 'incompatible';
+                            $resolved[$name]['message'] = implode(' ', array_merge(...array_values($exception->errors())));
+
+                            return $resolved;
+                        }
+                    }
+                }
                 $referenceFields = $fields[$step['with']];
                 $required = [$step['right_field'], ...array_column($step['select'], 'field')];
                 $missingLeft = array_diff([$step['left_field']], $sourceFields);

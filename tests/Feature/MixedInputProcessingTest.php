@@ -46,7 +46,7 @@ test('an explicit join pins budget and admitted reference versions, retains comb
         ['name' => 'budget', 'source' => 'warehouse', 'default_version_id' => $budget->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal']]],
         ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $reference->id, 'required_fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title']]],
     ], 'steps' => [
-        ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
+        ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Source organization identifier', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
         ['type' => 'aggregate', 'input' => 'joined', 'group_by' => ['organization_name'], 'value_field' => 'amount', 'output' => 'totals'],
     ], 'outputs' => ['joined'], 'exchange' => ['joined' => ['dataset_key' => 'budget-with-organizations', 'name' => 'Budget with organizations', 'coverage' => '2024', 'requires_review' => false,
         'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Budget organization identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount', 'unit' => 'ETB'], ['name' => 'organization_name', 'type' => 'string', 'meaning' => 'Matched organization title']]]]];
@@ -58,7 +58,7 @@ test('an explicit join pins budget and admitted reference versions, retains comb
         ->set('name', 'Join through manager screen')->set('inputName', 'budget')->set('defaultVersionId', $budget->id)
         ->set('secondInputName', 'reference')->set('secondInputSource', 'exchange')->set('secondDefaultVersionId', $reference->id)
         ->set('additionalInputs', json_encode([['name' => 'second_reference', 'source' => 'exchange', 'default_version_id' => $reference->id]]))
-        ->set('joinInputs', true)->set('outputName', 'enriched_budget')->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
+        ->set('joinInputs', true)->set('outputName', 'enriched_budget')->set('joinKeyMeaning', 'Source organization identifier')->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
         ->call('configure')->assertHasNoErrors();
     expect($processing->workflows($manager)->first()->outputs)->toBe(['enriched_budget']);
     expect($processing->workflows($manager)->first()->inputs)->toHaveCount(3);
@@ -68,8 +68,8 @@ test('an explicit join pins budget and admitted reference versions, retains comb
         ->set('secondInputName', 'reference')->set('secondInputSource', 'exchange')->set('secondDefaultVersionId', $reference->id)
         ->set('additionalInputs', json_encode([['name' => 'other_reference', 'source' => 'exchange', 'default_version_id' => $reference->id]]))
         ->set('workflowSteps', json_encode([
-            ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
-            ['type' => 'join', 'input' => 'joined', 'with' => 'other_reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'other_name']], 'output' => 'enriched'],
+            ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Source organization identifier', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
+            ['type' => 'join', 'input' => 'joined', 'with' => 'other_reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Source organization identifier', 'select' => [['field' => 'name', 'as' => 'other_name']], 'output' => 'enriched'],
         ]))->set('selectedOutputs', 'enriched')->call('configure')->assertHasNoErrors();
     $threeInputWorkflow = $processing->workflows($manager)->first();
     expect($threeInputWorkflow->inputs)->toHaveCount(3)
@@ -126,7 +126,7 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
     $budget = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "organization_id,amount\n999,7"));
     $processing = app(ProcessingWorkflowService::class);
     $workflow = $processing->configure($manager, ['name' => 'Join missing reference', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'required_fields' => [['name' => 'organization_id', 'type' => 'string']]]],
-        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $workflow)['reference']['status'])->toBe('missing');
     expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(0);
@@ -155,6 +155,10 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
     $compatible = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'compatible_reference',
         'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []]],
         'metadata' => ['name' => 'Reference', 'coverage' => '2024', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Reference ID'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']], 'access_conditions' => []]]);
+    $differentMeaning = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'different_meaning',
+        'records' => $compatible->records, 'metadata' => [...$compatible->metadata, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Unrelated identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']]]]);
+    expect($processing->resolveInputs($user, $workflow, ['reference' => $differentMeaning->id])['reference']['message'])->toContain('different meaning');
+    expect(fn () => $processing->execute($user, $workflow, ['reference' => $differentMeaning->id]))->toThrow(ValidationException::class);
     $badValues = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'bad_values',
         'records' => [['data' => ['organization_id' => 1, 'name' => 'Clinic'], 'lineage' => []]], 'metadata' => $compatible->metadata]);
     expect($processing->resolveInputs($user, $workflow, ['reference' => $badValues->id])['reference']['status'])->toBe('incompatible');
@@ -162,18 +166,18 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
     $missingSelection = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'missing_selection',
         'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []], ['data' => ['organization_id' => '002'], 'lineage' => []]], 'metadata' => $compatible->metadata]);
     $unconstrained = $processing->configure($manager, ['name' => 'Inspect all reference rows', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $missingSelection->id]],
-        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $unconstrained)['reference']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $unconstrained, []))->toThrow(ValidationException::class);
     $lateField = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'late_field',
         'records' => [['data' => ['organization_id' => '001', 'amount' => '7'], 'lineage' => []], ['data' => ['organization_id' => '002', 'amount' => '3', 'organization_name' => 'Already present'], 'lineage' => []]],
-        'metadata' => ['name' => 'Late field', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Amount']], 'access_conditions' => []]]);
+        'metadata' => ['name' => 'Late field', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Reference ID'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Amount']], 'access_conditions' => []]]);
     $collision = $processing->configure($manager, ['name' => 'Late alias collision', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $lateField->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
-        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $collision)['budget']['status'])->toBe('incompatible');
     expect($processing->resolveInputs($user, $workflow, ['reference' => $compatible->id])['reference']['status'])->toBe('available');
     $badFields = $processing->configure($manager, ['name' => 'Wrong join field', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
-        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'missing_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'missing_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $badFields)['reference']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $badFields, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(1);
@@ -186,18 +190,20 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
     ]]);
     $intermediate = $processing->configure($manager, ['name' => 'Mapped join', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
         'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapped->id, 'output' => 'mapped'],
-            ['type' => 'join', 'input' => 'mapped', 'with' => 'reference', 'left_field' => 'missing_key', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+            ['type' => 'join', 'input' => 'mapped', 'with' => 'reference', 'left_field' => 'missing_key', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $intermediate)['budget']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $intermediate, []))->toThrow(ValidationException::class);
     expect(ProcessingRun::count())->toBe(1);
     $unmatchedIntermediate = $processing->configure($manager, ['name' => 'Unmatched mapped join', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
         'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapped->id, 'output' => 'mapped'],
-            ['type' => 'join', 'input' => 'mapped', 'with' => 'reference', 'left_field' => 'budget_key', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+            ['type' => 'join', 'input' => 'mapped', 'with' => 'reference', 'left_field' => 'budget_key', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $unmatchedIntermediate)['budget']['status'])->toBe('available');
     $failedRun = $processing->execute($user, $unmatchedIntermediate, []);
     expect($failedRun->status)->toBe('FAILED')->and($failedRun->findings['steps'][0])->toContain('no reference match')
         ->and($failedRun->results)->toHaveKey('mapped');
     expect(fn () => $processing->configure($manager, ['name' => 'No join source', 'inputs' => [['name' => 'budget']],
-        'steps' => [['type' => 'join', 'input' => 'budget', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]))->toThrow(ValidationException::class);
-    expect(ExchangeDataset::count())->toBe(5);
+        'steps' => [['type' => 'join', 'input' => 'budget', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'key_meaning' => 'Reference ID', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]))->toThrow(ValidationException::class);
+    expect(fn () => $processing->configure($manager, ['name' => 'No shared key meaning', 'inputs' => [['name' => 'budget'], ['name' => 'reference', 'source' => 'exchange']],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]))->toThrow(ValidationException::class);
+    expect(ExchangeDataset::count())->toBe(6);
 });

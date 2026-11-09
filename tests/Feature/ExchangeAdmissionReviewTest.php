@@ -6,6 +6,7 @@ use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -69,6 +70,13 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     expect($alternateRun->status)->toBe('SUCCEEDED')
         ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $alternateRun->id)->status)->toBe('PENDING')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);
+    $legacy = $processing->configure($manager, [...$definition, 'name' => 'Previously saved workflow']);
+    $oldContract = $legacy->exchange;
+    unset($oldContract['totals']['dataset_key']);
+    DB::table($legacy->getTable())->where('id', $legacy->id)->update(['exchange' => json_encode($oldContract)]);
+    $legacyRun = $processing->execute($steward, $legacy->fresh(), []);
+    expect($legacyRun->status)->toBe('SUCCEEDED')
+        ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $legacyRun->id)->status)->toBe('PENDING');
     $thirdRun = $processing->execute($steward, $workflow, []);
     $third = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $thirdRun->id);
     $grant->update(['operations' => ['staging', 'access', 'transformation', 'export']]);

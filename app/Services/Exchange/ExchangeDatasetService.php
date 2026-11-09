@@ -12,6 +12,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -36,7 +37,7 @@ class ExchangeDatasetService
                 $rows = $run->results[$output] ?? [];
                 $this->validateRows($rows, $contract['fields']);
                 if ($contract['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)
-                    ->where('dataset_key', $contract['dataset_key'])->where('requires_review', true)->exists()) {
+                    ->where('dataset_key', $this->datasetKey($contract))->where('requires_review', true)->exists()) {
                     ExchangeAdmissionReview::create([
                         'country_code' => $run->country_code, 'processing_run_id' => $run->id,
                         'output_name' => $output, 'status' => 'PENDING',
@@ -133,13 +134,25 @@ class ExchangeDatasetService
     private function metadata(ProcessingRun $run, array $contract, array $conditions, ?array $decision = null): array
     {
         return [
-            'dataset_key' => $contract['dataset_key'], 'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
+            'dataset_key' => $this->datasetKey($contract), 'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
             'quality' => ['status' => 'PASSED', 'findings' => []],
             'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
                 'mappings' => array_values(array_map(fn (array $step): array => $step['mapping'], array_filter($run->configuration['steps'], fn (array $step): bool => $step['type'] === 'map'))),
                 ...($decision === null ? [] : ['review' => $decision])],
             'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
         ];
+    }
+
+    /** @param array<string, mixed> $contract */
+    private function datasetKey(array $contract): string
+    {
+        if (isset($contract['dataset_key'])) {
+            return $contract['dataset_key'];
+        }
+
+        $legacyName = Str::slug($contract['name']);
+
+        return $legacyName !== '' ? $legacyName : 'legacy-'.substr(hash('sha256', $contract['name']), 0, 16);
     }
 
     private function canReview(User $actor, ExchangeAdmissionReview $review): bool

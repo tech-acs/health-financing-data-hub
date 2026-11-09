@@ -5,6 +5,7 @@ namespace App\Services\Exchange;
 use App\Models\ExchangeAdmissionPolicy;
 use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
+use App\Models\ExchangeDatasetRelationship;
 use App\Models\ProcessingRun;
 use App\Models\User;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -30,8 +31,14 @@ class ExchangeDatasetService
         }
         $conditions = [];
         foreach ($run->inputs as $input) {
-            $conditions[] = $this->warehouse->exchangeConditions($actor, $input['version_id']);
+            if (($input['source'] ?? 'warehouse') === 'exchange') {
+                $dataset = $this->processingInput($actor, $input['version_id']);
+                array_push($conditions, ...$dataset->metadata['access_conditions']);
+            } else {
+                $conditions[] = $this->warehouse->exchangeConditions($actor, $input['version_id']);
+            }
         }
+        $conditions = array_values(array_unique($conditions, SORT_REGULAR));
         DB::transaction(function () use ($actor, $run, $contracts, $conditions): void {
             foreach ($contracts as $output => $contract) {
                 $rows = $run->results[$output] ?? [];
@@ -207,6 +214,84 @@ class ExchangeDatasetService
     public function preview(User $actor, ExchangeDataset $dataset): array
     {
         return array_slice($this->detail($actor, $dataset)->records, 0, 25);
+    }
+
+    public function processingInput(User $actor, int $id): ExchangeDataset
+    {
+        $dataset = ExchangeDataset::query()->findOrFail($id);
+        $this->detail($actor, $dataset);
+        foreach ($dataset->metadata['access_conditions'] as $condition) {
+            $this->warehouse->authorizeExchangeAccess($actor, $condition);
+        }
+
+        return $dataset;
+    }
+
+    public function relate(User $actor, ExchangeDataset $left, string $leftField, ExchangeDataset $right, string $rightField, string $description): ExchangeDatasetRelationship
+    {
+        $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
+        $this->detail($actor, $left);
+        $this->detail($actor, $right);
+        $data = Validator::make(compact('leftField', 'rightField', 'description'), [
+            'leftField' => ['required', 'string', 'max:100'],
+            'rightField' => ['required', 'string', 'max:100'],
+            'description' => ['required', 'string', 'max:2000'],
+        ])->validate();
+        foreach ([[$left, $data['leftField']], [$right, $data['rightField']]] as [$dataset, $field]) {
+            if (! in_array($field, array_column($dataset->metadata['fields'], 'name'), true)) {
+                throw ValidationException::withMessages(['fields' => 'Both relationship fields must exist in their exact dataset versions.']);
+            }
+        }
+
+        return ExchangeDatasetRelationship::create([
+            'country_code' => $actor->country_code, 'left_dataset_id' => $left->id, 'left_field' => $leftField,
+            'right_dataset_id' => $right->id, 'right_field' => $rightField, 'description' => $description, 'created_by_user_id' => $actor->id,
+        ]);
+    }
+
+    /** @return Collection<int, ExchangeDatasetRelationship> */
+    public function relationships(User $actor, ExchangeDataset $dataset): Collection
+    {
+        $this->detail($actor, $dataset);
+
+        return ExchangeDatasetRelationship::query()->where('country_code', $actor->country_code)
+            ->where(fn ($query) => $query->where('left_dataset_id', $dataset->id)->orWhere('right_dataset_id', $dataset->id))
+            ->latest('id')->get()->filter(function (ExchangeDatasetRelationship $relationship) use ($actor): bool {
+                try {
+                    $this->detail($actor, ExchangeDataset::findOrFail($relationship->left_dataset_id));
+                    $this->detail($actor, ExchangeDataset::findOrFail($relationship->right_dataset_id));
+
+                    return true;
+                } catch (AuthorizationException|HttpException) {
+                    return false;
+                }
+            })->values();
+    }
+
+    /** @param array<int, array<string, mixed>> $requirements */
+    public function validateProcessingRequirements(User $actor, ExchangeDataset $dataset, array $requirements): void
+    {
+        $this->processingInput($actor, $dataset->id);
+        foreach ($requirements as $required) {
+            $field = collect($dataset->metadata['fields'])->firstWhere('name', $required['name']);
+            foreach (['type', 'meaning', 'unit'] as $attribute) {
+                if ($field === null || (isset($required[$attribute]) && ($field[$attribute] ?? null) !== $required[$attribute])) {
+                    throw ValidationException::withMessages(['inputs' => 'Exchange version #'.$dataset->id.' has an incompatible '.$required['name'].' '.$attribute.'. Select a compatible version or update the workflow.']);
+                }
+            }
+        }
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function processingRecords(User $actor, int $id, string $checksum): array
+    {
+        $dataset = $this->processingInput($actor, $id);
+        if (hash('sha256', json_encode($dataset->records, JSON_THROW_ON_ERROR)) !== $checksum) {
+            throw ValidationException::withMessages(['inputs' => 'Exchange version checksum changed. Start a new run with a verified version.']);
+        }
+
+        return array_map(fn (array $row, int $index): array => ['data' => $row['data'],
+            'lineage' => [['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $row['lineage']]]], $dataset->records, array_keys($dataset->records));
     }
 
     public function export(User $actor, ExchangeDataset $dataset): StreamedResponse

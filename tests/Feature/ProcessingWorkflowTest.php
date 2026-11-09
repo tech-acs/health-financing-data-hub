@@ -90,17 +90,15 @@ test('multiple exact inputs are pinned, failed runs retain findings and revoked 
     expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('non-numeric')
         ->and($service->viewRun($user, $success)->results['totals'][0]['data']['amount'])->toBe('10');
     $messy = $collect('June', "department,amount\nClinic,3\nHospital");
-    $structuralFailure = $service->execute($user, $workflow, ['march' => $messy->id]);
-    expect($structuralFailure->status)->toBe('FAILED')
-        ->and($structuralFailure->inputs['march']['version_id'])->toBe($messy->id)
-        ->and($structuralFailure->findings['inputs'][0])->toContain('column count');
+    expect($service->resolveInputs($user, $workflow, ['march' => $messy->id])['march']['message'])->toContain('column count');
+    expect(fn () => $service->execute($user, $workflow, ['march' => $messy->id]))->toThrow(ValidationException::class);
     $grant->update(['operations' => ['staging', 'access']]);
     expect(fn () => $service->execute($user, $workflow, []))->toThrow(AuthorizationException::class);
     $grant->update(['operations' => ['staging', 'access', 'transformation']]);
     $grant->update(['status' => 'REVOKED']);
-    expect(fn () => $service->execute($user, $workflow, []))->toThrow(HttpException::class);
+    expect(fn () => $service->execute($user, $workflow, []))->toThrow(AuthorizationException::class);
     expect(fn () => $service->viewRun($user, $success))->toThrow(HttpException::class);
-    expect(ProcessingRun::count())->toBe(3);
+    expect(ProcessingRun::count())->toBe(2);
 });
 
 test('ordinary users see execution but cannot configure through Livewire or inspect another user run', function () {

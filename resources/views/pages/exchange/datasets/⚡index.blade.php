@@ -19,6 +19,12 @@ new class extends Component
 
     public ?string $reviewMessage = null;
 
+    public ?int $relatedDatasetId = null;
+    public string $leftField = '';
+    public string $rightField = '';
+    public string $relationshipDescription = '';
+    public ?string $relationshipMessage = null;
+
     private ExchangeDatasetService $exchange;
 
     public function boot(ExchangeDatasetService $exchange): void
@@ -42,6 +48,20 @@ new class extends Component
         $this->exchange->requireReview(auth()->user(), $this->reviewDatasetKey, $this->requiresReview);
         $this->reviewMessage = 'Dataset admission requirement saved. Existing output decisions remain associated with their runs.';
         unset($this->reviewRequirements);
+    }
+
+    public function saveRelationship(): void
+    {
+        $this->exchange->relate(auth()->user(), $this->selected, $this->leftField,
+            ExchangeDataset::findOrFail($this->relatedDatasetId), $this->rightField, $this->relationshipDescription);
+        $this->relationshipMessage = 'Relationship recorded. No processing or join was started.';
+        unset($this->relationships);
+    }
+
+    #[Computed]
+    public function relationships(): \Illuminate\Support\Collection
+    {
+        return $this->selected ? $this->exchange->relationships(auth()->user(), $this->selected) : collect();
     }
 
     #[Computed]
@@ -106,8 +126,23 @@ new class extends Component
             @endforeach</dl></section>
             <section class="mt-6" aria-label="Provenance and use conditions"><h2 class="text-sm font-semibold text-foreground">Provenance and access</h2><p class="mt-2 text-sm text-muted">Processing run #{{ $metadata['provenance']['run_id'] }} · {{ $metadata['provenance']['workflow'] }} v{{ $metadata['provenance']['workflow_version'] }}</p>
                 @foreach ($metadata['access_conditions'] as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
-                @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: Warehouse version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
+                @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: {{ str($input['source'] ?? 'warehouse')->headline() }} version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
             </section>
+        </x-ui.panel>
+        <x-ui.panel title="Version-specific field relationships" description="Optional documentation of linked fields. A relationship never runs a join; configure and explicitly execute a processing workflow to combine data.">
+            @if ($relationshipMessage)<x-ui.alert variant="success" title="Relationship saved">{{ $relationshipMessage }}</x-ui.alert>@endif
+            @if ($errors->any())<x-ui.alert variant="danger" title="Relationship needs attention">{{ implode(' ', $errors->all()) }}</x-ui.alert>@endif
+            @if ($this->relationships->isEmpty())<x-ui.empty-state title="No relationships" description="No field relationships have been recorded for this version." icon="sources" />
+            @else <ul class="space-y-2 text-sm text-muted">@foreach ($this->relationships as $relationship)<li wire:key="relationship-{{ $relationship->id }}">Exchange #{{ $relationship->left_dataset_id }} · {{ $relationship->left_field }} → Exchange #{{ $relationship->right_dataset_id }} · {{ $relationship->right_field }} — {{ $relationship->description }}</li>@endforeach</ul>@endif
+            @if (auth()->user()->can('manage:ingestion-pipelines'))
+                <form wire:submit="saveRelationship" class="mt-4 grid gap-4 sm:grid-cols-2">
+                    <x-ui.select id="relationship-left" label="Field in this version" wire:model="leftField" required><option value="">Select a field</option>@foreach ($metadata['fields'] as $field)<option value="{{ $field['name'] }}">{{ $field['name'] }}</option>@endforeach</x-ui.select>
+                    <x-ui.select id="relationship-version" label="Related Exchange version" wire:model.live="relatedDatasetId" required><option value="">Select a version</option>@foreach ($this->datasets as $candidate)<option value="{{ $candidate->id }}">#{{ $candidate->id }} · {{ $candidate->metadata['name'] }}</option>@endforeach</x-ui.select>
+                    <x-ui.input id="relationship-right" label="Field in related version" wire:model="rightField" required hint="Use an exact field name in the selected version." />
+                    <x-ui.input id="relationship-description" label="Relationship description" wire:model="relationshipDescription" required />
+                    <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveRelationship">Record relationship</x-ui.button></div>
+                </form>
+            @endif
         </x-ui.panel>
         <x-ui.panel title="Preview" description="First 25 rows; download the CSV for the complete admitted dataset.">
             <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>

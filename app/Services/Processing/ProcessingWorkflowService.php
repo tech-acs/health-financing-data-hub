@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 class ProcessingWorkflowService
@@ -33,12 +34,23 @@ class ProcessingWorkflowService
             'inputs' => ['required', 'array', 'min:1', 'max:5'],
             'inputs.*.name' => ['required', 'alpha_dash', 'max:50'],
             'inputs.*.default_version_id' => ['nullable', 'integer'],
+            'inputs.*.source' => ['sometimes', Rule::in(['warehouse', 'exchange'])],
+            'inputs.*.required_fields' => ['sometimes', 'array'],
+            'inputs.*.required_fields.*.name' => ['required', 'string', 'max:100'],
+            'inputs.*.required_fields.*.type' => ['required', Rule::in(['string', 'integer', 'decimal', 'boolean'])],
+            'inputs.*.required_fields.*.meaning' => ['sometimes', 'string', 'max:500'],
+            'inputs.*.required_fields.*.unit' => ['sometimes', 'string', 'max:100'],
             'steps' => ['required', 'array', 'min:1', 'max:10'],
-            'steps.*.type' => ['required', Rule::in(['aggregate', 'union', 'map'])],
+            'steps.*.type' => ['required', Rule::in(['aggregate', 'union', 'map', 'join'])],
             'steps.*.input' => ['required', 'string'],
             'steps.*.output' => ['required', 'alpha_dash', 'max:50'],
             'steps.*.mapping_id' => ['required_if:steps.*.type,map', 'integer'],
             'steps.*.with' => ['required_if:steps.*.type,union', 'string'],
+            'steps.*.left_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
+            'steps.*.right_field' => ['required_if:steps.*.type,join', 'string', 'max:100'],
+            'steps.*.select' => ['required_if:steps.*.type,join', 'array', 'min:1'],
+            'steps.*.select.*.field' => ['required', 'string', 'max:100'],
+            'steps.*.select.*.as' => ['required', 'string', 'max:100'],
             'steps.*.group_by' => ['required_if:steps.*.type,aggregate', 'array', 'min:1', 'max:5'],
             'steps.*.group_by.*' => ['required', 'string', 'max:100'],
             'steps.*.value_field' => ['required_if:steps.*.type,aggregate', 'string', 'max:100'],
@@ -63,15 +75,25 @@ class ProcessingWorkflowService
             }
             $available[$input['name']] = true;
             if (isset($input['default_version_id'])) {
-                $this->warehouse->processingVersion($actor, $input['default_version_id']);
+                if (($input['source'] ?? 'warehouse') === 'exchange') {
+                    $this->exchange->processingInput($actor, $input['default_version_id']);
+                } else {
+                    $this->warehouse->processingVersion($actor, $input['default_version_id']);
+                }
+            }
+            if (count(array_unique(array_column($input['required_fields'] ?? [], 'name'))) !== count($input['required_fields'] ?? [])) {
+                throw ValidationException::withMessages(['inputs' => 'Required field names must be distinct.']);
             }
         }
         foreach ($data['steps'] as &$step) {
             if ($step['type'] === 'aggregate' && (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true))) {
                 throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
             }
-            if (! isset($available[$step['input']]) || ($step['type'] === 'union' && ! isset($available[$step['with']])) || isset($available[$step['output']])) {
+            if (! isset($available[$step['input']]) || (in_array($step['type'], ['union', 'join'], true) && ! isset($available[$step['with']])) || isset($available[$step['output']])) {
                 throw ValidationException::withMessages(['steps' => 'Each step needs an available input and a new output name.']);
+            }
+            if ($step['type'] === 'join' && (count(array_unique(array_column($step['select'], 'as'))) !== count($step['select']) || in_array($step['left_field'], array_column($step['select'], 'as'), true))) {
+                throw ValidationException::withMessages(['steps' => 'Joined field names must be distinct and cannot replace the join key.']);
             }
             if ($step['type'] === 'map') {
                 $mapping = $this->mappings->version($actor, $step['mapping_id']);
@@ -106,11 +128,15 @@ class ProcessingWorkflowService
     {
         $this->authorizeUser($actor);
         abort_unless($workflow->country_code === $actor->country_code, 403);
-        $bindingRules = [];
-        foreach ($workflow->inputs as $input) {
-            $bindingRules[$input['name']] = ['sometimes', 'integer'];
+        $resolved = $this->resolveInputs($actor, $workflow, $bindings);
+        foreach ($resolved as $name => $input) {
+            if ($input['status'] !== 'available') {
+                if ($input['status'] === 'restricted') {
+                    throw new AuthorizationException($name.': Input access is restricted.');
+                }
+                throw ValidationException::withMessages(['inputs' => $name.': '.$input['message']]);
+            }
         }
-        $bindings = Validator::make($bindings, $bindingRules)->validate();
         foreach ($parameters as $key => $value) {
             if (! is_string($key) || ! is_scalar($value) || mb_strlen($key) > 100) {
                 throw ValidationException::withMessages(['parameters' => 'Parameters must be named scalar values.']);
@@ -118,35 +144,47 @@ class ProcessingWorkflowService
         }
         $pinned = [];
         $records = [];
-        $versions = [];
-        foreach ($workflow->inputs as $input) {
-            $versionId = $bindings[$input['name']] ?? $input['default_version_id'] ?? null;
-            if ($versionId === null) {
-                throw ValidationException::withMessages(['inputs' => 'Bind a Warehouse version to '.$input['name'].' before execution.']);
+        foreach ($resolved as $name => $input) {
+            $source = $input['source'];
+            $versionId = $input['version_id'];
+            if ($source === 'warehouse') {
+                $version = $this->warehouse->processingVersion($actor, $versionId);
+                $this->warehouse->authorizeProcessing($actor, $version);
+                $pinned[$name] = ['source' => $source, 'version_id' => $versionId, 'checksum' => $version->checksum];
+            } else {
+                $dataset = $this->exchange->processingInput($actor, $versionId);
+                $pinned[$name] = ['source' => $source, 'version_id' => $versionId, 'checksum' => $input['checksum']];
             }
-            $version = $this->warehouse->processingVersion($actor, $versionId);
-            $this->warehouse->authorizeProcessing($actor, $version);
-            $versions[$input['name']] = $version;
-            $pinned[$input['name']] = ['version_id' => $version->id, 'checksum' => $version->checksum];
         }
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
             'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs', 'exchange']),
-            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0', 'map' => '1.0.0'], 'results' => [], 'findings' => []]);
+            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0', 'map' => '1.0.0', 'join' => '1.0.0'], 'results' => [], 'findings' => []]);
         try {
-            foreach ($versions as $name => $version) {
-                $sourceRows = $this->warehouse->processingRecords($actor, $version);
-                $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
-                    'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
+            foreach ($pinned as $name => $input) {
+                if ($input['source'] === 'warehouse') {
+                    $version = $this->warehouse->processingVersion($actor, $input['version_id']);
+                    $sourceRows = $this->warehouse->processingRecords($actor, $version);
+                    $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
+                        'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
+                } else {
+                    $records[$name] = $this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']);
+                }
+                $this->validateInputFields($records[$name], collect($workflow->inputs)->firstWhere('name', $name)['required_fields'] ?? [], $name);
             }
             $run->update(['results' => $records]);
             foreach ($workflow->steps as $step) {
-                foreach ($versions as $version) {
-                    $this->warehouse->authorizeProcessing($actor, $version);
+                foreach ($pinned as $input) {
+                    if ($input['source'] === 'warehouse') {
+                        $this->warehouse->authorizeProcessing($actor, $this->warehouse->processingVersion($actor, $input['version_id']));
+                    } else {
+                        $this->exchange->processingInput($actor, $input['version_id']);
+                    }
                 }
                 $records[$step['output']] = match ($step['type']) {
                     'union' => $this->union($records[$step['input']], $records[$step['with']]),
                     'map' => $this->map($records[$step['input']], $step),
                     'aggregate' => $this->aggregate($records[$step['input']], $step),
+                    'join' => $this->join($records[$step['input']], $records[$step['with']], $step),
                 };
                 $run->update(['results' => $records]);
             }
@@ -185,10 +223,120 @@ class ProcessingWorkflowService
         $this->authorizeUser($actor);
         abort_unless($run->country_code === $actor->country_code && ($run->executed_by_user_id === $actor->id || $this->isManager($actor)), 403);
         foreach ($run->inputs as $input) {
-            $this->warehouse->processingVersion($actor, $input['version_id']);
+            if (($input['source'] ?? 'warehouse') === 'exchange') {
+                $this->exchange->processingInput($actor, $input['version_id']);
+            } else {
+                $this->warehouse->processingVersion($actor, $input['version_id']);
+            }
         }
 
         return $run;
+    }
+
+    /** @param array<string, mixed> $bindings @return array<string, array<string, mixed>> */
+    public function resolveInputs(User $actor, ProcessingWorkflow $workflow, array $bindings = []): array
+    {
+        $this->authorizeUser($actor);
+        abort_unless($workflow->country_code === $actor->country_code, 403);
+        $rules = [];
+        foreach ($workflow->inputs as $input) {
+            $rules[$input['name']] = ['sometimes', 'integer'];
+        }
+        if (array_diff(array_keys($bindings), array_keys($rules)) !== []) {
+            throw ValidationException::withMessages(['bindings' => 'Unknown input binding.']);
+        }
+        $bindings = Validator::make(array_filter($bindings, fn ($id) => $id !== '' && $id !== null), $rules)->validate();
+        $resolved = [];
+        foreach ($workflow->inputs as $input) {
+            $name = $input['name'];
+            $source = $input['source'] ?? 'warehouse';
+            $id = $bindings[$name] ?? $input['default_version_id'] ?? null;
+            $entry = ['source' => $source, 'version_id' => $id, 'status' => 'missing', 'message' => 'Bind a '.$source.' version before execution.'];
+            if ($id !== null) {
+                try {
+                    if ($source === 'warehouse') {
+                        $version = $this->warehouse->processingVersion($actor, $id);
+                        $this->warehouse->authorizeProcessing($actor, $version);
+                        $entry['checksum'] = $version->checksum;
+                        if ($version->status !== 'READY') {
+                            throw ValidationException::withMessages(['inputs' => 'Warehouse version is not ready: '.implode(' ', $version->findings ?? [])]);
+                        }
+                    } else {
+                        $dataset = $this->exchange->processingInput($actor, $id);
+                        $entry['checksum'] = hash('sha256', json_encode($dataset->records, JSON_THROW_ON_ERROR));
+                        $this->exchange->validateProcessingRequirements($actor, $dataset, $input['required_fields'] ?? []);
+                    }
+                    $entry['status'] = 'available';
+                    $entry['message'] = 'Ready for processing.';
+                } catch (AuthorizationException|HttpException $exception) {
+                    $entry['status'] = 'restricted';
+                    $entry['message'] = 'Input access is restricted.';
+                } catch (ModelNotFoundException) {
+                    $entry['message'] = 'Version is unavailable.';
+                } catch (ValidationException $exception) {
+                    $entry['status'] = 'incompatible';
+                    $entry['message'] = implode(' ', array_merge(...array_values($exception->errors())));
+                }
+            }
+            $resolved[$name] = $entry;
+        }
+
+        return $resolved;
+    }
+
+    /** @param array<int, array<string, mixed>> $rows @param array<int, array<string, mixed>> $requirements */
+    private function validateInputFields(array $rows, array $requirements, string $name): void
+    {
+        foreach ($rows as $index => $row) {
+            foreach ($requirements as $field) {
+                $value = $row['data'][$field['name']] ?? null;
+                $valid = match ($field['type']) {
+                    'string' => is_string($value),
+                    'integer' => is_scalar($value) && filter_var($value, FILTER_VALIDATE_INT) !== false,
+                    'decimal' => is_scalar($value) && is_numeric($value),
+                    'boolean' => is_bool($value),
+                    default => false,
+                };
+                if (! $valid) {
+                    throw ValidationException::withMessages(['inputs' => $name.' row '.($index + 1).' needs '.$field['name'].' ('.$field['type'].').']);
+                }
+            }
+        }
+    }
+
+    /** @param array<int, array<string, mixed>> $left @param array<int, array<string, mixed>> $right @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    private function join(array $left, array $right, array $step): array
+    {
+        $lookup = [];
+        foreach ($right as $index => $row) {
+            $value = $row['data'][$step['right_field']] ?? null;
+            if (! is_scalar($value) || $value === '') {
+                throw ValidationException::withMessages(['steps' => 'Reference row '.($index + 1).' has no valid '.$step['right_field'].'.']);
+            }
+            $key = get_debug_type($value).':'.(string) $value;
+            if (isset($lookup[$key])) {
+                throw ValidationException::withMessages(['steps' => 'Reference key '.$step['right_field'].' is not unique.']);
+            }
+            $lookup[$key] = $row;
+        }
+        $joined = [];
+        foreach ($left as $index => $row) {
+            $value = $row['data'][$step['left_field']] ?? null;
+            $match = is_scalar($value) ? ($lookup[get_debug_type($value).':'.(string) $value] ?? null) : null;
+            if ($match === null) {
+                throw ValidationException::withMessages(['steps' => 'Input row '.($index + 1).' has no reference match for '.$step['left_field'].'.']);
+            }
+            $data = $row['data'];
+            foreach ($step['select'] as $selection) {
+                if (array_key_exists($selection['as'], $data) || ! array_key_exists($selection['field'], $match['data']) || ! is_scalar($match['data'][$selection['field']])) {
+                    throw ValidationException::withMessages(['steps' => 'Reference field '.$selection['field'].' is missing, invalid or collides with '.$selection['as'].'.']);
+                }
+                $data[$selection['as']] = $match['data'][$selection['field']];
+            }
+            $joined[] = ['data' => $data, 'lineage' => [...$row['lineage'], ...$match['lineage']]];
+        }
+
+        return $joined;
     }
 
     /**

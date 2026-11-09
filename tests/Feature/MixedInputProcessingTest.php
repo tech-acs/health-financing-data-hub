@@ -1,0 +1,115 @@
+<?php
+
+use App\Models\ExchangeDataset;
+use App\Models\ProcessingRun;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\ProcessingMappingService;
+use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+test('an explicit join pins budget and admitted reference versions, retains combined lineage and inherits both grants', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $steward = User::factory()->create();
+    $steward->assignRole('exchange-analyst');
+    $analyst = User::factory()->create();
+    $analyst->assignRole('exchange-analyst');
+    $warehouse = app(WarehouseCollectionService::class);
+    $processing = app(ProcessingWorkflowService::class);
+    $exchange = app(ExchangeDatasetService::class);
+    $budgetGrant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $registerGrant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $budgetGrant->authorizedUsers()->attach([$steward->id, $analyst->id]);
+    $registerGrant->authorizedUsers()->attach([$steward->id, $analyst->id, $manager->id]);
+    $budget = $warehouse->collect($steward, ['grant_id' => $budgetGrant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "organization_id,amount\n001,7\n002,3"));
+    $register = $warehouse->collect($steward, ['grant_id' => $registerGrant->id, 'series_name' => 'Register', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('register.csv', "Org ID,Title\n001,North Clinic\n002,South Clinic"));
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Register fields', 'fields' => [
+        ['source' => 'Org ID', 'target' => 'organization_id', 'required' => true],
+        ['source' => 'Title', 'target' => 'name', 'required' => true],
+    ]]);
+    $referenceWorkflow = $processing->configure($manager, ['name' => 'Prepare register', 'inputs' => [['name' => 'register', 'default_version_id' => $register->id]],
+        'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $mapping->id, 'output' => 'reference']], 'outputs' => ['reference'],
+        'exchange' => ['reference' => ['dataset_key' => 'organizations', 'name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false,
+            'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title']]]]]);
+    expect(ExchangeDataset::count())->toBe(0);
+    $processing->execute($steward, $referenceWorkflow, []);
+    $reference = $exchange->catalogue($analyst)->sole();
+    $definition = ['name' => 'Join budget and register', 'inputs' => [
+        ['name' => 'budget', 'source' => 'warehouse', 'default_version_id' => $budget->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal']]],
+        ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $reference->id, 'required_fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title']]],
+    ], 'steps' => [
+        ['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined'],
+        ['type' => 'aggregate', 'input' => 'joined', 'group_by' => ['organization_name'], 'value_field' => 'amount', 'output' => 'totals'],
+    ], 'outputs' => ['joined'], 'exchange' => ['joined' => ['dataset_key' => 'budget-with-organizations', 'name' => 'Budget with organizations', 'coverage' => '2024', 'requires_review' => false,
+        'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Budget organization identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount', 'unit' => 'ETB'], ['name' => 'organization_name', 'type' => 'string', 'meaning' => 'Matched organization title']]]]];
+    $workflow = $processing->configure($manager, $definition);
+    expect($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('available')
+        ->and(ProcessingRun::count())->toBe(1)
+        ->and(ExchangeDataset::count())->toBe(1);
+    $relationship = $exchange->relate($manager, $reference, 'organization_id', $reference, 'organization_id', 'Same source identifier');
+    expect($exchange->relationships($manager, $reference)->first()->id)->toBe($relationship->id)
+        ->and(ProcessingRun::count())->toBe(1);
+    $run = $processing->execute($steward, $workflow, []);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($run->inputs['budget']['version_id'])->toBe($budget->id)
+        ->and($run->inputs['reference']['version_id'])->toBe($reference->id)
+        ->and($run->results['joined'][0]['data']['organization_name'])->toBe('North Clinic')
+        ->and($run->results['joined'][0]['lineage'])->toHaveCount(2)
+        ->and($run->results['joined'][0]['lineage'][1]['exchange_version_id'])->toBe($reference->id)
+        ->and($run->results['totals'][0]['data']['amount'])->toBe('7');
+    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)
+        ->assertSee('Resolved inputs before execution')->assertSee('Ready for processing.')->assertSee('Exchange version');
+    $joined = $exchange->catalogue($analyst)->first();
+    expect($joined->metadata['access_conditions'])->toHaveCount(2)
+        ->and($joined->metadata['provenance']['inputs']['reference']['version_id'])->toBe($reference->id)
+        ->and($exchange->preview($analyst, $joined)[0]['data']['organization_name'])->toBe('North Clinic');
+    $this->actingAs($analyst)->get(route('exchange.datasets.show', $joined))->assertSuccessful()->assertSee('North Clinic');
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Exchange version');
+    $registerGrant->update(['status' => 'REVOKED']);
+    expect($exchange->catalogue($analyst))->toBeEmpty()
+        ->and($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('restricted');
+    expect(fn () => $exchange->relationships($manager, $reference))->toThrow(HttpException::class);
+    expect(fn () => $processing->execute($steward, $workflow, []))->toThrow(AuthorizationException::class);
+});
+
+test('missing, incompatible and unauthorized bindings prevent a run and a failed join never admits an output', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach($user);
+    $budget = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "organization_id,amount\n999,7"));
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Join missing reference', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'required_fields' => [['name' => 'organization_id', 'type' => 'string']]]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+    expect($processing->resolveInputs($user, $workflow)['reference']['status'])->toBe('missing');
+    expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
+    expect(ProcessingRun::count())->toBe(0);
+    $foreign = User::factory()->create();
+    $foreign->update(['country_code' => 'KEN']);
+    expect(fn () => $processing->resolveInputs($foreign, $workflow))->toThrow(HttpException::class);
+    $preparation = $processing->configure($manager, ['name' => 'Preparation', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['organization_id'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']]);
+    $preparedRun = $processing->execute($user, $preparation, []);
+    $reference = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'reference', 'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []]],
+        'metadata' => ['name' => 'Reference', 'coverage' => '2024', 'fields' => [['name' => 'organization_id', 'type' => 'integer', 'meaning' => 'Different key'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']], 'access_conditions' => []]]);
+    expect($processing->resolveInputs($user, $workflow, ['reference' => $reference->id])['reference']['status'])->toBe('restricted');
+    $user->assignRole('exchange-analyst');
+    expect($processing->resolveInputs($user, $workflow, ['reference' => $reference->id])['reference']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $workflow, ['reference' => $reference->id]))->toThrow(ValidationException::class);
+    expect(ProcessingRun::count())->toBe(1);
+    $compatible = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'compatible_reference',
+        'records' => [['data' => ['organization_id' => '001', 'name' => 'Clinic'], 'lineage' => []]],
+        'metadata' => ['name' => 'Reference', 'coverage' => '2024', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Reference ID'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']], 'access_conditions' => []]]);
+    $failed = $processing->execute($user, $workflow, ['reference' => $compatible->id]);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('no reference match')
+        ->and(ExchangeDataset::count())->toBe(2);
+});

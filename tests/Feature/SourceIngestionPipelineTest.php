@@ -10,7 +10,7 @@ use App\Models\User;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\Pipes\ApiPullPipe;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
-use App\Services\SourceIngestionPipelineService;
+use App\Services\Warehouse\SourceIngestionPipelineService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -245,10 +245,16 @@ test('an authorized operator can run an active acquisition pipeline now', functi
     $grant->authorizedUsers()->attach($administrator->id);
     config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
     Http::fake(['source.example.test/api/data' => Http::response([
-        'records' => [[
-            'concept' => 'total_health_expenditure', 'source_label' => 'API source', 'value' => 125,
-            'unit' => 'ETB', 'period' => '2024', 'geography' => 'national',
-        ]],
+        'records' => [
+            [
+                'concept' => 'total_health_expenditure', 'source_label' => 'API source', 'value' => 125,
+                'unit' => 'ETB', 'period' => '2024', 'geography' => 'national',
+            ],
+            [
+                'concept' => 'total_health_expenditure', 'source_label' => 'API source', 'value' => 75,
+                'unit' => 'ETB', 'period' => '2024', 'geography' => 'national',
+            ],
+        ],
     ])]);
 
     $pipeline = SourceIngestionPipeline::factory()->create([
@@ -259,6 +265,7 @@ test('an authorized operator can run an active acquisition pipeline now', functi
     $pipeline->steps()->createMany([
         ['position' => 1, 'adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON']],
         ['position' => 2, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ['position' => 3, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'national']],
     ]);
 
     $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
@@ -270,7 +277,15 @@ test('an authorized operator can run an active acquisition pipeline now', functi
     expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($submission->payload_content)->toContain('API source')
         ->and($submission->stagedSource->payload_manifest['pipeline']['acquisition']['adapter'])->toBe('api_pull')
-        ->and($submission->stagedSource->rows)->toHaveCount(1);
+        ->and($submission->stagedSource->rows)->toHaveCount(1)
+        ->and($submission->stagedSource->rows->sole()->value)->toBe('200.00000000')
+        ->and($submission->stagedSource->rows->sole()->lineage)->toHaveCount(2)
+        ->and($submission->stagedSource->authorization_snapshot['grant_id'])->toBe($grant->id)
+        ->and($submission->stagedSource->source_ingestion_pipeline_id)->toBe($pipeline->id)
+        ->and($submission->stagedSource->payload_content)->toBe($submission->payload_content)
+        ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content));
+
+    Http::assertSentCount(1);
 });
 
 test('Run now preserves and stages an SFTP pickup as an SFTP submission', function () {
@@ -326,6 +341,7 @@ test('Run now rejects an operator who is not authorized by the active grant', fu
         'provenance_uri' => 'https://source.example.test/api/data',
     ]))
         ->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
 });
 
 test('file parser reads XLSX with declarative field mapping', function () {
@@ -409,11 +425,19 @@ test('an aggregation step rolls descendant records up with lineage', function ()
         ['position' => 2, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'region']],
     ]);
 
-    $context = app(SourceIngestionPipelineRunner::class)->run($pipeline, new IngestionPipelineContext(
+    $input = new IngestionPipelineContext(
         actor: $administrator,
         payload: "concept,source_label,value,unit,period,geography\ntotal_health_expenditure,IFMIS,10.25,ETB,2024,{$woredaOne->code}\ntotal_health_expenditure,IFMIS,2.75,ETB,2024,{$woredaTwo->code}",
         metadata: ['format' => 'CSV', 'concepts' => ['total_health_expenditure'], 'units' => 'ETB', 'period' => '2024', 'geography' => 'national'],
-    ));
+    );
+    $collected = app(SourceIngestionPipelineRunner::class)->collect($pipeline, clone $input);
+
+    expect($collected->records)->toHaveCount(2)
+        ->and(array_column($collected->records, 'value'))->toBe(['10.25', '2.75'])
+        ->and($collected->payload)->toBe($input->payload)
+        ->and($collected->manifest)->not->toHaveKey('aggregation');
+
+    $context = app(SourceIngestionPipelineRunner::class)->run($pipeline, $input);
 
     expect($context->records)->toHaveCount(1)
         ->and($context->records[0]['geography'])->toBe('region-one')

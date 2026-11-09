@@ -5,7 +5,7 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceSubmission;
 use App\Models\StagedSource;
 use App\Models\User;
-use App\Services\SourceSubmissionService;
+use App\Services\Warehouse\SourceSubmissionService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;

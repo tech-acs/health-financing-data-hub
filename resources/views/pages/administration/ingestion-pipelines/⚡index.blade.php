@@ -2,8 +2,7 @@
 
 use App\Models\DataSource;
 use App\Models\SourceIngestionPipeline;
-use App\Services\SourceIngestionPipelineService;
-use App\Services\SourceIngestionPipelines\SourceIngestionAdapterRegistry;
+use App\Services\Warehouse\SourceIngestionPipelineService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -37,9 +36,9 @@ new class extends Component
 
     public string $retirementReason = '';
 
-    public function boot(SourceIngestionAdapterRegistry $registry): void
+    public function boot(SourceIngestionPipelineService $pipelineService): void
     {
-        $this->registry = $registry;
+        $this->pipelineService = $pipelineService;
     }
 
     public function mount(?SourceIngestionPipeline $pipeline = null): void
@@ -64,7 +63,7 @@ new class extends Component
     public function addStep(string $adapterKey): void
     {
         $this->authorize('create', SourceIngestionPipeline::class);
-        $descriptor = $this->registry->descriptors()[$adapterKey] ?? null;
+        $descriptor = $this->pipelineService->descriptors()[$adapterKey] ?? null;
         if ($descriptor === null || ! $descriptor['executable']) {
             $this->addError('steps', 'This adapter is reserved for a future pipeline release.');
 
@@ -74,7 +73,7 @@ new class extends Component
         $this->steps[] = [
             'adapter_key' => $adapterKey,
             'adapter_version' => $descriptor['version'],
-            'configuration' => $this->registry->defaultConfiguration($adapterKey),
+            'configuration' => $this->pipelineService->defaultConfiguration($adapterKey),
         ];
 
         $position = array_key_last($this->steps);
@@ -97,7 +96,7 @@ new class extends Component
         $adapterKey = $this->steps[$position]['adapter_key'];
         $this->configuringStep = $position;
         $this->configurationDraft = $this->steps[$position]['configuration'] ?? [];
-        $jsonField = collect($this->registry->configurationSchema($adapterKey))->first(fn (array $field): bool => $field['type'] === 'json');
+        $jsonField = collect($this->pipelineService->configurationSchema($adapterKey))->first(fn (array $field): bool => $field['type'] === 'json');
         $this->jsonDraft = json_encode($jsonField === null ? [] : ($this->configurationDraft[$jsonField['key']] ?? []), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) ?: '{}';
         $this->resetValidation();
         $this->dispatch('configuration-modal-opened', adapter: $adapterKey);
@@ -123,7 +122,7 @@ new class extends Component
 
         $step = $this->steps[$this->configuringStep];
         $configuration = $this->configurationDraft;
-        $schema = $this->registry->configurationSchema($step['adapter_key']);
+        $schema = $this->pipelineService->configurationSchema($step['adapter_key']);
         $jsonField = collect($schema)->first(fn (array $field): bool => $field['type'] === 'json');
         if ($jsonField !== null) {
             $decoded = json_decode($this->jsonDraft, true);
@@ -136,7 +135,7 @@ new class extends Component
         }
 
         try {
-            $this->steps[$this->configuringStep]['configuration'] = $this->registry->validateConfiguration($step['adapter_key'], $configuration);
+            $this->steps[$this->configuringStep]['configuration'] = $this->pipelineService->validateConfiguration($step['adapter_key'], $configuration);
         } catch (\Illuminate\Validation\ValidationException $exception) {
             foreach ($exception->errors() as $field => $messages) {
                 foreach ($messages as $message) {
@@ -163,7 +162,7 @@ new class extends Component
             }
         }
 
-        $defaults = $this->registry->defaultConfiguration($adapter['key'] ?? '');
+        $defaults = $this->pipelineService->defaultConfiguration($adapter['key'] ?? '');
 
         return $configuration === $defaults ? 'Defaults' : 'Configured';
     }
@@ -332,7 +331,7 @@ new class extends Component
     {
         $stageOrder = ['acquisition' => 1, 'decoding' => 2, 'transformation' => 3];
 
-        return collect($this->registry->descriptors())
+        return collect($this->pipelineService->descriptors())
             ->sortBy(fn (array $adapter): int => $stageOrder[$adapter['stage']] ?? 99)
             ->all();
     }
@@ -344,7 +343,7 @@ new class extends Component
         return $this->view();
     }
 
-    private SourceIngestionAdapterRegistry $registry;
+    private SourceIngestionPipelineService $pipelineService;
 }
 ?>
 

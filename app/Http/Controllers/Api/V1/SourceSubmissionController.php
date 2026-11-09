@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreSourceSubmissionRequest;
 use App\Http\Resources\SourceSubmissionResource;
-use App\Services\SourceSubmissionService;
+use App\Services\Warehouse\SourceSubmissionService;
 use Illuminate\Http\JsonResponse;
 
 class SourceSubmissionController extends Controller

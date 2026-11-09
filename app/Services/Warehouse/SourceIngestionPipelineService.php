@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services;
+namespace App\Services\Warehouse;
 
 use App\Enums\CurrencyBasis;
 use App\Enums\GeographyLevel;
@@ -11,6 +11,7 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceSubmission;
 use App\Models\User;
+use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\SourceIngestionAdapterRegistry;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
@@ -30,6 +31,30 @@ class SourceIngestionPipelineService
         private readonly SourceAuthorizationGrantService $grantService,
         private readonly SourceSubmissionService $submissionService,
     ) {}
+
+    /** @return array<string, array<string, mixed>> */
+    public function descriptors(): array
+    {
+        return $this->registry->descriptors();
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function configurationSchema(string $adapterKey): array
+    {
+        return $this->registry->configurationSchema($adapterKey);
+    }
+
+    /** @return array<string, mixed> */
+    public function defaultConfiguration(string $adapterKey): array
+    {
+        return $this->registry->defaultConfiguration($adapterKey);
+    }
+
+    /** @param array<string, mixed> $configuration @return array<string, mixed> */
+    public function validateConfiguration(string $adapterKey, array $configuration): array
+    {
+        return $this->registry->validateConfiguration($adapterKey, $configuration);
+    }
 
     public function nextVersionForDataSource(int $dataSourceId): string
     {

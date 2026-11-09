@@ -78,6 +78,8 @@ Route::middleware([
 
     Route::livewire('/warehouse/datasets', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');
+    Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
+    Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
     Route::livewire('/warehouse/datasets/{version}', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
     Route::get('/warehouse/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))

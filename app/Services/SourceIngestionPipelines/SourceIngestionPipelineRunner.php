@@ -10,12 +10,11 @@ class SourceIngestionPipelineRunner
 {
     public function __construct(
         private readonly SourceIngestionAdapterRegistry $registry,
-        private readonly LegacySemanticProcessingBridge $legacyProcessing,
     ) {}
 
     public function run(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
     {
-        return $this->legacyProcessing->process($pipeline, $this->collect($pipeline, $context));
+        return $this->collect($pipeline, $context);
     }
 
     public function collect(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext

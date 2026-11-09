@@ -86,6 +86,14 @@ class Sidebar extends Component
                 ], $this->visibleItem(...)),
             ],
             [
+                'label' => 'Data Processing',
+                'items' => [
+                    $this->item('Processing workflows', 'processing.workflows.index', 'processing', 'sources', [
+                        $this->child('Workflows & runs', 'processing.workflows.index', activeRoutes: ['processing.workflows.index', 'processing.runs.show']),
+                    ]),
+                ],
+            ],
+            [
                 'label' => 'Health Accounts Engine',
                 'items' => array_filter([
                     $this->item('ICHA cross-walks', 'workspace.sources.crosswalks', 'cross-walks', 'crosswalks', [

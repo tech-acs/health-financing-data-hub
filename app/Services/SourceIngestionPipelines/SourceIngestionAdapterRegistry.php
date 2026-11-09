@@ -8,7 +8,6 @@ use App\Enums\SourceIngestionAdapterStage;
 use App\Enums\SourceIngestionArtifactType;
 use App\Models\SourceIngestionPipelineStep;
 use App\Services\GeographyScopeResolver;
-use App\Services\SourceIngestionPipelines\Pipes\AggregationPipe;
 use App\Services\SourceIngestionPipelines\Pipes\ApiPullPipe;
 use App\Services\SourceIngestionPipelines\Pipes\FileParserPipe;
 use App\Services\SourceIngestionPipelines\Pipes\SftpPickupPipe;
@@ -117,7 +116,6 @@ class SourceIngestionAdapterRegistry
             SourceIngestionAdapterKey::FileParser->value => new FileParserPipe($this->payloadParser, $this->geographyResolver, $step->configuration ?? []),
             SourceIngestionAdapterKey::ApiPull->value => new ApiPullPipe($step->configuration ?? []),
             SourceIngestionAdapterKey::SftpPickup->value => new SftpPickupPipe($step->configuration ?? []),
-            SourceIngestionAdapterKey::Aggregation->value => new AggregationPipe($this->geographyResolver, $step->configuration ?? []),
             default => throw new InvalidArgumentException("The ingestion adapter [{$step->adapter_key}] is not executable."),
         };
     }

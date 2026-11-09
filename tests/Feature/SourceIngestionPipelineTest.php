@@ -412,7 +412,7 @@ test('reserved adapters cannot be activated in this release', function () {
         ->toThrow(ValidationException::class);
 });
 
-test('an aggregation step rolls descendant records up with lineage', function () {
+test('legacy aggregation configuration cannot execute semantic transformations during collection', function () {
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $national = Geography::query()->where('code', 'national')->firstOrFail();
@@ -439,11 +439,22 @@ test('an aggregation step rolls descendant records up with lineage', function ()
 
     $context = app(SourceIngestionPipelineRunner::class)->run($pipeline, $input);
 
-    expect($context->records)->toHaveCount(1)
-        ->and($context->records[0]['geography'])->toBe('region-one')
-        ->and($context->records[0]['value'])->toBe('13.00000000')
-        ->and($context->records[0]['transformation_lineage'])->toHaveCount(2)
-        ->and($context->manifest['aggregation']['input_count'])->toBe(2);
+    expect($context->records)->toHaveCount(2)
+        ->and(array_column($context->records, 'geography'))->toBe([$woredaOne->code, $woredaTwo->code])
+        ->and($context->manifest)->not->toHaveKey('aggregation');
+});
+
+test('new collection configurations cannot claim aggregation', function () {
+    $manager = User::factory()->administrator()->create();
+    $grant = pipelineGrant($manager);
+
+    expect(fn () => app(SourceIngestionPipelineService::class)->create($manager, [
+        'data_source_id' => $grant->data_source_id, 'name' => 'Semantic collection', 'version' => 'v2',
+        'steps' => [
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+            ['adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'national']],
+        ],
+    ]))->toThrow(ValidationException::class);
 });
 
 test('aggregation configuration must declare a valid target level', function () {
@@ -474,14 +485,11 @@ test('pipeline administration is available in the system area', function () {
         ->assertSee('Decoding')
         ->assertSee('Preserved Payload')
         ->assertSee('Source Records')
-        ->assertSee('Transformation')
-        ->assertSee('Source Records')
         ->assertSee('SFTP / file pickup')
         ->assertSee('bg-blue-50 text-info')
         ->assertSee('bg-primary-soft text-primary-strong')
-        ->assertSee('bg-amber-50 text-warning')
         ->assertSee('deployment-managed HTTP connection')
-        ->assertSee('transformation lineage')
+        ->assertDontSee('Roll records up to this geography level')
         ->assertSee('readonly')
         ->assertSee('Generated automatically per source system')
         ->assertSee('wire:model.change.live="dataSourceId"', false);
@@ -548,8 +556,9 @@ test('the pipeline builder creates a draft from Livewire', function () {
         ->set('view', 'create')
         ->call('addStep', 'file_parser')
         ->call('addStep', 'aggregation')
-        ->call('configureStep', 1)
-        ->assertSee('Target geography level')
+        ->assertHasErrors('steps')
+        ->assertSet('steps', [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['CSV', 'JSON', 'XLSX'], 'header_row' => 1, 'field_mapping' => []]]])
+        ->call('configureStep', 0)
         ->set('dataSourceId', $grant->data_source_id)
         ->assertSet('version', 'v1')
         ->set('name', 'IFMIS file pipeline')
@@ -560,7 +569,7 @@ test('the pipeline builder creates a draft from Livewire', function () {
         ->assertRedirect(route('administration.ingestion-pipelines', ['created' => '1']));
 
     expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->firstOrFail()->version)->toBe('v1');
-    expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->firstOrFail()->steps()->where('adapter_key', 'aggregation')->firstOrFail()->configuration)->toMatchArray(['target_level' => 'national']);
+    expect(SourceIngestionPipeline::query()->where('data_source_id', $grant->data_source_id)->firstOrFail()->steps()->where('adapter_key', 'aggregation')->exists())->toBeFalse();
 });
 
 test('pipeline version generation increments independently for each source system', function () {

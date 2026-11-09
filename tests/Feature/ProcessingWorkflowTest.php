@@ -1,0 +1,137 @@
+<?php
+
+use App\Models\ProcessingRun;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\User;
+use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+test('a manager configures a budget workflow and an authorized contributor explicitly processes pinned full inputs', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $contributor = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($contributor);
+    $rows = "department,amount\n".implode('', array_fill(0, 11, "Clinic,2\n"))."Hospital,5\n";
+    $version = app(WarehouseCollectionService::class)->collect($contributor, [
+        'grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national',
+    ], UploadedFile::fake()->createWithContent('budget.csv', $rows));
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, [
+        'name' => 'Budget totals',
+        'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
+        'outputs' => ['totals'],
+    ]);
+
+    expect($processing->runs($contributor))->toBeEmpty()->and(ProcessingRun::count())->toBe(0);
+    $run = $processing->execute($contributor, $workflow, [], ['period' => '2024']);
+
+    expect($run->findings)->toBe([])
+        ->and($run->status)->toBe('SUCCEEDED')
+        ->and($run->inputs['budget']['version_id'])->toBe($version->id)
+        ->and($run->inputs['budget']['checksum'])->toBe($version->checksum)
+        ->and($run->results['totals'])->toBe([
+            ['department' => 'Clinic', 'amount' => '22', 'lineage' => array_map(fn (int $row): array => ['version_id' => $version->id, 'row' => $row], range(1, 11))],
+            ['department' => 'Hospital', 'amount' => '5', 'lineage' => [['version_id' => $version->id, 'row' => 12]]],
+        ])
+        ->and($run->processor_versions['aggregate'])->toBe('1.0.0')
+        ->and($run->parameters['period'])->toBe('2024')
+        ->and($processing->viewRun($contributor, $run)->id)->toBe($run->id);
+    expect(fn () => $run->update(['results' => []]))->toThrow(LogicException::class);
+});
+
+test('configuration and execution enforce manager and source access independently', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $processing = app(ProcessingWorkflowService::class);
+    $definition = ['name' => 'Budget totals', 'inputs' => [['name' => 'budget']], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals']];
+
+    expect(fn () => $processing->configure($user, $definition))->toThrow(AuthorizationException::class);
+    $workflow = $processing->configure($manager, $definition);
+    expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
+    expect(fn () => $processing->execute($user, $workflow, [], ['invalid' => []]))->toThrow(ValidationException::class);
+});
+
+test('multiple exact inputs are pinned, failed runs retain findings and revoked access prevents inspection', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $collect = fn (string $coverage, string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => $coverage, 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', $csv));
+    $march = $collect('March', "department,amount\nClinic,10");
+    $april = $collect('April', "department,amount\nClinic,7");
+    $workflow = app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Monthly budgets', 'inputs' => [['name' => 'march', 'default_version_id' => $march->id], ['name' => 'april', 'default_version_id' => $april->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'march', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals'],
+            ['type' => 'aggregate', 'input' => 'april', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'april_totals']],
+        'outputs' => ['totals'],
+    ]);
+    $service = app(ProcessingWorkflowService::class);
+    $success = $service->execute($user, $workflow, []);
+    expect($success->inputs)->toHaveKeys(['march', 'april'])
+        ->and($success->results['april_totals'][0]['amount'])->toBe('7')
+        ->and($success->configuration['outputs'])->toBe(['totals']);
+    expect(fn () => $service->viewRun(User::factory()->create(), $success))->toThrow(HttpException::class);
+
+    $bad = $collect('May', "department,amount\nClinic,not-a-number");
+    $failed = $service->execute($user, $workflow, ['march' => $bad->id]);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('non-numeric')
+        ->and($service->viewRun($user, $success)->results['totals'][0]['amount'])->toBe('10');
+    $messy = $collect('June', "department,amount\nClinic,3\nHospital");
+    $structuralFailure = $service->execute($user, $workflow, ['march' => $messy->id]);
+    expect($structuralFailure->status)->toBe('FAILED')
+        ->and($structuralFailure->inputs['march']['version_id'])->toBe($messy->id)
+        ->and($structuralFailure->findings['inputs'][0])->toContain('Only ready');
+    $grant->update(['operations' => ['staging', 'access']]);
+    expect(fn () => $service->execute($user, $workflow, []))->toThrow(AuthorizationException::class);
+    $grant->update(['operations' => ['staging', 'access', 'transformation']]);
+    $grant->update(['status' => 'REVOKED']);
+    expect(fn () => $service->execute($user, $workflow, []))->toThrow(HttpException::class);
+    expect(fn () => $service->viewRun($user, $success))->toThrow(HttpException::class);
+    expect(ProcessingRun::count())->toBe(3);
+});
+
+test('ordinary users see execution but cannot configure through Livewire or inspect another user run', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $workflow = app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Budget totals', 'inputs' => [['name' => 'budget']],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'],
+    ]);
+    $this->actingAs($user)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configuration is manager-only')->assertSee('Run processing');
+    Livewire::actingAs($user)->test('pages::processing.workflows.index')->set('name', 'Forbidden')->call('configure')->assertForbidden();
+    $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a budget workflow');
+    $this->actingAs($other)->get(route('processing.runs.show', 999999))->assertNotFound();
+});
+
+test('manager configuration and ordinary execution work from their respective screens', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,3\nClinic,4"));
+
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('name', 'Clinic budget')->set('defaultVersionId', $version->id)
+        ->call('configure')->assertHasNoErrors()->assertSee('Workflow version saved');
+    $workflow = app(ProcessingWorkflowService::class)->workflows($user)->firstOrFail();
+    Livewire::actingAs($user)->test('pages::processing.workflows.index')
+        ->set('workflowId', $workflow->id)->call('execute')
+        ->assertHasNoErrors()->assertSee('Processing completed')->assertSee('Selected output')
+        ->assertSee('7');
+    $run = app(ProcessingWorkflowService::class)->runs($user)->firstOrFail();
+    $this->actingAs($user)->get(route('processing.runs.show', $run->id))->assertSuccessful()->assertSee('Clinic budget');
+});

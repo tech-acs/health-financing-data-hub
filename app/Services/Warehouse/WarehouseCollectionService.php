@@ -117,7 +117,9 @@ class WarehouseCollectionService
                     'checksum' => hash('sha256', $context->payload),
                     'preview' => $preview,
                     'findings' => $findings,
-                    'pipeline_manifest' => [...$context->manifest, 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version],
+                    'pipeline_manifest' => [...$context->manifest, 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
+                        'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
+                    'authorized_scope' => ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']],
                 ]);
             });
         } catch (Throwable $exception) {
@@ -185,8 +187,50 @@ class WarehouseCollectionService
         return Storage::disk(config('filesystems.default'))->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
 
+    /** @return array<int, array<string, mixed>> */
+    public function processingRecords(User $actor, WarehouseDatasetVersion $version): array
+    {
+        $this->authorizeProcessing($actor, $version);
+        if ($version->status !== 'READY') {
+            throw ValidationException::withMessages(['inputs' => 'Only ready Warehouse versions can be processed.']);
+        }
+        $payload = Storage::disk(config('filesystems.default'))->get($version->file_path);
+        if (hash('sha256', $payload) !== $version->checksum) {
+            throw ValidationException::withMessages(['inputs' => 'The preserved input checksum does not match its recorded version.']);
+        }
+        $configuration = $version->getAttribute('pipeline_manifest')['parser_configuration'] ?? [];
+        try {
+            [$records, $findings] = $this->preview($payload, $version->format, $configuration, null);
+        } catch (Throwable) {
+            throw ValidationException::withMessages(['inputs' => 'The preserved input could not be decoded.']);
+        }
+        if ($findings !== [] || count($records) > 10000) {
+            throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit.']);
+        }
+
+        return $records;
+    }
+
+    public function authorizeProcessing(User $actor, WarehouseDatasetVersion $version): void
+    {
+        $this->view($actor, $version);
+        $scope = $version->authorized_scope;
+        if (! is_array($scope) || ! isset($scope['concept'], $scope['period'], $scope['geography'])) {
+            throw ValidationException::withMessages(['inputs' => 'The collected version has no recorded authorization scope. Recollect it before processing.']);
+        }
+        $this->grants->authorizeForTransformation($actor, [
+            'grant_id' => $version->source_authorization_grant_id,
+            'concept' => $scope['concept'], 'period' => $scope['period'], 'geography' => $scope['geography'],
+        ]);
+    }
+
+    public function processingVersion(User $actor, int $versionId): WarehouseDatasetVersion
+    {
+        return $this->view($actor, WarehouseDatasetVersion::findOrFail($versionId));
+    }
+
     /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>} */
-    private function preview(string $payload, string $format, array $configuration): array
+    private function preview(string $payload, string $format, array $configuration, ?int $limit = 10): array
     {
         if ($format === 'JSON') {
             $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
@@ -223,7 +267,7 @@ class WarehouseCollectionService
 
                         continue;
                     }
-                    if (count($records) < 10) {
+                    if ($limit === null || count($records) < $limit) {
                         $records[] = array_combine($headers, $values);
                     }
                 }
@@ -255,7 +299,7 @@ class WarehouseCollectionService
                     } elseif (array_keys($row) !== $headers) {
                         $findings[] = 'Row '.($index + 2).' has different columns from the first row.';
                     }
-                    if (count($records) < 10) {
+                    if ($limit === null || count($records) < $limit) {
                         $records[] = $row;
                     }
                 }
@@ -282,7 +326,7 @@ class WarehouseCollectionService
         }
 
         $mapping = $configuration['field_mapping'] ?? [];
-        $preview = array_slice(array_values(array_filter($records, 'is_array')), 0, 10);
+        $preview = array_slice(array_values(array_filter($records, 'is_array')), 0, $limit);
         if (is_array($mapping)) {
             $preview = array_map(function (array $record) use ($mapping): array {
                 foreach ($mapping as $target => $source) {

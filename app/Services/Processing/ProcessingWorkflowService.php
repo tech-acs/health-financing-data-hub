@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Services\Processing;
+
+use App\Models\ProcessingRun;
+use App\Models\ProcessingWorkflow;
+use App\Models\User;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Brick\Math\BigDecimal;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+class ProcessingWorkflowService
+{
+    public function __construct(private readonly WarehouseCollectionService $warehouse) {}
+
+    /** @param array<string, mixed> $definition */
+    public function configure(User $actor, array $definition): ProcessingWorkflow
+    {
+        $this->authorizeManager($actor);
+        $data = Validator::make($definition, [
+            'name' => ['required', 'string', 'max:255'],
+            'inputs' => ['required', 'array', 'min:1', 'max:5'],
+            'inputs.*.name' => ['required', 'alpha_dash', 'max:50'],
+            'inputs.*.default_version_id' => ['nullable', 'integer'],
+            'steps' => ['required', 'array', 'min:1', 'max:10'],
+            'steps.*.type' => ['required', Rule::in(['aggregate'])],
+            'steps.*.input' => ['required', 'string'],
+            'steps.*.output' => ['required', 'alpha_dash', 'max:50'],
+            'steps.*.group_by' => ['required', 'array', 'min:1', 'max:5'],
+            'steps.*.group_by.*' => ['required', 'string', 'max:100'],
+            'steps.*.value_field' => ['required', 'string', 'max:100'],
+            'outputs' => ['required', 'array', 'min:1'],
+            'outputs.*' => ['required', 'string', 'distinct'],
+        ])->validate();
+        $available = [];
+        foreach ($data['inputs'] as $input) {
+            if (isset($available[$input['name']])) {
+                throw ValidationException::withMessages(['inputs' => 'Input names must be unique.']);
+            }
+            $available[$input['name']] = true;
+            if (isset($input['default_version_id'])) {
+                $this->warehouse->processingVersion($actor, $input['default_version_id']);
+            }
+        }
+        foreach ($data['steps'] as $step) {
+            if (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true)) {
+                throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
+            }
+            if (! isset($available[$step['input']]) || isset($available[$step['output']])) {
+                throw ValidationException::withMessages(['steps' => 'Each step needs an available input and a new output name.']);
+            }
+            $available[$step['output']] = true;
+        }
+        foreach ($data['outputs'] as $output) {
+            if (! in_array($output, array_column($data['steps'], 'output'), true)) {
+                throw ValidationException::withMessages(['outputs' => 'Selected outputs must be produced by a step.']);
+            }
+        }
+
+        return DB::transaction(function () use ($actor, $data): ProcessingWorkflow {
+            $previous = ProcessingWorkflow::query()->where('name', $data['name'])->lockForUpdate()->max('version');
+
+            return ProcessingWorkflow::create([...$data, 'version' => ($previous ?? 0) + 1,
+                'country_code' => $actor->country_code, 'created_by_user_id' => $actor->id]);
+        });
+    }
+
+    /** @param array<string, mixed> $bindings @param array<string, mixed> $parameters */
+    public function execute(User $actor, ProcessingWorkflow $workflow, array $bindings, array $parameters = []): ProcessingRun
+    {
+        $this->authorizeUser($actor);
+        abort_unless($workflow->country_code === $actor->country_code, 403);
+        $bindingRules = [];
+        foreach ($workflow->inputs as $input) {
+            $bindingRules[$input['name']] = ['sometimes', 'integer'];
+        }
+        $bindings = Validator::make($bindings, $bindingRules)->validate();
+        foreach ($parameters as $key => $value) {
+            if (! is_string($key) || ! is_scalar($value) || mb_strlen($key) > 100) {
+                throw ValidationException::withMessages(['parameters' => 'Parameters must be named scalar values.']);
+            }
+        }
+        $pinned = [];
+        $records = [];
+        $versions = [];
+        foreach ($workflow->inputs as $input) {
+            $versionId = $bindings[$input['name']] ?? $input['default_version_id'] ?? null;
+            if ($versionId === null) {
+                throw ValidationException::withMessages(['inputs' => 'Bind a Warehouse version to '.$input['name'].' before execution.']);
+            }
+            $version = $this->warehouse->processingVersion($actor, $versionId);
+            $this->warehouse->authorizeProcessing($actor, $version);
+            $versions[$input['name']] = $version;
+            $pinned[$input['name']] = ['version_id' => $version->id, 'checksum' => $version->checksum];
+        }
+        $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
+            'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs']),
+            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0'], 'results' => [], 'findings' => []]);
+        try {
+            foreach ($versions as $name => $version) {
+                $sourceRows = $this->warehouse->processingRecords($actor, $version);
+                $records[$name] = array_map(fn (array $row, int $index): array => [...$row,
+                    'lineage' => [['version_id' => $version->id, 'row' => $index + 1]]], $sourceRows, array_keys($sourceRows));
+            }
+            $run->update(['results' => $records]);
+            foreach ($workflow->steps as $step) {
+                $records[$step['output']] = $this->aggregate($records[$step['input']], $step);
+                $run->update(['results' => $records]);
+            }
+            $run->update(['status' => 'SUCCEEDED']);
+        } catch (ValidationException $exception) {
+            $run->update(['status' => 'FAILED', 'findings' => $exception->errors()]);
+        } catch (Throwable $exception) {
+            $run->update(['status' => 'FAILED', 'findings' => ['processing' => ['Processing could not finish. Check the configured fields and input data.']]]);
+            report($exception);
+        }
+
+        return $run->refresh();
+    }
+
+    /** @return Collection<int, ProcessingWorkflow> */
+    public function workflows(User $actor): Collection
+    {
+        $this->authorizeUser($actor);
+
+        return ProcessingWorkflow::query()->latest('id')->get();
+    }
+
+    /** @return Collection<int, ProcessingRun> */
+    public function runs(User $actor): Collection
+    {
+        $this->authorizeUser($actor);
+
+        return ProcessingRun::query()->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
+    }
+
+    public function viewRun(User $actor, ProcessingRun $run): ProcessingRun
+    {
+        $this->authorizeUser($actor);
+        abort_unless($run->country_code === $actor->country_code && ($run->executed_by_user_id === $actor->id || $this->isManager($actor)), 403);
+        foreach ($run->inputs as $input) {
+            $this->warehouse->processingVersion($actor, $input['version_id']);
+        }
+
+        return $run;
+    }
+
+    /** @param array<int, array<string, mixed>> $rows @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    private function aggregate(array $rows, array $step): array
+    {
+        $groups = [];
+        foreach ($rows as $index => $row) {
+            foreach ([...$step['group_by'], $step['value_field']] as $field) {
+                if (! array_key_exists($field, $row) || ! is_scalar($row[$field])) {
+                    throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' is missing the configured field '.$field.'.']);
+                }
+            }
+            $key = json_encode(array_map(fn (string $field): mixed => $row[$field], $step['group_by']), JSON_THROW_ON_ERROR);
+            if (! isset($groups[$key])) {
+                $groups[$key] = ['value' => BigDecimal::zero(), 'fields' => array_intersect_key($row, array_flip($step['group_by'])), 'lineage' => []];
+            }
+            try {
+                $groups[$key]['value'] = $groups[$key]['value']->plus(BigDecimal::of((string) $row[$step['value_field']]));
+            } catch (Throwable) {
+                throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' has a non-numeric '.$step['value_field'].'.']);
+            }
+            $groups[$key]['lineage'] = [...$groups[$key]['lineage'], ...$row['lineage']];
+        }
+        ksort($groups);
+
+        return array_values(array_map(function (array $group) use ($step): array {
+            $value = (string) $group['value'];
+
+            return [...$group['fields'], $step['value_field'] => str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value, 'lineage' => $group['lineage']];
+        }, $groups));
+    }
+
+    private function authorizeUser(User $actor): void
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+    }
+
+    private function authorizeManager(User $actor): void
+    {
+        $this->authorizeUser($actor);
+        Gate::forUser($actor)->authorize('manage:ingestion-pipelines');
+        abort_unless($actor->hasRole('administrator'), 403);
+    }
+
+    private function isManager(User $actor): bool
+    {
+        return $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines');
+    }
+}

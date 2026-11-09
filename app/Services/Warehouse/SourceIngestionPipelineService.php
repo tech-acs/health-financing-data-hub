@@ -82,6 +82,9 @@ class SourceIngestionPipelineService
     {
         Gate::forUser($administrator)->authorize('create', SourceIngestionPipeline::class);
         $validated = $this->validateAttributes($attributes);
+        if (collect($validated['steps'])->contains('adapter_key', 'aggregation')) {
+            throw ValidationException::withMessages(['steps' => 'Aggregation belongs in Data Processing. Collection pipelines may only acquire and parse source data.']);
+        }
         $validated['steps'] = collect($validated['steps'])->map(function (array $step): array {
             $step['configuration'] = $this->registry->validateConfiguration($step['adapter_key'], $step['configuration'] ?? []);
 

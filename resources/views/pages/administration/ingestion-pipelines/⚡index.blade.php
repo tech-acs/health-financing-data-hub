@@ -64,8 +64,8 @@ new class extends Component
     {
         $this->authorize('create', SourceIngestionPipeline::class);
         $descriptor = $this->pipelineService->descriptors()[$adapterKey] ?? null;
-        if ($descriptor === null || ! $descriptor['executable']) {
-            $this->addError('steps', 'This adapter is reserved for a future pipeline release.');
+        if ($adapterKey === 'aggregation' || $descriptor === null || ! $descriptor['executable']) {
+            $this->addError('steps', 'This step is not available for collection. Configure aggregation in Data Processing.');
 
             return;
         }
@@ -332,6 +332,7 @@ new class extends Component
         $stageOrder = ['acquisition' => 1, 'decoding' => 2, 'transformation' => 3];
 
         return collect($this->pipelineService->descriptors())
+            ->except('aggregation')
             ->sortBy(fn (array $adapter): int => $stageOrder[$adapter['stage']] ?? 99)
             ->all();
     }

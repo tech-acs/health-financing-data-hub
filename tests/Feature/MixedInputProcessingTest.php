@@ -78,6 +78,8 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     $relationship = $exchange->relate($manager, $reference, 'organization_id', $reference, 'organization_id', 'Same source identifier');
     expect($exchange->relationships($manager, $reference)->first()->id)->toBe($relationship->id)
         ->and(ProcessingRun::count())->toBe(1);
+    expect(fn () => $relationship->update(['description' => 'Changed after creation']))->toThrow(LogicException::class);
+    expect(fn () => $relationship->delete())->toThrow(LogicException::class);
     $run = $processing->execute($steward, $workflow, []);
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->inputs['budget']['version_id'])->toBe($budget->id)
@@ -163,6 +165,12 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
     expect($processing->resolveInputs($user, $unconstrained)['reference']['status'])->toBe('incompatible');
     expect(fn () => $processing->execute($user, $unconstrained, []))->toThrow(ValidationException::class);
+    $lateField = ExchangeDataset::create(['country_code' => $manager->country_code, 'processing_run_id' => $preparedRun->id, 'output_name' => 'late_field',
+        'records' => [['data' => ['organization_id' => '001', 'amount' => '7'], 'lineage' => []], ['data' => ['organization_id' => '002', 'amount' => '3', 'organization_name' => 'Already present'], 'lineage' => []]],
+        'metadata' => ['name' => 'Late field', 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Amount']], 'access_conditions' => []]]);
+    $collision = $processing->configure($manager, ['name' => 'Late alias collision', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $lateField->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
+        'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
+    expect($processing->resolveInputs($user, $collision)['budget']['status'])->toBe('incompatible');
     expect($processing->resolveInputs($user, $workflow, ['reference' => $compatible->id])['reference']['status'])->toBe('available');
     $badFields = $processing->configure($manager, ['name' => 'Wrong join field', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $compatible->id]],
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'organization_id', 'right_field' => 'missing_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]);
@@ -191,5 +199,5 @@ test('missing, incompatible and unauthorized bindings prevent a run before join 
         ->and($failedRun->results)->toHaveKey('mapped');
     expect(fn () => $processing->configure($manager, ['name' => 'No join source', 'inputs' => [['name' => 'budget']],
         'steps' => [['type' => 'join', 'input' => 'budget', 'left_field' => 'organization_id', 'right_field' => 'organization_id', 'select' => [['field' => 'name', 'as' => 'organization_name']], 'output' => 'joined']], 'outputs' => ['joined']]))->toThrow(ValidationException::class);
-    expect(ExchangeDataset::count())->toBe(4);
+    expect(ExchangeDataset::count())->toBe(5);
 });

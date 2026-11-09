@@ -319,7 +319,7 @@ class ProcessingWorkflowService
                 $directRows[$name] = $input['source'] === 'warehouse'
                     ? array_column($this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])), 'record')
                     : array_column($this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']), 'data');
-                $fields[$name] = array_keys($directRows[$name][0] ?? []);
+                $fields[$name] = array_values(array_unique(array_merge(...array_map('array_keys', $directRows[$name]))));
             } catch (AuthorizationException|HttpException) {
                 $resolved[$name]['status'] = 'restricted';
                 $resolved[$name]['message'] = 'Input access changed during inspection.';

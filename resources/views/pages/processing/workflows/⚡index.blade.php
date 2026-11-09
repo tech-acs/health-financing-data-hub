@@ -3,6 +3,7 @@
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Processing\ProcessingMappingService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -23,16 +24,22 @@ new class extends Component
     public string $secondValueField = 'amount';
     public string $selectedOutputs = 'totals';
     public string $exchangeContract = '';
+    public string $mappingName = '';
+    public string $mappingFields = '';
+    public ?int $mappingId = null;
+    public bool $useMapping = false;
     public ?int $workflowId = null;
     public array $bindings = [];
     public ?int $runId = null;
     public ?string $message = null;
 
     private ProcessingWorkflowService $processing;
+    private ProcessingMappingService $mappings;
 
-    public function boot(ProcessingWorkflowService $processing): void
+    public function boot(ProcessingWorkflowService $processing, ProcessingMappingService $mappings): void
     {
         $this->processing = $processing;
+        $this->mappings = $mappings;
     }
 
     public function mount(?int $run = null): void
@@ -53,6 +60,24 @@ new class extends Component
     }
 
     #[Computed]
+    public function mappingVersions()
+    {
+        return $this->mappings->mappings(auth()->user());
+    }
+
+    public function saveMapping(): void
+    {
+        $fields = json_decode($this->mappingFields, true);
+        if (! is_array($fields)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['mappingFields' => 'Enter a JSON list of mapped fields.']);
+        }
+        $mapping = $this->mappings->configure(auth()->user(), ['name' => $this->mappingName, 'fields' => $fields]);
+        $this->mappingId = $mapping->id;
+        $this->message = 'Mapping version saved. Existing workflows and runs remain unchanged.';
+        unset($this->mappingVersions);
+    }
+
+    #[Computed]
     public function selectedRun(): ?ProcessingRun
     {
         return $this->runId === null ? null : $this->processing->viewRun(auth()->user(), ProcessingRun::findOrFail($this->runId));
@@ -66,14 +91,17 @@ new class extends Component
         }
         $steps = [['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
             'target_level' => $this->targetLevel ?: null]];
-        if ($this->combineInputs) {
+        if ($this->useMapping) {
+            $steps = [['type' => 'map', 'input' => $this->inputName, 'output' => $this->outputName, 'mapping_id' => $this->mappingId]];
+        }
+        if ($this->combineInputs && ! $this->useMapping) {
             $steps = [
                 ['type' => 'union', 'input' => $this->inputName, 'with' => $this->secondInputName, 'output' => 'combined_inputs'],
                 ['type' => 'aggregate', 'input' => 'combined_inputs', 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
                     'target_level' => $this->targetLevel ?: null],
             ];
         }
-        if (filled($this->secondOutputName)) {
+        if (filled($this->secondOutputName) && ! $this->useMapping) {
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
                 'group_by' => array_map('trim', explode(',', $this->secondGroupBy)), 'value_field' => $this->secondValueField, 'output' => $this->secondOutputName];
         }
@@ -120,7 +148,16 @@ new class extends Component
     @if ($errors->any())<x-ui.alert variant="danger" title="Action needs attention"><ul class="list-disc pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></x-ui.alert>@endif
 
     @if (auth()->user()->hasPermissionTo('manage:ingestion-pipelines'))
-        <x-ui.panel title="Configure a budget workflow" description="Create a new immutable version. Name a Warehouse input, bind its default version and select the aggregated output.">
+        <x-ui.panel title="Versioned field mappings" description="Map source columns to dataset fields, with optional value replacements. Existing versions and runs remain unchanged.">
+            <form wire:submit="saveMapping" class="grid gap-4 sm:grid-cols-2">
+                <x-ui.input id="mapping-name" label="Mapping name" wire:model="mappingName" required />
+                <div class="sm:col-span-2"><x-ui.textarea id="mapping-fields" label="Field rules (JSON list)" wire:model="mappingFields" required hint='Example: [{"source":"Org ID","target":"organization_id","required":true},{"source":"Kind","target":"category","required":true,"replacements":{"HC":"Health centre"}}]' /></div>
+                <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveMapping"><span wire:loading.remove wire:target="saveMapping">Save mapping version</span><span wire:loading wire:target="saveMapping">Saving...</span></x-ui.button></div>
+            </form>
+            @if ($this->mappingVersions->isEmpty())<x-ui.empty-state title="No mappings yet" description="Save a field mapping to use it in a workflow." icon="sources" />
+            @else <ul class="mt-4 space-y-2 text-sm text-muted">@foreach ($this->mappingVersions as $mapping)<li wire:key="mapping-{{ $mapping->id }}">{{ $mapping->name }} · v{{ $mapping->version }} · #{{ $mapping->id }}</li>@endforeach</ul>@endif
+        </x-ui.panel>
+        <x-ui.panel title="Configure a processing workflow" description="Create a new immutable version. Choose aggregation or a reusable mapping; select the output for Exchange admission.">
             <form wire:submit="configure" class="grid gap-4 sm:grid-cols-2">
                 <x-ui.input id="processing-name" label="Workflow name" wire:model="name" required />
                 <x-ui.input id="processing-input" label="Input requirement name" wire:model="inputName" required />
@@ -128,6 +165,10 @@ new class extends Component
                 <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
                 <x-ui.checkbox id="processing-combine" label="Combine compatible input rows before aggregating" wire:model="combineInputs" hint="Requires a second named input. Both datasets must have the same fields." />
+                <x-ui.checkbox id="processing-use-mapping" label="Use a versioned mapping instead of aggregation" wire:model.live="useMapping" />
+                @if ($useMapping)
+                    <x-ui.select id="processing-mapping" label="Mapping version" wire:model="mappingId" required><option value="">Select a mapping</option>@foreach ($this->mappingVersions as $mapping)<option value="{{ $mapping->id }}">{{ $mapping->name }} · v{{ $mapping->version }}</option>@endforeach</x-ui.select>
+                @else
                 <x-ui.input id="processing-group" label="Group by fields (comma-separated)" wire:model="groupBy" required />
                 <x-ui.input id="processing-value" label="Numeric value field" wire:model="valueField" required />
                 <x-ui.select id="processing-target" label="Geographic rollup (optional)" wire:model="targetLevel" hint="Include geography among the group fields to roll up to an ancestor level."><option value="">None</option>@foreach (\App\Enums\GeographyLevel::cases() as $level)<option value="{{ $level->value }}">{{ str($level->value)->lower()->headline() }}</option>@endforeach</x-ui.select>
@@ -135,6 +176,7 @@ new class extends Component
                 <x-ui.input id="processing-second-output" label="Second step output name (optional)" wire:model="secondOutputName" hint="If a second input is named, aggregate it; otherwise aggregate the first step's output." />
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
+                @endif
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Key each contract by its selected output name. Declare name, coverage, requires_review and fields with name, type, meaning and optional unit. Example: {"totals":{"name":"Budget totals","coverage":"2024","requires_review":false,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>
@@ -172,6 +214,9 @@ new class extends Component
                 <p class="mt-2 break-all text-xs text-muted">{{ $name }}: Warehouse version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>
             @endforeach
             <p class="mt-2 text-xs text-muted">Processor versions: {{ json_encode($run->processor_versions) }} · Parameters: {{ json_encode($run->parameters) }}</p>
+            @foreach ($run->configuration['steps'] as $step)
+                @if ($step['type'] === 'map')<p class="mt-2 break-words text-xs text-muted">Mapping: {{ $step['mapping']['name'] }} · v{{ $step['mapping']['version'] }} · #{{ $step['mapping']['id'] }} · Rules: {{ json_encode($step['mapping']['fields']) }}</p>@endif
+            @endforeach
             @if ($run->status === 'SUCCEEDED' && auth()->user()->can('view:exchange-datasets'))<x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Browse Data Exchange</x-ui.button>@endif
             @foreach ($run->findings as $field => $messages)
                 <x-ui.alert variant="danger" :title="str($field)->headline()">{{ implode(' ', $messages) }}</x-ui.alert>

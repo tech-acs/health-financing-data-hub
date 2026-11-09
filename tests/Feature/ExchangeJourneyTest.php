@@ -3,6 +3,7 @@
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\ProcessingMappingService;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Http\UploadedFile;
@@ -55,6 +56,85 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $this->actingAs($analyst)->get(route('exchange.datasets.export', $dataset))->assertForbidden();
     $grant->update(['status' => 'REVOKED']);
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $dataset))->assertForbidden();
+});
+
+test('an organization register and a budget extract share the lifecycle but keep independent contracts and reusable mapping history', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $steward = User::factory()->create();
+    $analyst = User::factory()->create();
+    $analyst->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations', 'budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach([$steward->id, $analyst->id]);
+    $warehouse = app(WarehouseCollectionService::class);
+    $organizations = $warehouse->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organization register', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Kind,Title\n001,HC,North Clinic\n002,HC,South Clinic"));
+    $correction = $warehouse->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organization register', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Kind,Title\n001,HC,North Clinic updated"));
+    $budget = $warehouse->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,7"));
+    expect($correction->warehouse_dataset_edition_id)->toBe($organizations->warehouse_dataset_edition_id)
+        ->and($correction->version_number)->toBe(2)
+        ->and($budget->warehouse_dataset_edition_id)->not->toBe($organizations->warehouse_dataset_edition_id);
+
+    $mappings = app(ProcessingMappingService::class);
+    $fields = [
+        ['source' => 'Org ID', 'target' => 'organization_id', 'required' => true],
+        ['source' => 'Kind', 'target' => 'category', 'required' => true, 'replacements' => ['HC' => 'Health centre']],
+        ['source' => 'Title', 'target' => 'name', 'required' => true],
+    ];
+    $first = $mappings->configure($manager, ['name' => 'Organization fields', 'fields' => $fields]);
+    $processing = app(ProcessingWorkflowService::class);
+    $exchange = app(ExchangeDatasetService::class);
+    $contract = ['name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false, 'fields' => [
+        ['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'],
+        ['name' => 'category', 'type' => 'string', 'meaning' => 'Organization category'],
+        ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title'],
+    ]];
+    $definition = ['name' => 'Prepare organizations', 'inputs' => [['name' => 'register', 'default_version_id' => $organizations->id]], 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $first->id, 'output' => 'organizations']], 'outputs' => ['organizations'], 'exchange' => ['organizations' => $contract]];
+    $workflow = $processing->configure($manager, $definition);
+    $run = $processing->execute($steward, $workflow, []);
+    $organizationDataset = $exchange->catalogue($analyst)->sole();
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($exchange->preview($analyst, $organizationDataset)[0]['data'])->toBe(['organization_id' => '001', 'category' => 'Health centre', 'name' => 'North Clinic'])
+        ->and($organizationDataset->metadata['provenance']['mappings'][0]['version'])->toBe(1)
+        ->and($run->configuration['steps'][0]['mapping']['version'])->toBe(1);
+    ob_start();
+    $exchange->export($analyst, $organizationDataset)->sendContent();
+    expect(ob_get_clean())->toContain('organization_id,category,name')->toContain('001,"Health centre","North Clinic"');
+
+    $second = $mappings->configure($manager, ['name' => 'Organization fields', 'fields' => [...array_slice($fields, 0, 1), [...$fields[1], 'replacements' => ['HC' => 'Clinic']], $fields[2]]]);
+    $secondWorkflow = $processing->configure($manager, [...$definition, 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $second->id, 'output' => 'organizations']]]);
+    $secondRun = $processing->execute($steward, $secondWorkflow, []);
+    expect($second->version)->toBe(2)
+        ->and($secondRun->status)->toBe('SUCCEEDED')
+        ->and($run->fresh()->results['organizations'][0]['data']['category'])->toBe('Health centre')
+        ->and($secondRun->results['organizations'][0]['data']['category'])->toBe('Clinic')
+        ->and($run->inputs)->toBe($secondRun->inputs)
+        ->and($secondRun->configuration['steps'][0]['mapping']['version'])->toBe(2);
+
+    $budgetWorkflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['name' => 'Budget', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount']]]]]);
+    expect($processing->execute($steward, $budgetWorkflow, [])->status)->toBe('SUCCEEDED')
+        ->and($exchange->catalogue($analyst))->toHaveCount(3);
+    $this->actingAs($analyst)->get(route('exchange.datasets.show', $organizationDataset))->assertSuccessful()->assertSee('Organizations');
+    $this->actingAs($analyst)->get(route('exchange.datasets.export', $organizationDataset))->assertSuccessful();
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Organization fields')->assertSee('Health centre');
+    expect(fn () => $mappings->configure($steward, ['name' => 'Unauthorized', 'fields' => $fields]))->toThrow(HttpException::class);
+    $analyst->update(['country_code' => 'KEN']);
+    $this->actingAs($analyst)->get(route('exchange.datasets.show', $organizationDataset))->assertForbidden();
+});
+
+test('a register mapping reports a missing required source without changing unrelated admitted datasets', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $steward = User::factory()->create();
+    $analyst = User::factory()->create();
+    $analyst->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$steward->id, $analyst->id]);
+    $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organizations', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Title\n001,North Clinic"));
+    $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Register', 'fields' => [['source' => 'Kind', 'target' => 'category', 'required' => true]]]);
+    $workflow = app(ProcessingWorkflowService::class)->configure($manager, ['name' => 'Register', 'inputs' => [['name' => 'register', 'default_version_id' => $version->id]], 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'outputs' => ['organizations'], 'exchange' => ['organizations' => ['name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
+    $failed = app(ProcessingWorkflowService::class)->execute($steward, $workflow, []);
+    expect($failed->status)->toBe('FAILED')->and($failed->findings['steps'][0])->toContain('Kind')
+        ->and(app(ExchangeDatasetService::class)->catalogue($analyst))->toBeEmpty();
 });
 
 test('independent output contracts admit unlike schemas while invalid and review-required outputs stay in their runs', function () {
@@ -133,4 +213,25 @@ test('a manager configures an admission contract on screen and an ordinary user 
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->firstOrFail();
     Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse Data Exchange');
     $this->actingAs($steward)->get(route('exchange.datasets.index'))->assertSuccessful()->assertSee('Clinic totals');
+});
+
+test('managers version register mappings on screen while ordinary users can only execute their pinned workflows', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $steward = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach($steward);
+    $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organizations', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Title\n001,North Clinic"));
+    $fields = [['source' => 'Org ID', 'target' => 'organization_id', 'required' => true], ['source' => 'Title', 'target' => 'name', 'required' => true]];
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('mappingName', 'Register')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertHasNoErrors()->assertSee('Mapping version saved');
+    $mapping = app(ProcessingMappingService::class)->mappings($manager)->sole();
+    $contract = ['organizations' => ['name' => 'Register', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']]]];
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Register')->set('inputName', 'register')->set('defaultVersionId', $version->id)
+        ->set('outputName', 'organizations')->set('selectedOutputs', 'organizations')->set('useMapping', true)->set('mappingId', $mapping->id)
+        ->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
+    $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->sole();
+    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->assertSee('Configuration is manager-only')->assertDontSee('Field rules (JSON list)')
+        ->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Mapping: Register')->assertSee('North Clinic');
+    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('mappingName', 'Denied')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertForbidden();
 });

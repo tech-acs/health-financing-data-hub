@@ -22,7 +22,7 @@ use Throwable;
 
 class ProcessingWorkflowService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly GeographyScopeResolver $geographies, private readonly ExchangeDatasetService $exchange, private readonly ProcessingMappingService $mappings) {}
 
     /** @param array<string, mixed> $definition */
     public function configure(User $actor, array $definition): ProcessingWorkflow
@@ -34,9 +34,10 @@ class ProcessingWorkflowService
             'inputs.*.name' => ['required', 'alpha_dash', 'max:50'],
             'inputs.*.default_version_id' => ['nullable', 'integer'],
             'steps' => ['required', 'array', 'min:1', 'max:10'],
-            'steps.*.type' => ['required', Rule::in(['aggregate', 'union'])],
+            'steps.*.type' => ['required', Rule::in(['aggregate', 'union', 'map'])],
             'steps.*.input' => ['required', 'string'],
             'steps.*.output' => ['required', 'alpha_dash', 'max:50'],
+            'steps.*.mapping_id' => ['required_if:steps.*.type,map', 'integer'],
             'steps.*.with' => ['required_if:steps.*.type,union', 'string'],
             'steps.*.group_by' => ['required_if:steps.*.type,aggregate', 'array', 'min:1', 'max:5'],
             'steps.*.group_by.*' => ['required', 'string', 'max:100'],
@@ -64,15 +65,21 @@ class ProcessingWorkflowService
                 $this->warehouse->processingVersion($actor, $input['default_version_id']);
             }
         }
-        foreach ($data['steps'] as $step) {
+        foreach ($data['steps'] as &$step) {
             if ($step['type'] === 'aggregate' && (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true))) {
                 throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
             }
             if (! isset($available[$step['input']]) || ($step['type'] === 'union' && ! isset($available[$step['with']])) || isset($available[$step['output']])) {
                 throw ValidationException::withMessages(['steps' => 'Each step needs an available input and a new output name.']);
             }
+            if ($step['type'] === 'map') {
+                $mapping = $this->mappings->version($actor, $step['mapping_id']);
+                $step['mapping'] = $mapping->only(['id', 'name', 'version', 'fields']);
+                unset($step['mapping_id']);
+            }
             $available[$step['output']] = true;
         }
+        unset($step);
         foreach ($data['outputs'] as $output) {
             if (! in_array($output, array_column($data['steps'], 'output'), true)) {
                 throw ValidationException::withMessages(['outputs' => 'Selected outputs must be produced by a step.']);
@@ -122,7 +129,7 @@ class ProcessingWorkflowService
         }
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
             'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs', 'exchange']),
-            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0'], 'results' => [], 'findings' => []]);
+            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0', 'map' => '1.0.0'], 'results' => [], 'findings' => []]);
         try {
             foreach ($versions as $name => $version) {
                 $sourceRows = $this->warehouse->processingRecords($actor, $version);
@@ -134,9 +141,11 @@ class ProcessingWorkflowService
                 foreach ($versions as $version) {
                     $this->warehouse->authorizeProcessing($actor, $version);
                 }
-                $records[$step['output']] = $step['type'] === 'union'
-                    ? $this->union($records[$step['input']], $records[$step['with']])
-                    : $this->aggregate($records[$step['input']], $step);
+                $records[$step['output']] = match ($step['type']) {
+                    'union' => $this->union($records[$step['input']], $records[$step['with']]),
+                    'map' => $this->map($records[$step['input']], $step),
+                    'aggregate' => $this->aggregate($records[$step['input']], $step),
+                };
                 $run->update(['results' => $records]);
             }
             $this->exchange->admit($actor, $run);
@@ -239,6 +248,31 @@ class ProcessingWorkflowService
         }
 
         return [...$first, ...$second];
+    }
+
+    /** @param array<int, array<string, mixed>> $rows @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    private function map(array $rows, array $step): array
+    {
+        $mapped = [];
+        foreach ($rows as $index => $row) {
+            $data = [];
+            foreach ($step['mapping']['fields'] as $field) {
+                $source = $row['data'][$field['source']] ?? null;
+                if ($source === null || $source === '') {
+                    if ($field['required']) {
+                        throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' is missing required mapping source '.$field['source'].' for '.$field['target'].'.']);
+                    }
+                    $source = '';
+                }
+                if (! is_scalar($source)) {
+                    throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' has a non-scalar mapping source '.$field['source'].'.']);
+                }
+                $data[$field['target']] = $field['replacements'][(string) $source] ?? $source;
+            }
+            $mapped[] = ['data' => $data, 'lineage' => $row['lineage']];
+        }
+
+        return $mapped;
     }
 
     private function authorizeUser(User $actor): void

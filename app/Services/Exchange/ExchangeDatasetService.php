@@ -43,7 +43,8 @@ class ExchangeDatasetService
                     'metadata' => [
                         'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
                         'quality' => ['status' => 'PASSED', 'findings' => []],
-                        'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions],
+                        'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
+                            'mappings' => array_values(array_map(fn (array $step): array => $step['mapping'], array_filter($run->configuration['steps'], fn (array $step): bool => $step['type'] === 'map')))],
                         'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
                     ],
                 ]);

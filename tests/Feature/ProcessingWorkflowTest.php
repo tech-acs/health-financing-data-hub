@@ -114,7 +114,7 @@ test('ordinary users see execution but cannot configure through Livewire or insp
     ]);
     $this->actingAs($user)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configuration is manager-only')->assertSee('Run processing');
     Livewire::actingAs($user)->test('pages::processing.workflows.index')->set('name', 'Forbidden')->call('configure')->assertForbidden();
-    $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a budget workflow');
+    $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a processing workflow');
     $this->actingAs($other)->get(route('processing.runs.show', 999999))->assertNotFound();
 });
 
@@ -174,7 +174,7 @@ test('configuration follows the granted capability rather than a hard-coded admi
     ]);
 
     expect($workflow->created_by_user_id)->toBe($manager->id);
-    $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a budget workflow');
+    $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a processing workflow');
 });
 
 test('a workflow combines two pinned budget editions before aggregating their values', function () {

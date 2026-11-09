@@ -39,9 +39,10 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     expect(fn () => $exchange->review($steward, $pending))->toThrow(HttpException::class);
     expect(fn () => $exchange->decide($steward, $pending, 'APPROVED', 'Looks good'))->toThrow(HttpException::class);
     expect(fn () => $exchange->decide($reviewer, $pending, 'REJECTED', ''))->toThrow(ValidationException::class);
-    $exchange->decide($reviewer, $pending, 'REJECTED', 'Correct the missing source period and rerun.');
-    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Correct the missing source period and rerun.');
-    expect($pending->fresh()->status)->toBe('REJECTED')->and($pending->fresh()->findings)->toContain('Correct the missing source period and rerun.')
+    expect(fn () => $exchange->decide($reviewer, $pending, 'REJECTED', 'Missing source period.'))->toThrow(ValidationException::class);
+    $exchange->decide($reviewer, $pending, 'REJECTED', 'Missing source period.', 'Add the correct source period and rerun.');
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Add the correct source period and rerun.');
+    expect($pending->fresh()->status)->toBe('REJECTED')->and($pending->fresh()->findings)->toContain('Add the correct source period and rerun.')
         ->and($exchange->catalogue($analyst))->toBeEmpty();
     expect(fn () => $exchange->decide($reviewer, $pending, 'APPROVED', 'Now approved'))->toThrow(HttpException::class);
     expect(fn () => $exchange->admit($steward, $run))->toThrow(HttpException::class);
@@ -59,6 +60,13 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $direct = $processing->configure($manager, [...$definition, 'name' => 'Direct budget', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'requires_review' => false]]]);
     expect($processing->execute($steward, $direct, [])->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);
+    expect(fn () => $exchange->requireReview($steward, 'Budget totals', true))->toThrow(HttpException::class);
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.index')->set('reviewDatasetName', 'Budget totals')->call('saveReviewRequirement')->assertHasNoErrors()->assertSee('Review required');
+    Livewire::actingAs($steward)->test('pages::exchange.datasets.index')->set('reviewDatasetName', 'Budget totals')->call('saveReviewRequirement')->assertForbidden();
+    $alternateRun = $processing->execute($steward, $direct, []);
+    expect($alternateRun->status)->toBe('SUCCEEDED')
+        ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $alternateRun->id)->status)->toBe('PENDING')
+        ->and($exchange->catalogue($analyst))->toHaveCount(2);
     $thirdRun = $processing->execute($steward, $workflow, []);
     $third = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $thirdRun->id);
     $grant->update(['operations' => ['staging', 'access', 'transformation', 'export']]);
@@ -69,8 +77,6 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     expect(fn () => $exchange->review($reviewer, $pending))->toThrow(HttpException::class);
 });
 
-test('example', function () {
-    $response = $this->get('/');
-
-    $response->assertStatus(200);
+test('the review queue denies users without reviewer capability', function () {
+    $this->actingAs(User::factory()->create())->get(route('exchange.reviews.index'))->assertForbidden();
 });

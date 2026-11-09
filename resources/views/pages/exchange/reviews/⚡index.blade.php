@@ -11,6 +11,8 @@ new class extends Component
 
     public string $decisionFinding = '';
 
+    public string $correction = '';
+
     public ?string $message = null;
 
     private ExchangeDatasetService $exchange;
@@ -41,9 +43,10 @@ new class extends Component
     {
         $review = $this->selected;
         abort_unless($review !== null, 404);
-        $this->exchange->decide(auth()->user(), $review, $decision, $this->decisionFinding);
+        $this->exchange->decide(auth()->user(), $review, $decision, $this->decisionFinding, $this->correction);
         $this->message = $decision === 'APPROVED' ? 'Output admitted to Data Exchange.' : 'Output rejected. The finding is available to the run owner.';
         $this->decisionFinding = '';
+        $this->correction = '';
         unset($this->selected, $this->reviews);
     }
 
@@ -83,6 +86,7 @@ new class extends Component
             </section>
             @if ($review->status === 'PENDING')<form class="mt-5 space-y-3" wire:submit.prevent="decide('APPROVED')">
                 <x-ui.textarea id="review-finding" label="Decision finding or instructions" wire:model="decisionFinding" required hint="Describe the evidence checked, or what must be corrected before a new run (at least 10 characters)." />
+                <x-ui.textarea id="review-correction" label="Correction required if rejecting" wire:model="correction" hint="State a concrete change the run owner can make before rerunning." />
                 <div class="flex flex-wrap gap-3"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="decide">Approve and admit</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="decide('REJECTED')" wire:loading.attr="disabled" wire:target="decide">Reject output</x-ui.button></div>
             </form>@endif
         </x-ui.panel>

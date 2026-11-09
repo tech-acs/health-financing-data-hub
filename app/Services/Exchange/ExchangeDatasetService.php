@@ -2,6 +2,7 @@
 
 namespace App\Services\Exchange;
 
+use App\Models\ExchangeAdmissionPolicy;
 use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
 use App\Models\ProcessingRun;
@@ -34,7 +35,8 @@ class ExchangeDatasetService
             foreach ($contracts as $output => $contract) {
                 $rows = $run->results[$output] ?? [];
                 $this->validateRows($rows, $contract['fields']);
-                if ($contract['requires_review']) {
+                if ($contract['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)
+                    ->where('dataset_name', mb_strtolower(trim($contract['name'])))->where('requires_review', true)->exists()) {
                     ExchangeAdmissionReview::create([
                         'country_code' => $run->country_code, 'processing_run_id' => $run->id,
                         'output_name' => $output, 'status' => 'PENDING',
@@ -53,6 +55,25 @@ class ExchangeDatasetService
         });
     }
 
+    public function requireReview(User $actor, string $datasetName, bool $required): ExchangeAdmissionPolicy
+    {
+        $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
+        $data = Validator::make(['dataset_name' => $datasetName], ['dataset_name' => ['required', 'string', 'max:255']])->validate();
+
+        return ExchangeAdmissionPolicy::query()->updateOrCreate(
+            ['country_code' => $actor->country_code, 'dataset_name' => mb_strtolower(trim($data['dataset_name']))],
+            ['requires_review' => $required, 'configured_by_user_id' => $actor->id],
+        );
+    }
+
+    /** @return Collection<int, ExchangeAdmissionPolicy> */
+    public function reviewRequirements(User $actor): Collection
+    {
+        $this->authorizeCapability($actor, 'manage:ingestion-pipelines');
+
+        return ExchangeAdmissionPolicy::query()->where('country_code', $actor->country_code)->latest('id')->get();
+    }
+
     /** @return Collection<int, ExchangeAdmissionReview> */
     public function reviews(User $actor): Collection
     {
@@ -67,7 +88,7 @@ class ExchangeDatasetService
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $run->country_code === $actor->country_code && $run->executed_by_user_id === $actor->id, 403);
 
-        return ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->get();
+        return ExchangeAdmissionReview::query()->whereBelongsTo($run, 'run')->latest('id')->get();
     }
 
     public function review(User $actor, ExchangeAdmissionReview $review): ExchangeAdmissionReview
@@ -78,12 +99,13 @@ class ExchangeDatasetService
         return $review->load('run');
     }
 
-    public function decide(User $actor, ExchangeAdmissionReview $review, string $decision, string $finding): ExchangeAdmissionReview
+    public function decide(User $actor, ExchangeAdmissionReview $review, string $decision, string $finding, ?string $correction = null): ExchangeAdmissionReview
     {
         $this->review($actor, $review);
-        $data = Validator::make(['decision' => $decision, 'finding' => $finding], [
+        $data = Validator::make(['decision' => $decision, 'finding' => $finding, 'correction' => $correction], [
             'decision' => ['required', 'in:APPROVED,REJECTED'],
             'finding' => ['required', 'string', 'min:10', 'max:2000'],
+            'correction' => ['required_if:decision,REJECTED', 'nullable', 'string', 'min:10', 'max:2000'],
         ])->validate();
 
         return DB::transaction(function () use ($actor, $review, $data): ExchangeAdmissionReview {
@@ -100,7 +122,7 @@ class ExchangeDatasetService
                         ['reviewer_id' => $actor->id, 'finding' => $data['finding'], 'review_id' => $review->id]),
                 ]);
             }
-            $review->update(['status' => $data['decision'], 'findings' => [$data['finding']],
+            $review->update(['status' => $data['decision'], 'findings' => $data['decision'] === 'REJECTED' ? [$data['finding'], $data['correction']] : [$data['finding']],
                 'reviewed_by_user_id' => $actor->id, 'decided_at' => now()]);
 
             return $review;
@@ -125,9 +147,16 @@ class ExchangeDatasetService
         if ($review->country_code !== $actor->country_code || $review->run->executed_by_user_id === $actor->id) {
             return false;
         }
-        foreach ($review->access_conditions as $condition) {
+
+        return $this->canUseConditions($actor, $review->access_conditions);
+    }
+
+    /** @param array<int, array<string, mixed>> $conditions */
+    private function canUseConditions(User $actor, array $conditions, bool $export = false): bool
+    {
+        foreach ($conditions as $condition) {
             try {
-                $this->warehouse->authorizeExchangeAccess($actor, $condition);
+                $this->warehouse->authorizeExchangeAccess($actor, $condition, $export);
             } catch (AuthorizationException|HttpException|ValidationException) {
                 return false;
             }
@@ -223,14 +252,7 @@ class ExchangeDatasetService
         if ($dataset->country_code !== $actor->country_code) {
             return false;
         }
-        foreach ($dataset->metadata['access_conditions'] as $condition) {
-            try {
-                $this->warehouse->authorizeExchangeAccess($actor, $condition, $export);
-            } catch (AuthorizationException|HttpException|ValidationException) {
-                return false;
-            }
-        }
 
-        return true;
+        return $this->canUseConditions($actor, $dataset->metadata['access_conditions'], $export);
     }
 }

@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Services\GeographyScopeResolver;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Brick\Math\BigDecimal;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -31,12 +33,13 @@ class ProcessingWorkflowService
             'inputs.*.name' => ['required', 'alpha_dash', 'max:50'],
             'inputs.*.default_version_id' => ['nullable', 'integer'],
             'steps' => ['required', 'array', 'min:1', 'max:10'],
-            'steps.*.type' => ['required', Rule::in(['aggregate'])],
+            'steps.*.type' => ['required', Rule::in(['aggregate', 'union'])],
             'steps.*.input' => ['required', 'string'],
             'steps.*.output' => ['required', 'alpha_dash', 'max:50'],
-            'steps.*.group_by' => ['required', 'array', 'min:1', 'max:5'],
+            'steps.*.with' => ['required_if:steps.*.type,union', 'string'],
+            'steps.*.group_by' => ['required_if:steps.*.type,aggregate', 'array', 'min:1', 'max:5'],
             'steps.*.group_by.*' => ['required', 'string', 'max:100'],
-            'steps.*.value_field' => ['required', 'string', 'max:100'],
+            'steps.*.value_field' => ['required_if:steps.*.type,aggregate', 'string', 'max:100'],
             'steps.*.target_level' => ['nullable', Rule::enum(GeographyLevel::class)],
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*' => ['required', 'string', 'distinct'],
@@ -52,10 +55,10 @@ class ProcessingWorkflowService
             }
         }
         foreach ($data['steps'] as $step) {
-            if (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true)) {
+            if ($step['type'] === 'aggregate' && (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true))) {
                 throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
             }
-            if (! isset($available[$step['input']]) || isset($available[$step['output']])) {
+            if (! isset($available[$step['input']]) || ($step['type'] === 'union' && ! isset($available[$step['with']])) || isset($available[$step['output']])) {
                 throw ValidationException::withMessages(['steps' => 'Each step needs an available input and a new output name.']);
             }
             $available[$step['output']] = true;
@@ -104,7 +107,7 @@ class ProcessingWorkflowService
         }
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
             'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs']),
-            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0'], 'results' => [], 'findings' => []]);
+            'inputs' => $pinned, 'parameters' => $parameters, 'processor_versions' => ['aggregate' => '1.0.0', 'union' => '1.0.0'], 'results' => [], 'findings' => []]);
         try {
             foreach ($versions as $name => $version) {
                 $sourceRows = $this->warehouse->processingRecords($actor, $version);
@@ -113,12 +116,19 @@ class ProcessingWorkflowService
             }
             $run->update(['results' => $records]);
             foreach ($workflow->steps as $step) {
-                $records[$step['output']] = $this->aggregate($records[$step['input']], $step);
+                foreach ($versions as $version) {
+                    $this->warehouse->authorizeProcessing($actor, $version);
+                }
+                $records[$step['output']] = $step['type'] === 'union'
+                    ? $this->union($records[$step['input']], $records[$step['with']])
+                    : $this->aggregate($records[$step['input']], $step);
                 $run->update(['results' => $records]);
             }
             $run->update(['status' => 'SUCCEEDED']);
         } catch (ValidationException $exception) {
             $run->update(['status' => 'FAILED', 'findings' => $exception->errors()]);
+        } catch (AuthorizationException) {
+            $run->update(['status' => 'FAILED', 'findings' => ['inputs' => ['Transformation authorization changed during execution. Request access before retrying.']]]);
         } catch (Throwable $exception) {
             $run->update(['status' => 'FAILED', 'findings' => ['processing' => ['Processing could not finish. Check the input file and configured fields; contact support with run #'.$run->id.' if the problem persists.']]]);
             report($exception);
@@ -172,7 +182,11 @@ class ProcessingWorkflowService
                 if (! in_array('geography', $step['group_by'], true)) {
                     throw ValidationException::withMessages(['steps' => 'Geographic rollup requires geography among the group fields.']);
                 }
-                $row['geography'] = $this->geographies->ancestorAtLevel((string) $row['geography'], GeographyLevel::from($step['target_level']))->code;
+                try {
+                    $row['geography'] = $this->geographies->ancestorAtLevel((string) $row['geography'], GeographyLevel::from($step['target_level']))->code;
+                } catch (ModelNotFoundException) {
+                    throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' cannot reach the configured geography level. Check the active geography hierarchy.']);
+                }
             }
             $key = json_encode(array_map(fn (string $field): mixed => $row[$field], $step['group_by']), JSON_THROW_ON_ERROR);
             if (! isset($groups[$key])) {
@@ -192,6 +206,22 @@ class ProcessingWorkflowService
 
             return [...$group['fields'], $step['value_field'] => str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value, 'lineage' => $group['lineage']];
         }, $groups));
+    }
+
+    /** @param array<int, array<string, mixed>> $first @param array<int, array<string, mixed>> $second @return array<int, array<string, mixed>> */
+    private function union(array $first, array $second): array
+    {
+        $fields = null;
+        foreach ([...$first, ...$second] as $index => $row) {
+            $rowFields = array_keys(array_diff_key($row, ['lineage' => true]));
+            sort($rowFields);
+            $fields ??= $rowFields;
+            if ($fields !== $rowFields) {
+                throw ValidationException::withMessages(['steps' => 'Combined input row '.($index + 1).' has different fields. Configure compatible fields before combining datasets.']);
+            }
+        }
+
+        return [...$first, ...$second];
     }
 
     private function authorizeUser(User $actor): void

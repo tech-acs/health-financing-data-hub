@@ -13,6 +13,7 @@ new class extends Component
     public ?int $defaultVersionId = null;
     public string $secondInputName = '';
     public ?int $secondDefaultVersionId = null;
+    public bool $combineInputs = false;
     public string $groupBy = 'department';
     public string $valueField = 'amount';
     public string $targetLevel = '';
@@ -64,6 +65,13 @@ new class extends Component
         }
         $steps = [['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
             'target_level' => $this->targetLevel ?: null]];
+        if ($this->combineInputs) {
+            $steps = [
+                ['type' => 'union', 'input' => $this->inputName, 'with' => $this->secondInputName, 'output' => 'combined_inputs'],
+                ['type' => 'aggregate', 'input' => 'combined_inputs', 'group_by' => array_map('trim', explode(',', $this->groupBy)), 'value_field' => $this->valueField, 'output' => $this->outputName,
+                    'target_level' => $this->targetLevel ?: null],
+            ];
+        }
         if (filled($this->secondOutputName)) {
             $steps[] = ['type' => 'aggregate', 'input' => $this->secondInputName ?: $this->outputName,
                 'group_by' => array_map('trim', explode(',', $this->secondGroupBy)), 'value_field' => $this->secondValueField, 'output' => $this->secondOutputName];
@@ -109,6 +117,7 @@ new class extends Component
                 <x-ui.input id="processing-default" label="Default Warehouse version ID (optional)" type="number" min="1" wire:model="defaultVersionId" />
                 <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
+                <x-ui.checkbox id="processing-combine" label="Combine compatible input rows before aggregating" wire:model="combineInputs" hint="Requires a second named input. Both datasets must have the same fields." />
                 <x-ui.input id="processing-group" label="Group by fields (comma-separated)" wire:model="groupBy" required />
                 <x-ui.input id="processing-value" label="Numeric value field" wire:model="valueField" required />
                 <x-ui.select id="processing-target" label="Geographic rollup (optional)" wire:model="targetLevel" hint="Include geography among the group fields to roll up to an ancestor level."><option value="">None</option>@foreach (\App\Enums\GeographyLevel::cases() as $level)<option value="{{ $level->value }}">{{ str($level->value)->lower()->headline() }}</option>@endforeach</x-ui.select>

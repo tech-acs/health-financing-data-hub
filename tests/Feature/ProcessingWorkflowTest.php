@@ -176,3 +176,36 @@ test('configuration follows the granted capability rather than a hard-coded admi
     expect($workflow->created_by_user_id)->toBe($manager->id);
     $this->actingAs($manager)->get(route('processing.workflows.index'))->assertSuccessful()->assertSee('Configure a budget workflow');
 });
+
+test('a workflow combines two pinned budget editions before aggregating their values', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $warehouse = app(WarehouseCollectionService::class);
+    $collect = fn (string $coverage, string $value) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => $coverage,
+        'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,{$value}"));
+    $march = $collect('March', '10.25');
+    $april = $collect('April', '2.75');
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, ['name' => 'Combined budget', 'inputs' => [
+        ['name' => 'march', 'default_version_id' => $march->id], ['name' => 'april', 'default_version_id' => $april->id],
+    ], 'steps' => [
+        ['type' => 'union', 'input' => 'march', 'with' => 'april', 'output' => 'combined'],
+        ['type' => 'aggregate', 'input' => 'combined', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals'],
+    ], 'outputs' => ['totals']]);
+
+    $run = $processing->execute($user, $workflow, []);
+    expect($run->status)->toBe('SUCCEEDED')->and($run->results['combined'])->toHaveCount(2)
+        ->and($run->results['totals'][0]['amount'])->toBe('13')
+        ->and(array_column($run->results['totals'][0]['lineage'], 'version_id'))->toBe([$march->id, $april->id]);
+
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('name', 'Combined budget from screen')
+        ->set('inputName', 'march')->set('defaultVersionId', $march->id)
+        ->set('secondInputName', 'april')->set('secondDefaultVersionId', $april->id)
+        ->set('combineInputs', true)->call('configure')->assertHasNoErrors();
+    $screenWorkflow = $processing->workflows($user)->firstOrFail();
+    expect($processing->execute($user, $screenWorkflow, [])->results['totals'][0]['amount'])->toBe('13');
+});

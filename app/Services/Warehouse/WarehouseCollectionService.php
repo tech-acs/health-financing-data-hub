@@ -207,7 +207,7 @@ class WarehouseCollectionService
         } catch (ValidationException $exception) {
             throw $exception;
         } catch (Throwable) {
-            throw ValidationException::withMessages(['inputs' => 'The preserved input could not be decoded.']);
+            throw ValidationException::withMessages(['inputs' => 'The preserved '.$version->format.' input could not be decoded with its pinned parser configuration. Ask a manager to correct the parser and recollect this dataset.']);
         }
         if ($findings !== [] || count($records) > 10000) {
             throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit.']);

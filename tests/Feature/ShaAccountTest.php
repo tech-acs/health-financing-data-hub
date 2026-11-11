@@ -151,11 +151,26 @@ test('Health Accounts binds an exact compatible Exchange version without changin
             ['code' => 'HC.1', 'ratio' => '0.4'], ['code' => 'HC.2', 'ratio' => '0.4'],
         ]]],
     ]))->toThrow(ValidationException::class);
+    $tiny = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'tiny',
+        'metadata' => $dataset->metadata,
+        'records' => [['data' => ['period' => '2024', 'geography' => 'national', 'expenditure_type' => 'CURRENT', 'value' => '0.00000001', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011']]],
+    ]);
+    $tinyAccount = $service->assembleFromExchange($analyst, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $tiny->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'tiny-allocation',
+        'source_selection_reason' => 'Prepared evidence is authoritative for this account.',
+        'allocations' => [['row' => 1, 'reason' => 'Split by reviewed expenditure proportions.', 'splits' => [
+            ['code' => 'HC.1', 'ratio' => '0.4'], ['code' => 'HC.2', 'ratio' => '0.4'], ['code' => 'HC.3', 'ratio' => '0.2'],
+        ]]],
+    ]);
+    expect($tinyAccount->rows->pluck('value')->all())->toBe(['0.00000000', '0.00000001', '0.00000000'])
+        ->and($tinyAccount->rows->first()->coverage_status)->toBe(ShaCoverageStatus::Zero);
     $modeled = ExchangeDataset::create([
         'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'projection',
         'metadata' => [...$dataset->metadata, 'data_type' => 'MODELED'], 'records' => $dataset->records,
     ]);
-    expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$dataset->id]);
+    expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$tiny->id, $dataset->id]);
     expect(fn () => $service->assembleFromExchange($analyst, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $modeled->id, 'period' => '2024', 'geography' => 'national', 'version' => 'modeled']))->toThrow(ValidationException::class);
     $regional = ExchangeDataset::create([
         'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'regional',
@@ -189,7 +204,7 @@ test('Health Accounts binds an exact compatible Exchange version without changin
     $service->submitForReview($account, $analyst);
     expect($account->fresh()->status)->toBe(ShaAccountStatus::Review)
         ->and($other->fresh()->records)->toBe([['data' => ['budget_code' => 'A1']]])
-        ->and(ExchangeDataset::count())->toBe(4);
+        ->and(ExchangeDataset::count())->toBe(5);
 });
 
 test('Health Accounts rejects incompatible and foreign Exchange inputs without affecting admission', function () {

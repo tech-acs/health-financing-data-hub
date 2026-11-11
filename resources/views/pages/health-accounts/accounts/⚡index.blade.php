@@ -559,7 +559,7 @@ new class extends Component
                     <div class="md:col-span-2 flex justify-end border-t border-border pt-5"><x-ui.button type="submit" :disabled="$inputMode === 'exchange' && (! auth()->user()->can('view:exchange-datasets') || $this->exchangeInputs->isEmpty())" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
                     @if ($errors->any())
                         <x-ui.alert variant="danger" title="Account could not be assembled">
-                            <ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+                            <ul class="list-disc space-y-1 pl-5" role="alert">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
                         </x-ui.alert>
                     @endif
                 </form>

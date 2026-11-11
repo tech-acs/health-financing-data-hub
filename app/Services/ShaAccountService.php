@@ -150,16 +150,20 @@ class ShaAccountService
                 $data = $record['data'];
                 $allocation = $allocations->get($index + 1);
                 $splits = $allocation['splits'] ?? [['code' => $data['HC'], 'ratio' => '1']];
-                $remaining = BigDecimal::of((string) $data['value'])->toScale(8, RoundingMode::HalfUp);
-                foreach ($splits as $splitIndex => $split) {
+                $sourceValue = BigDecimal::of((string) $data['value']);
+                $cumulativeRatio = BigDecimal::zero();
+                $allocated = BigDecimal::zero();
+                foreach ($splits as $split) {
                     $coordinates = $this->resolveCoordinates($round, ['HC' => $split['code']], ['HC' => $data['HC_version']]);
-                    $value = $splitIndex === count($splits) - 1 ? $remaining : BigDecimal::of((string) $data['value'])->multipliedBy((string) $split['ratio'])->toScale(8, RoundingMode::HalfUp);
-                    $remaining = $remaining->minus($value);
+                    $cumulativeRatio = $cumulativeRatio->plus((string) $split['ratio']);
+                    $cumulativeValue = $sourceValue->multipliedBy($cumulativeRatio)->toScale(8, RoundingMode::HalfUp);
+                    $value = $cumulativeValue->minus($allocated);
+                    $allocated = $cumulativeValue;
                     $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? [], ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
                     $row = ShaAccountRow::create([
                         'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
                         'value' => (string) $value, 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
-                        'coverage_status' => (float) $data['value'] === 0.0 ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
+                        'coverage_status' => $value->isZero() ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
                         'lineage' => $lineage,
                     ]);
                     $row->dimensions()->createMany($coordinates->map(fn (array $coordinate): array => [

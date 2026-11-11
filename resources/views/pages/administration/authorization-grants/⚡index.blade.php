@@ -537,7 +537,7 @@ new class extends Component
                         <p class="text-muted">No recorded dependencies for this scope.</p>
                     @else
                         <ul class="space-y-1 text-muted">
-                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output', 'release' => 'Release package', 'ghed_submission' => 'GHED submission', 'national_report' => 'National report', 'simulator_run' => 'Simulator run'] as $kind => $label)
+                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output', 'derived_indicator' => 'Derived indicator', 'release' => 'Release package', 'ghed_submission' => 'GHED submission', 'national_report' => 'National report', 'simulator_run' => 'Simulator run'] as $kind => $label)
                                 @foreach ($this->dependencyImpact[$kind] as $id)
                                     <li>
                                         {{ $label }} #{{ $id }}

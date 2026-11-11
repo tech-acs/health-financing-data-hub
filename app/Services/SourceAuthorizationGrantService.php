@@ -10,6 +10,7 @@ use App\Enums\SourceIngestionPipelineStatus;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Models\ApprovalWork;
 use App\Models\DataSource;
+use App\Models\DerivedIndicator;
 use App\Models\ExchangeDataset;
 use App\Models\Geography;
 use App\Models\GhedSubmissionPackage;
@@ -38,13 +39,13 @@ use Illuminate\Validation\ValidationException;
 
 class SourceAuthorizationGrantService
 {
-    public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact, private readonly DatasetDependencyService $dependencies) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact, private readonly DatasetDependencyService $dependencies, private readonly SourceRetentionPurgeService $retentionPurge) {}
 
-    /** @param array<string, string> $scope @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>, release: array<int, int>, ghed_submission: array<int, int>, national_report: array<int, int>, simulator_run: array<int, int>} */
+    /** @param array<string, string> $scope @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>, derived_indicator: array<int, int>, release: array<int, int>, ghed_submission: array<int, int>, national_report: array<int, int>, simulator_run: array<int, int>} */
     public function impact(User $administrator, SourceAuthorizationGrant $grant, array $scope = []): array
     {
         Gate::forUser($administrator)->authorize('view', $grant);
-        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
+        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'derived_indicator' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
         foreach (WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
             ->where('source_authorization_grant_id', $grant->id)->lazyById(200) as $version) {
             if ($scope !== [] && array_intersect_assoc($scope, $version->authorized_scope ?? []) !== $scope) {
@@ -57,11 +58,12 @@ class SourceAuthorizationGrantService
                 }
             }
         }
-        foreach (ExchangeDataset::query()->select(['id', 'country_code', 'metadata'])->where('country_code', $grant->country_code)->lazyById(200) as $dataset) {
+        foreach (ExchangeDataset::query()->select(['id', 'country_code', 'processing_run_id', 'metadata'])->where('country_code', $grant->country_code)->lazyById(200) as $dataset) {
             if (collect($dataset->metadata['access_conditions'] ?? [])->contains(fn ($condition): bool => is_array($condition)
                 && ($condition['grant_id'] ?? null) === $grant->id
                 && ($scope === [] || array_intersect_assoc($scope, $condition['scope'] ?? []) === $scope))) {
                 $impact['exchange'][] = $dataset->id;
+                $impact['processing_run'][] = $dataset->processing_run_id;
             }
         }
         if ($impact['exchange'] !== []) {
@@ -91,9 +93,15 @@ class SourceAuthorizationGrantService
                 }
             }
         }
+        foreach (DerivedIndicator::query()->where('country_code', $grant->country_code)->lazyById(200) as $indicator) {
+            if (collect($indicator->getAttribute('dependency_manifest') ?? [])->contains(fn ($dependency): bool => is_array($dependency)
+                && in_array($dependency['sha_account_id'] ?? null, $impact['sha_account'], true))) {
+                $impact['derived_indicator'][] = $indicator->id;
+            }
+        }
         foreach (StatisticalReleasePackage::query()->where('country_code', $grant->country_code)->with('items.derivedIndicator')->lazyById(100) as $package) {
             if ($package->items->contains(fn ($item): bool => in_array($item->sha_account_id, $impact['sha_account'], true)
-                || collect($item->derivedIndicator?->getAttribute('dependency_manifest') ?? [])->contains(fn ($dependency): bool => is_array($dependency) && in_array($dependency['sha_account_id'] ?? null, $impact['sha_account'], true)))) {
+                || in_array($item->derived_indicator_id, $impact['derived_indicator'], true))) {
                 $impact['release'][] = $package->id;
             }
         }
@@ -176,9 +184,6 @@ class SourceAuthorizationGrantService
     {
         $scope = $withdrawal->only(['concept', 'period', 'geography']);
         $impact = $this->impact($administrator, $grant, $scope);
-        if (collect($impact)->except('warehouse')->contains(fn (array $ids): bool => $ids !== [])) {
-            throw ValidationException::withMessages(['decision' => 'Derived material must be isolated and disposed of before the source can be purged.']);
-        }
         $submissions = SourceSubmission::query()->where('country_code', $grant->country_code)
             ->where('source_authorization_grant_id', $grant->id)->where('period', $scope['period'])
             ->where('geography', $scope['geography'])->get()->filter(fn (SourceSubmission $submission): bool => is_array($submission->getAttribute('concepts'))
@@ -195,6 +200,23 @@ class SourceAuthorizationGrantService
         }
         $versions = WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
             ->whereIn('id', $impact['warehouse'])->get();
+        $this->retentionPurge->assertIsolated($grant, $scope, $impact);
+        foreach ([...$submissions, ...$staged, ...$versions] as $material) {
+            $path = $material->file_path;
+            if ($path === null || $path === '') {
+                continue;
+            }
+            $disk = $material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default');
+            if (SourceSubmission::query()->withoutInstanceScope()->where('file_path', $path)
+                ->whereNotIn('id', $submissions->modelKeys())->exists()
+                || StagedSource::query()->withoutInstanceScope()->where('file_path', $path)
+                    ->where(fn ($query) => $query->where('storage_disk', $disk)->when($disk === config('filesystems.default'), fn ($query) => $query->orWhereNull('storage_disk')))
+                    ->whereNotIn('id', $staged->modelKeys())->exists()
+                || ($disk === config('filesystems.default') && WarehouseDatasetVersion::query()->withoutInstanceScope()
+                    ->where('file_path', $path)->whereNotIn('id', $versions->modelKeys())->exists())) {
+                throw ValidationException::withMessages(['decision' => 'A preserved file is also used outside this scope. Isolate it before purging.']);
+            }
+        }
         foreach ([...$submissions, ...$staged, ...$versions] as $material) {
             $path = $material->file_path;
             $disk = Storage::disk($material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default'));
@@ -212,13 +234,14 @@ class SourceAuthorizationGrantService
         }
         foreach ($rows as $row) {
             DB::table('source_rows')->where('id', $row->id)->where('country_code', $grant->country_code)->update([
-                'source_code' => null, 'source_label' => '[purged]', 'value' => 0, 'unit' => '[purged]',
+                'source_code' => null, 'source_label' => '[purged]', 'value' => null, 'unit' => '[purged]',
                 'payload_locator' => '[purged]', 'raw_payload' => null, 'lineage' => null,
             ]);
         }
         foreach ($versions as $version) {
             $version->update(['preview' => [], 'file_path' => '', 'pipeline_manifest' => []]);
         }
+        $this->retentionPurge->purge($grant, $impact);
     }
 
     /** @param array<string, mixed> $scope */

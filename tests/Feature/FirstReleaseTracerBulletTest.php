@@ -36,6 +36,7 @@ use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\ReleaseOutputService;
 use App\Services\ShaAccountService;
 use App\Services\SimulatorRunService;
+use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceDecisionService;
 use App\Services\StatisticalReleasePackageService;
 use App\Services\Warehouse\SourceSubmissionService;
@@ -401,6 +402,10 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect($run->fresh()->baseline_version)->toBe('release-tracer-v1')
         ->and(app(ReleaseOutputService::class)->packageFor($analyst, $replacement)->id)->toBe($replacement->id)
         ->and(collect(app(ReleaseOutputService::class)->history($analyst))->pluck('id'))->toContain($package->id);
+    app(SourceAuthorizationGrantService::class)->revoke($exchangeGrant, $analyst, 'Source owner withdrew reuse authorization.');
+    expect($replacement->fresh()->is_current)->toBeFalse()
+        ->and($replacement->fresh()->affected_dependencies)->not->toBeEmpty();
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);
 });
 
 test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {

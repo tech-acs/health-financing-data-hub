@@ -183,10 +183,13 @@ test('Health Accounts binds an exact compatible Exchange version without changin
         ->set('exchangeDatasetId', (string) $dataset->id)
         ->assertSet('geography', 'national')
         ->set('sourceSelectionReason', 'Prepared evidence is authoritative for this account.')
-        ->set('allocationRow', '1')
-        ->set('allocationReason', 'Allocate according to the reviewed proportions.')
-        ->set('allocationFirstCode', 'HC.1')->set('allocationFirstRatio', '0.4')
-        ->set('allocationSecondCode', 'HC.2')->set('allocationSecondRatio', '0.6')
+        ->call('addAllocation')->assertSee('Row 1')
+        ->call('addAllocationSplit', 0)->assertSee('HC code 3')
+        ->set('allocations.0.row', '1')
+        ->set('allocations.0.reason', 'Allocate according to the reviewed proportions.')
+        ->set('allocations.0.splits.0.code', 'HC.1')->set('allocations.0.splits.0.ratio', '0.4')
+        ->set('allocations.0.splits.1.code', 'HC.2')->set('allocations.0.splits.1.ratio', '0.4')
+        ->set('allocations.0.splits.2.code', 'HC.3')->set('allocations.0.splits.2.ratio', '0.2')
         ->call('assemble')->assertHasNoErrors()
         ->assertSet('message', 'Draft SHA account assembled for review.');
     $account = $service->assembleFromExchange($analyst, [
@@ -353,7 +356,7 @@ test('SHA account workspace is accessible and index first', function () {
         ->assertSee('No eligible Exchange input scope');
 });
 
-test('assemble form pre-populates scope and version from approved canonical facts', function () {
+test('approved canonical facts alone cannot be used to assemble an account', function () {
     $analyst = shaAnalyst();
     $round = shaAccountingRound($analyst);
     shaFactsForAccount();
@@ -363,18 +366,9 @@ test('assemble form pre-populates scope and version from approved canonical fact
         ->actingAs($analyst)
         ->test('pages::health-accounts.accounts.index')
         ->call('create')
-        ->set('inputMode', 'canonical')
         ->assertSet('view', 'create')
-        ->assertSet('period', '2024')
-        ->assertSet('geography', 'national')
-        ->assertSet('version', 'sha-account-v1')
-        ->assertSee('Assemble draft account')
-        ->assertSee('md:col-span-2 flex justify-end border-t border-border pt-5', false)
-        ->call('assemble')
-        ->assertSet('message', 'Draft SHA account assembled for review.')
-        ->assertSet('view', 'index')
-        ->call('create')
-        ->assertSet('version', 'sha-account-v2');
+        ->assertSee('No eligible Exchange input scope')
+        ->assertDontSee('Approved canonical facts (legacy)');
 });
 
 test('critical quality findings block review when lineage or reconciliation fails', function () {

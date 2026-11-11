@@ -15,6 +15,8 @@ class ReleaseOutputService
     {
         abort_unless($user->country_code === config('health_financing.instance.country_code') && $user->hasPermissionTo('view:release-outputs'), 403);
         abort_unless($package->country_code === config('health_financing.instance.country_code'), 404);
+        $affected = $package->getAttribute('affected_dependencies');
+        abort_if(is_array($affected) && collect($affected)->contains(fn ($item): bool => is_array($item) && ($item['reason'] ?? null) === 'source_authorization_withdrawn'), 403, 'This release is unavailable pending source authorization review.');
         $package->load(['items.derivedIndicator.contract', 'items.shaAccount.reconciliationChecks', 'items.shaAccount.rows']);
 
         $qualityAssessment = $package->getAttribute('quality_assessment');

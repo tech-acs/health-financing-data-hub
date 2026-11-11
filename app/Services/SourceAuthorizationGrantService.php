@@ -25,7 +25,7 @@ use Illuminate\Validation\ValidationException;
 
 class SourceAuthorizationGrantService
 {
-    public function __construct(private readonly ApprovalService $approvalService) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact) {}
 
     /**
      * @param  array<string, mixed>  $attributes
@@ -167,6 +167,7 @@ class SourceAuthorizationGrantService
                 'revocation_reason' => $reason,
             ]);
             $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Revoked, $fromStatus, SourceAuthorizationGrantStatus::Revoked, $reason);
+            $this->releaseImpact->flagForReview($grant);
         });
 
         return $grant->refresh();

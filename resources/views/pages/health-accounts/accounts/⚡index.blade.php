@@ -3,7 +3,6 @@
 use App\Enums\ShaReconciliationStatus;
 use App\Http\Middleware\PersistAccountingRound;
 use App\Models\AccountingRound;
-use App\Models\CanonicalShaFact;
 use App\Models\ShaAccount;
 use App\Models\ShaBalancingAdjustment;
 use App\Models\ShaReconciliationCheck;
@@ -29,26 +28,37 @@ new class extends Component
 
     public string $version = '';
 
-    public string $inputMode = 'exchange';
-
     public string $exchangeDatasetId = '';
 
     public string $sourceSelectionReason = '';
 
-    public string $allocationRow = '';
+    public array $allocations = [];
 
-    public string $allocationReason = '';
+    public function addAllocation(): void
+    {
+        $this->allocations[] = ['row' => '', 'reason' => '', 'splits' => [['code' => '', 'ratio' => ''], ['code' => '', 'ratio' => '']]];
+    }
 
-    public string $allocationFirstCode = '';
+    public function addAllocationSplit(int $index): void
+    {
+        if (isset($this->allocations[$index])) {
+            $this->allocations[$index]['splits'][] = ['code' => '', 'ratio' => ''];
+        }
+    }
 
-    public string $allocationFirstRatio = '';
+    public function removeAllocation(int $index): void
+    {
+        unset($this->allocations[$index]);
+        $this->allocations = array_values($this->allocations);
+    }
 
-    public string $allocationSecondCode = '';
-
-    public string $allocationSecondRatio = '';
-
-    /** @var array<int, int> */
-    public array $selectedFactIds = [];
+    public function removeAllocationSplit(int $index, int $split): void
+    {
+        if (isset($this->allocations[$index]['splits'][$split])) {
+            unset($this->allocations[$index]['splits'][$split]);
+            $this->allocations[$index]['splits'] = array_values($this->allocations[$index]['splits']);
+        }
+    }
 
     public ?string $expectedTotal = null;
 
@@ -86,30 +96,26 @@ new class extends Component
 
     public function updatedPeriod(): void
     {
+        $this->allocations = [];
         $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
-        $this->preselectFacts();
-    }
-
-    public function updatedInputMode(): void
-    {
-        $this->exchangeDatasetId = '';
-        $this->preselectScope();
     }
 
     public function updatedExchangeDatasetId(): void
     {
+        $this->allocations = [];
         $this->preselectScope();
     }
 
     public function updatedGeography(): void
     {
+        $this->allocations = [];
         $this->version = $this->nextVersion();
-        $this->preselectFacts();
     }
 
     public function updatedRound(): void
     {
+        $this->allocations = [];
         $this->exchangeDatasetId = '';
         $round = $this->accountingRounds->firstWhere('id', (int) $this->round);
         if ($round === null) {
@@ -119,7 +125,6 @@ new class extends Component
         $this->period = $round?->periods->first()?->label ?? '';
         $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
-        $this->preselectFacts();
     }
 
     public function boot(ShaAccountService $accountService): void
@@ -149,15 +154,7 @@ new class extends Component
             'expected_total' => $this->expectedTotal,
             'accounting_round_id' => $this->activeRoundId(),
         ];
-        if ($this->inputMode === 'exchange') {
-            $allocations = $this->allocationRow === '' ? [] : [['row' => $this->allocationRow, 'reason' => $this->allocationReason, 'splits' => [
-                ['code' => $this->allocationFirstCode, 'ratio' => $this->allocationFirstRatio],
-                ['code' => $this->allocationSecondCode, 'ratio' => $this->allocationSecondRatio],
-            ]]];
-            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
-        } else {
-            $this->accountService->assemble(auth()->user(), [...$attributes, 'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds]);
-        }
+        $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $this->allocations]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
     }
@@ -253,20 +250,6 @@ new class extends Component
     }
 
     #[Computed]
-    public function eligibleFacts()
-    {
-        return CanonicalShaFact::query()
-            ->with(['sourceRow.stagedSource.submission', 'mappingRule'])
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('period', $this->period)
-            ->where('geography', $this->geography)
-            ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED'))
-            ->latest()
-            ->limit(200)
-            ->get();
-    }
-
-    #[Computed]
     public function exchangeInputs(): Collection
     {
         if (! auth()->user()->can('view:exchange-datasets')) {
@@ -289,6 +272,15 @@ new class extends Component
             ->filter(fn ($data) => is_array($data) && filled($data['period'] ?? null) && filled($data['geography'] ?? null))
             ->map(fn ($data) => ['period' => $data['period'], 'geography' => $data['geography']]))
             ->unique(fn (array $scope): string => $scope['period'].':'.$scope['geography'])->values();
+    }
+
+    #[Computed]
+    public function allocationRows(): Collection
+    {
+        $dataset = $this->exchangeInputs->firstWhere('id', (int) $this->exchangeDatasetId);
+
+        return collect($dataset?->records ?? [])->map(fn (array $record, int $index): array => ['number' => $index + 1, 'data' => $record['data'] ?? []])
+            ->filter(fn (array $row): bool => ($row['data']['period'] ?? null) === $this->period && ($row['data']['geography'] ?? null) === $this->geography);
     }
 
     #[Computed]
@@ -341,71 +333,22 @@ new class extends Component
     #[Computed]
     public function availablePeriods(): array
     {
-        if ($this->inputMode === 'exchange') {
-            $periods = $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label') ?? collect();
+        $periods = $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label') ?? collect();
 
-            return $this->exchangeScopes->pluck('period')->intersect($periods)->unique()->values()->all();
-        }
-        if ($this->round !== '') {
-            return $this->accountingRounds->firstWhere('id', (int) $this->round)?->periods->pluck('label')->values()->all() ?? [];
-        }
-
-        return $this->factScopes()->pluck('period')->unique()->values()->all();
+        return $this->exchangeScopes->pluck('period')->intersect($periods)->unique()->values()->all();
     }
 
     #[Computed]
     public function availableGeographies(): array
     {
-        if ($this->inputMode === 'exchange') {
-            return $this->exchangeScopes->where('period', $this->period)->pluck('geography')->unique()->values()->all();
-        }
-        return $this->factScopes()
-            ->where('period', $this->period)
-            ->pluck('geography')
-            ->unique()
-            ->values()
-            ->all();
-    }
-
-    #[Computed]
-    public function factScopes(): Collection
-    {
-        return CanonicalShaFact::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->whereHas('mappingRule', fn ($query) => $query->where('status', 'APPROVED'))
-            ->distinct()
-            ->orderByDesc('period')
-            ->orderBy('geography')
-            ->get(['period', 'geography']);
+        return $this->exchangeScopes->where('period', $this->period)->pluck('geography')->unique()->values()->all();
     }
 
     private function preselectScope(): void
     {
-        if ($this->inputMode === 'exchange') {
-            $this->period = $this->availablePeriods[0] ?? '';
-            $this->geography = $this->availableGeographies[0] ?? '';
-            $this->version = $this->nextVersion();
-
-            return;
-        }
-        if ($this->round !== '') {
-            $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->with('periods')->find((int) $this->round);
-            $this->period = $round?->periods->first()?->label ?? '';
-        }
-        $first = $this->period !== '' ? $this->factScopes()->firstWhere('period', $this->period) : $this->factScopes()->first();
-
-        if ($first === null) {
-            return;
-        }
-        $this->period = $this->period !== '' ? $this->period : $first->period;
-        $this->geography = $first->geography;
+        $this->period = $this->availablePeriods[0] ?? '';
+        $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
-        $this->preselectFacts();
-    }
-
-    private function preselectFacts(): void
-    {
-        $this->selectedFactIds = $this->eligibleFacts->modelKeys();
     }
 
     private function nextVersion(): string
@@ -468,23 +411,15 @@ new class extends Component
             <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
-        <div class="max-w-md"><x-ui.select id="account-input-source" label="Input source" wire:model.live="inputMode" required>
-            <option value="exchange">Compatible Data Exchange version</option>
-            <option value="canonical">Approved canonical facts (legacy)</option>
-        </x-ui.select></div>
-
         @if (empty($this->availablePeriods))
-            @if ($inputMode === 'exchange' && ! auth()->user()->can('view:exchange-datasets'))
+            @if (! auth()->user()->can('view:exchange-datasets'))
                 <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
-            @elseif ($inputMode === 'canonical')
-                <x-ui.empty-state title="No approved canonical facts yet" description="Complete cross-walks and map source rows to approved rules before assembling an account." icon="accounts" />
             @else
                 <x-ui.empty-state title="No eligible Exchange input scope" description="Open an accounting round and admit compatible Exchange evidence for one of its reporting periods before assembling an account." icon="accounts" />
             @endif
         @else
             <x-ui.panel title="Account scope" description="Exchange admission is independent of Health Accounts compatibility. Managers can prepare incompatible data through Data Processing mappings.">
                     <form wire:submit="assemble" class="grid gap-4 md:grid-cols-2">
-                    @if ($inputMode === 'exchange')
                         <div class="md:col-span-2">
                             @if (! auth()->user()->can('view:exchange-datasets'))
                                 <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
@@ -500,20 +435,32 @@ new class extends Component
                                 <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
                                 <details class="mt-4 border-t border-border pt-4">
                                     <summary class="cursor-pointer text-sm font-semibold text-foreground">Optional proportional allocation</summary>
-                                    <p class="mt-2 text-sm text-muted">Split one numbered Exchange row between two HC codes. Proportions must add up to 1.</p>
-                                    <div class="mt-4 grid gap-4 md:grid-cols-2">
-                                        <x-ui.input id="allocation-row" label="Exchange row number" type="number" min="1" wire:model="allocationRow" />
-                                        <x-ui.input id="allocation-first-code" label="First HC code" wire:model="allocationFirstCode" />
-                                        <x-ui.input id="allocation-first-ratio" label="First proportion" type="number" step="any" min="0" max="1" wire:model="allocationFirstRatio" />
-                                        <x-ui.input id="allocation-second-code" label="Second HC code" wire:model="allocationSecondCode" />
-                                        <x-ui.input id="allocation-second-ratio" label="Second proportion" type="number" step="any" min="0" max="1" wire:model="allocationSecondRatio" />
-                                        <x-ui.textarea id="allocation-reason" label="Allocation rationale" wire:model="allocationReason" />
-                                    </div>
+                                    <p class="mt-2 text-sm text-muted">Choose source rows and split each across HC codes. Proportions for each row must add up to 1.</p>
+                                    @foreach ($allocations as $index => $allocation)
+                                        <fieldset class="mt-4 space-y-4 border border-border p-4" wire:key="allocation-{{ $index }}">
+                                            <legend class="text-sm font-semibold">Allocation {{ $index + 1 }}</legend>
+                                            <x-ui.select :id="'allocation-row-'.$index" label="Exchange source row" wire:model="allocations.{{ $index }}.row" required>
+                                                <option value="">Select a row</option>
+                                                @foreach ($this->allocationRows as $row)
+                                                    <option value="{{ $row['number'] }}">Row {{ $row['number'] }} · {{ $row['data']['HC'] ?? '' }} · {{ $row['data']['value'] ?? '' }} · {{ $row['data']['expenditure_type'] ?? '' }}</option>
+                                                @endforeach
+                                            </x-ui.select>
+                                            <x-ui.textarea :id="'allocation-reason-'.$index" label="Allocation rationale" wire:model="allocations.{{ $index }}.reason" required />
+                                            @foreach ($allocation['splits'] as $splitIndex => $split)
+                                                <div class="grid gap-4 md:grid-cols-2" wire:key="allocation-{{ $index }}-split-{{ $splitIndex }}">
+                                                    <x-ui.input :id="'allocation-code-'.$index.'-'.$splitIndex" :label="'HC code '.($splitIndex + 1)" wire:model="allocations.{{ $index }}.splits.{{ $splitIndex }}.code" required />
+                                                    <x-ui.input :id="'allocation-ratio-'.$index.'-'.$splitIndex" :label="'Proportion '.($splitIndex + 1)" type="number" step="any" min="0" max="1" wire:model="allocations.{{ $index }}.splits.{{ $splitIndex }}.ratio" required />
+                                                    @if (count($allocation['splits']) > 2)<x-ui.button type="button" variant="secondary" wire:click="removeAllocationSplit({{ $index }}, {{ $splitIndex }})">Remove split {{ $splitIndex + 1 }}</x-ui.button>@endif
+                                                </div>
+                                            @endforeach
+                                            <div class="flex flex-wrap gap-2"><x-ui.button type="button" variant="secondary" wire:click="addAllocationSplit({{ $index }})">Add HC code</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="removeAllocation({{ $index }})">Remove allocation</x-ui.button></div>
+                                        </fieldset>
+                                    @endforeach
+                                    <div class="mt-4"><x-ui.button type="button" variant="secondary" wire:click="addAllocation">Add allocation</x-ui.button></div>
                                 </details>
                                 <p class="mt-2 text-xs text-muted">Required fields: period, geography, expenditure type, value (round currency), SHA 2011 HC and its classification version. Only observed records may be used.</p>
                             @endif
                         </div>
-                    @endif
                     <x-ui.select label="Accounting round" wire:model.live="round" required>
                         <option value="">Select accounting round</option>
                         @foreach ($this->accountingRounds as $accountingRound)
@@ -530,33 +477,7 @@ new class extends Component
                     </x-ui.select>
                     <x-ui.input label="Account version" wire:model="version" required />
                     <x-ui.input label="Expected total (optional)" type="number" step="0.01" wire:model="expectedTotal" />
-                    @if ($inputMode === 'canonical')<div class="md:col-span-2">
-                        <div class="flex items-baseline justify-between gap-3">
-                            <div>
-                                <p class="text-sm font-semibold text-foreground">Canonical facts</p>
-                                <p class="mt-1 text-xs text-muted">Select the approved facts to include in this account snapshot.</p>
-                            </div>
-                            <span class="text-xs font-semibold text-muted">{{ count($selectedFactIds) }} selected</span>
-                        </div>
-                        <div class="mt-3 overflow-x-auto rounded-md border border-border">
-                            <table class="min-w-full text-left text-sm">
-                                <thead class="bg-surface-muted"><tr><th class="w-12 px-4 py-3"><span class="sr-only">Select</span></th><th class="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Fact</th><th class="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source</th><th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Value</th></tr></thead>
-                                <tbody class="divide-y divide-border">
-                                    @forelse ($this->eligibleFacts as $fact)
-                                        <tr wire:key="account-fact-{{ $fact->id }}">
-                                            <td class="px-4 py-3"><input type="checkbox" value="{{ $fact->id }}" wire:model="selectedFactIds" aria-label="Include {{ $fact->sourceRow?->source_label ?? 'canonical fact' }}" class="rounded border-border text-primary focus:ring-primary" /></td>
-                                            <td class="px-4 py-3"><p class="font-medium text-foreground">{{ $fact->sourceRow?->source_label ?? 'Canonical SHA fact' }}</p><p class="text-xs text-muted">{{ $fact->expenditure_type?->value ?? 'SHA fact' }} · {{ $fact->icha_dimensions['health_care_function'] ?? 'Function not recorded' }}</p></td>
-                                            <td class="px-4 py-3 text-xs text-muted">{{ $fact->sourceRow?->stagedSource?->submission?->source_name ?? 'Source not recorded' }} · {{ $fact->sourceRow?->stagedSource?->original_filename ?? 'Preserved payload' }}</td>
-                                            <td class="px-4 py-3 text-right text-sm text-foreground">{{ Number::format((float) $fact->value, precision: config('health_financing.display.currency_decimal_places', 2)) }} {{ $fact->unit }}</td>
-                                        </tr>
-                                    @empty
-                                        <tr><td colspan="4" class="px-4 py-6 text-center text-sm text-muted">No approved facts match this round, period, and geography.</td></tr>
-                                    @endforelse
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>@endif
-                    <div class="md:col-span-2 flex justify-end border-t border-border pt-5"><x-ui.button type="submit" :disabled="$inputMode === 'exchange' && (! auth()->user()->can('view:exchange-datasets') || $this->exchangeInputs->isEmpty())" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
+                    <div class="md:col-span-2 flex justify-end border-t border-border pt-5"><x-ui.button type="submit" :disabled="! auth()->user()->can('view:exchange-datasets') || $this->exchangeInputs->isEmpty()" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
                     @if ($errors->any())
                         <x-ui.alert variant="danger" title="Account could not be assembled">
                             <ul class="list-disc space-y-1 pl-5" role="alert">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>

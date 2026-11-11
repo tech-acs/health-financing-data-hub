@@ -137,6 +137,10 @@ new class extends Component
             ->whereBelongsTo(auth()->user(), 'submitter')
             ->where('status', SourceSubmissionStatus::Quarantined)
             ->findOrFail($submissionId);
+        foreach ($submission->concepts ?? [] as $concept) {
+            abort_if(app(\App\Services\SourceAuthorizationGrantService::class)->isUseWithdrawn((int) $submission->source_authorization_grant_id,
+                ['concept' => $concept, 'period' => $submission->period, 'geography' => $submission->geography], 'access'), 403);
+        }
         /** @var array<string, mixed> $metadata */
         $metadata = is_array($submission->getAttribute('raw_metadata')) ? $submission->getAttribute('raw_metadata') : [];
 

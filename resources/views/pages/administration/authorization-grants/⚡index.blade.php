@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceAuthorizationWithdrawal;
 use App\Models\DataSource;
 use App\Models\User;
 use App\Models\DomainConcept;
@@ -32,6 +33,9 @@ new class extends Component
     public ?int $dataSourceId = null;
 
     public string $grantName = '';
+
+    /** @var array<int, string> */
+    public array $retentionNotes = [];
 
     /** @deprecated Kept for existing Livewire callers while the UI uses grantName. */
     public string $sourceName = '';
@@ -226,6 +230,15 @@ new class extends Component
         $this->authorize('update', $grant);
         $this->grantService->expire($grant, auth()->user());
         $this->message = 'Grant expired.';
+    }
+
+    public function reviewRetention(int $withdrawalId, string $decision): void
+    {
+        $withdrawal = SourceAuthorizationWithdrawal::query()->where('country_code', config('health_financing.instance.country_code'))
+            ->findOrFail($withdrawalId);
+        $this->grantService->reviewRetention(auth()->user(), $withdrawal, $decision, $this->retentionNotes[$withdrawalId] ?? '');
+        $this->message = $decision === 'purge' ? 'Isolated material purged; audit metadata retained.' : 'Material remains quarantined pending isolation and disposal.';
+        unset($this->retentionNotes[$withdrawalId]);
     }
 
     public function revokeGrant(int $grantId, ?string $reason = null): void
@@ -548,7 +561,21 @@ new class extends Component
                         <h3 class="font-semibold text-foreground">Previous scoped withdrawals</h3>
                         <ul class="space-y-2 text-muted">
                             @foreach ($selectedGrant->withdrawals as $withdrawal)
-                                <li>{{ $withdrawal->concept }} · {{ $withdrawal->period }} · {{ $withdrawal->geography }} · {{ implode(', ', $withdrawal->operations) }} — {{ $withdrawal->reason }}</li>
+                                <li>
+                                    {{ $withdrawal->concept }} · {{ $withdrawal->period }} · {{ $withdrawal->geography }} · {{ implode(', ', $withdrawal->operations) }} — {{ $withdrawal->reason }}
+                                    @if ($withdrawal->retention_status)
+                                        <p class="mt-1 font-medium text-foreground">Retention: {{ str($withdrawal->retention_status)->lower()->headline() }}@if ($withdrawal->retention_review_note) · {{ $withdrawal->retention_review_note }}@endif</p>
+                                        @if ($withdrawal->retention_status !== 'PURGED')
+                                            <div class="mt-2 space-y-2">
+                                                <x-ui.textarea :label="'Retention review note for withdrawal #'.$withdrawal->id" wire:model="retentionNotes.{{ $withdrawal->id }}" />
+                                                <div class="flex flex-wrap gap-2">
+                                                    <x-ui.button type="button" size="sm" variant="secondary" wire:click="reviewRetention({{ $withdrawal->id }}, 'isolation_required')" wire:loading.attr="disabled" wire:target="reviewRetention">Record isolation required</x-ui.button>
+                                                    <x-ui.button type="button" size="sm" variant="danger" wire:click="reviewRetention({{ $withdrawal->id }}, 'purge')" wire:loading.attr="disabled" wire:target="reviewRetention">Purge isolated material</x-ui.button>
+                                                </div>
+                                            </div>
+                                        @endif
+                                    @endif
+                                </li>
                             @endforeach
                         </ul>
                     </section>

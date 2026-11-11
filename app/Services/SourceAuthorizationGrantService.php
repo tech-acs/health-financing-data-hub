@@ -22,6 +22,7 @@ use App\Models\SourceAuthorizationWithdrawal;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
 use App\Models\SourceRow;
+use App\Models\SourceSubmission;
 use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
@@ -30,6 +31,7 @@ use App\Services\Processing\DatasetDependencyService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -81,7 +83,7 @@ class SourceAuthorizationGrantService
                     if ($scope === []) {
                         return true;
                     }
-                    $row = SourceRow::query()->where('country_code', $grant->country_code)->where('source_row_id', $lineage['source_row_id'] ?? null)->first();
+                    $row = SourceRow::query()->withoutGlobalScope('retention')->where('country_code', $grant->country_code)->where('source_row_id', $lineage['source_row_id'] ?? null)->first();
 
                     return $row !== null && array_intersect_assoc($scope, $row->only(['concept', 'period', 'geography'])) === $scope;
                 })) {
@@ -117,9 +119,6 @@ class SourceAuthorizationGrantService
             'operations.*' => ['required', 'distinct', Rule::in($grant->operations ?? [])],
             'reason' => ['required', 'string', 'min:10', 'max:2000'],
         ])->validate();
-        if (in_array('retention', $validated['operations'], true)) {
-            throw ValidationException::withMessages(['operations' => 'Retention withdrawal requires immediate material purge and is not available until scoped purge is implemented.']);
-        }
 
         return DB::transaction(function () use ($administrator, $grant, $validated): SourceAuthorizationWithdrawal {
             $grant = SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))
@@ -132,6 +131,7 @@ class SourceAuthorizationGrantService
                 'source_authorization_grant_id' => $grant->id,
                 'actor_user_id' => $administrator->id,
                 'country_code' => $grant->country_code,
+                'retention_status' => in_array('retention', $validated['operations'], true) ? 'PENDING_REVIEW' : null,
             ]);
             if (array_intersect($validated['operations'], ['access', 'reuse', 'publication', 'retention'])) {
                 $this->releaseImpact->flagForReview($grant);
@@ -139,6 +139,86 @@ class SourceAuthorizationGrantService
 
             return $withdrawal;
         });
+    }
+
+    public function reviewRetention(User $administrator, SourceAuthorizationWithdrawal $withdrawal, string $decision, string $note): SourceAuthorizationWithdrawal
+    {
+        $grant = SourceAuthorizationGrant::query()->findOrFail($withdrawal->source_authorization_grant_id);
+        Gate::forUser($administrator)->authorize('update', $grant);
+        Validator::make(['decision' => $decision, 'note' => $note], [
+            'decision' => ['required', Rule::in(['purge', 'isolation_required'])],
+            'note' => ['required', 'string', 'min:10', 'max:2000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($administrator, $withdrawal, $grant, $decision, $note): SourceAuthorizationWithdrawal {
+            $withdrawal = SourceAuthorizationWithdrawal::query()->where('country_code', $grant->country_code)
+                ->lockForUpdate()->findOrFail($withdrawal->id);
+            $operations = $withdrawal->getAttribute('operations');
+            if (! is_array($operations) || ! in_array('retention', $operations, true) || $withdrawal->retention_status === 'PURGED') {
+                throw ValidationException::withMessages(['decision' => 'This withdrawal does not have material awaiting retention review.']);
+            }
+            if ($decision === 'purge') {
+                $this->purgeIsolatedMaterial($administrator, $grant, $withdrawal);
+            }
+            $withdrawal->update([
+                'retention_status' => $decision === 'purge' ? 'PURGED' : 'ISOLATION_REQUIRED',
+                'retention_reviewed_by_user_id' => $administrator->id,
+                'retention_reviewed_at' => now(),
+                'retention_review_note' => $note,
+            ]);
+
+            return $withdrawal;
+        });
+    }
+
+    /** Redact immutable source material only after a recorded retention withdrawal; preserve identity and checksums for audit. */
+    private function purgeIsolatedMaterial(User $administrator, SourceAuthorizationGrant $grant, SourceAuthorizationWithdrawal $withdrawal): void
+    {
+        $scope = $withdrawal->only(['concept', 'period', 'geography']);
+        $impact = $this->impact($administrator, $grant, $scope);
+        if (collect($impact)->except('warehouse')->contains(fn (array $ids): bool => $ids !== [])) {
+            throw ValidationException::withMessages(['decision' => 'Derived material must be isolated and disposed of before the source can be purged.']);
+        }
+        $submissions = SourceSubmission::query()->where('country_code', $grant->country_code)
+            ->where('source_authorization_grant_id', $grant->id)->where('period', $scope['period'])
+            ->where('geography', $scope['geography'])->get()->filter(fn (SourceSubmission $submission): bool => is_array($submission->getAttribute('concepts'))
+                && in_array($scope['concept'], $submission->getAttribute('concepts'), true));
+        if ($submissions->contains(fn (SourceSubmission $submission): bool => $submission->getAttribute('concepts') !== [$scope['concept']])) {
+            throw ValidationException::withMessages(['decision' => 'A preserved source payload includes other concepts. Isolate the material before purging this scope.']);
+        }
+        $staged = StagedSource::query()->where('country_code', $grant->country_code)
+            ->whereIn('source_submission_id', $submissions->pluck('id'))->get();
+        $rows = SourceRow::query()->withoutGlobalScope('retention')->where('country_code', $grant->country_code)
+            ->whereIn('staged_source_id', $staged->pluck('id'))->get();
+        if ($rows->contains(fn (SourceRow $row): bool => $row->concept !== $scope['concept'] || $row->period !== $scope['period'] || $row->geography !== $scope['geography'] || $row->canonicalFacts()->exists())) {
+            throw ValidationException::withMessages(['decision' => 'A source row is shared with another scope or derived material. Isolate it before purging.']);
+        }
+        $versions = WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
+            ->whereIn('id', $impact['warehouse'])->get();
+        foreach ([...$submissions, ...$staged, ...$versions] as $material) {
+            $path = $material->file_path;
+            $disk = Storage::disk($material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default'));
+            if ($path !== null && $path !== '' && $disk->exists($path) && ! $disk->delete($path)) {
+                throw ValidationException::withMessages(['decision' => 'The preserved material could not be removed. Retry retention review.']);
+            }
+        }
+        foreach ($submissions as $submission) {
+            DB::table('source_submissions')->where('id', $submission->id)->where('country_code', $grant->country_code)
+                ->update(['payload_content' => null, 'file_path' => null]);
+        }
+        foreach ($staged as $source) {
+            DB::table('staged_sources')->where('id', $source->id)->where('country_code', $grant->country_code)
+                ->update(['payload_content' => null, 'file_path' => null, 'payload_manifest' => json_encode([], JSON_THROW_ON_ERROR)]);
+        }
+        foreach ($rows as $row) {
+            DB::table('source_rows')->where('id', $row->id)->where('country_code', $grant->country_code)->update([
+                'source_code' => null, 'source_label' => '[purged]', 'value' => 0, 'unit' => '[purged]',
+                'payload_locator' => '[purged]', 'raw_payload' => null, 'lineage' => null,
+            ]);
+        }
+        foreach ($versions as $version) {
+            $version->update(['preview' => [], 'file_path' => '', 'pipeline_manifest' => []]);
+        }
     }
 
     /** @param array<string, mixed> $scope */

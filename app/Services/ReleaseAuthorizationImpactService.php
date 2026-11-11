@@ -65,7 +65,7 @@ class ReleaseAuthorizationImpactService
                         if (! is_array($lineage) || ! in_array($lineage['staged_source_id'] ?? null, $legacySourceIds, true)) {
                             return false;
                         }
-                        $row = SourceRow::query()->where('country_code', $grant->country_code)
+                        $row = SourceRow::query()->withoutGlobalScope('retention')->where('country_code', $grant->country_code)
                             ->where('source_row_id', $lineage['source_row_id'] ?? null)->first();
 
                         return $row !== null && $restricted($row->only(['concept', 'period', 'geography']));

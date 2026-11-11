@@ -223,7 +223,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     $exchangeGrant = SourceAuthorizationGrant::factory()->create([
         'status' => 'ACTIVE', 'effective_from' => now()->subDay(), 'effective_until' => now()->addYear(),
         'concepts' => ['health_spending', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'],
-        'operations' => ['access', 'staging', 'transformation', 'reuse', 'export'],
+        'operations' => ['access', 'staging', 'transformation', 'reuse', 'export', 'retention'],
     ]);
     $exchangeGrant->authorizedUsers()->attach($analyst);
     $warehouse = app(WarehouseCollectionService::class)->collect($analyst, [
@@ -474,6 +474,14 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect($accountService->canDisclose($safeAccount))->toBeTrue()
         ->and($safePackage->fresh()->is_current)->toBeTrue()
         ->and($mixedPackage->fresh()->affected_dependencies[0]['account_ids'])->toBe([$account->id]);
+    $retention = $grants->withdraw($analyst, $exchangeGrant, [...$scope, 'operations' => ['retention']], 'Source owner withdrew scoped material retention.');
+    expect($retention->retention_status)->toBe('PENDING_REVIEW')
+        ->and($grants->impact($analyst, $exchangeGrant, $scope)['sha_account'])->toContain($account->id)
+        ->and($grants->impact($analyst, $exchangeGrant, $scope)['exchange'])->toContain($input->id)
+        ->and($accountService->canDisclose($safeAccount))->toBeTrue();
+    expect(fn () => $grants->reviewRetention($analyst, $retention, 'purge', 'The account must be isolated before disposal.'))->toThrow(ValidationException::class);
+    $grants->reviewRetention($analyst, $retention, 'isolation_required', 'The Exchange dataset and account need separate disposal review.');
+    expect($retention->fresh()->retention_status)->toBe('ISOLATION_REQUIRED');
     app(SourceAuthorizationGrantService::class)->revoke($exchangeGrant, $analyst, 'Source owner withdrew reuse authorization.');
     $impact = app(SourceAuthorizationGrantService::class)->impact($analyst, $exchangeGrant);
     expect($impact['warehouse'])->toContain($warehouse->id)

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\SourceRowStatus;
 use App\Models\Concerns\HasInstanceScope;
 use Database\Factories\SourceRowFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,18 @@ class SourceRow extends Model
 
     protected static function booted(): void
     {
+        static::addGlobalScope('retention', function (Builder $query): void {
+            $query->whereNotExists(function ($withdrawals): void {
+                $withdrawals->selectRaw('1')->from('source_authorization_withdrawals as withdrawn')
+                    ->join('staged_sources as source', 'source.id', '=', 'source_rows.staged_source_id')
+                    ->whereColumn('withdrawn.source_authorization_grant_id', 'source.source_authorization_grant_id')
+                    ->whereColumn('withdrawn.country_code', 'source_rows.country_code')
+                    ->whereColumn('withdrawn.concept', 'source_rows.concept')
+                    ->whereColumn('withdrawn.period', 'source_rows.period')
+                    ->whereColumn('withdrawn.geography', 'source_rows.geography')
+                    ->whereJsonContains('withdrawn.operations', 'retention');
+            });
+        });
         static::updating(function (SourceRow $row): void {
             $immutableFields = ['staged_source_id', 'concept', 'source_code', 'source_label', 'value', 'unit', 'period', 'geography', 'payload_locator', 'raw_payload', 'lineage'];
             if (array_intersect($immutableFields, array_keys($row->getDirty())) !== []) {

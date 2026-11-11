@@ -45,3 +45,24 @@ it('persists a scoped use withdrawal through the authorized action without revok
         ->get(route('administration.authorization-grants', ['action' => 'withdraw', 'grant' => $grant->id]))
         ->assertForbidden();
 });
+
+it('shows pending retention review and records the isolation decision through the administrator page', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'],
+        'geographies' => ['national'], 'operations' => ['access', 'retention'],
+    ]);
+    $withdrawal = app(\App\Services\SourceAuthorizationGrantService::class)->withdraw($administrator, $grant, [
+        'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['retention'],
+    ], 'Source owner ended retention.');
+
+    Livewire::actingAs($administrator)->test('pages::administration.authorization-grants.index')
+        ->set('action', 'withdraw')->set('actionGrantId', $grant->id)
+        ->assertSee('Pending Review')
+        ->set('retentionNotes.'.$withdrawal->id, 'Material is shared and requires isolation before purging.')
+        ->call('reviewRetention', $withdrawal->id, 'isolation_required')
+        ->assertSet('message', 'Material remains quarantined pending isolation and disposal.');
+
+    expect($withdrawal->fresh()->retention_status)->toBe('ISOLATION_REQUIRED')
+        ->and($withdrawal->fresh()->retention_reviewed_by_user_id)->toBe($administrator->id);
+});

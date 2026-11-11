@@ -21,7 +21,7 @@ test('a correction flags versioned downstream results without starting a run or 
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
     $user->assignRole('exchange-analyst');
-    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export', 'retention']]);
     $grant->authorizedUsers()->attach([$user->id, $manager->id]);
     $warehouse = app(WarehouseCollectionService::class);
     $collect = fn (string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March 2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', $csv));
@@ -104,6 +104,9 @@ test('a correction flags versioned downstream results without starting a run or 
         ->and($processing->execute($user, $workflow, [])->status)->toBe('SUCCEEDED')
         ->and($grants->authorize($user, ['grant_id' => $grant->id, 'concept' => 'insurance', 'period' => '2024', 'geography' => 'national', 'operation' => 'export'])->id)->toBe($grant->id);
     $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertForbidden();
+    $grants->withdraw($manager, $grant, ['concept' => 'insurance', 'period' => '2024', 'geography' => 'national', 'operations' => ['retention']], 'Source owner withdrew retention of insurance records.');
+    expect(fn () => $grants->authorize($user, ['grant_id' => $grant->id, 'concept' => 'insurance', 'period' => '2024', 'geography' => 'national', 'operation' => 'access']))->toThrow(AuthorizationException::class);
+    expect($exchange->preview($user, $old))->not->toBeEmpty();
     $grant->update(['effective_until' => now()->subMinute()]);
     expect($processing->viewRun($user, $run->fresh())->results)->toBe([]);
     $grant->update(['effective_until' => now()->addYear()]);

@@ -10,8 +10,12 @@ use App\Enums\SourceIngestionPipelineStatus;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Models\ApprovalWork;
 use App\Models\DataSource;
+use App\Models\ExchangeDataset;
 use App\Models\Geography;
+use App\Models\GhedSubmissionPackage;
+use App\Models\NationalReportArtifact;
 use App\Models\ShaAccount;
+use App\Models\SimulatorRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceAuthorizationGrantEvent;
 use App\Models\SourceAuthorizationWithdrawal;
@@ -34,11 +38,11 @@ class SourceAuthorizationGrantService
 {
     public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact, private readonly DatasetDependencyService $dependencies) {}
 
-    /** @param array<string, string> $scope @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>, release: array<int, int>} */
+    /** @param array<string, string> $scope @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>, release: array<int, int>, ghed_submission: array<int, int>, national_report: array<int, int>, simulator_run: array<int, int>} */
     public function impact(User $administrator, SourceAuthorizationGrant $grant, array $scope = []): array
     {
         Gate::forUser($administrator)->authorize('view', $grant);
-        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'release' => []];
+        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
         foreach (WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
             ->where('source_authorization_grant_id', $grant->id)->lazyById(200) as $version) {
             if ($scope !== [] && array_intersect_assoc($scope, $version->authorized_scope ?? []) !== $scope) {
@@ -48,6 +52,21 @@ class SourceAuthorizationGrantService
             foreach ($this->dependencies->dependents($grant->country_code, 'warehouse', $version->id) as $node) {
                 if (array_key_exists($node['kind'], $impact)) {
                     $impact[$node['kind']][] = $node['id'];
+                }
+            }
+        }
+        foreach (ExchangeDataset::query()->select(['id', 'country_code', 'metadata'])->where('country_code', $grant->country_code)->lazyById(200) as $dataset) {
+            if (collect($dataset->metadata['access_conditions'] ?? [])->contains(fn ($condition): bool => is_array($condition)
+                && ($condition['grant_id'] ?? null) === $grant->id
+                && ($scope === [] || array_intersect_assoc($scope, $condition['scope'] ?? []) === $scope))) {
+                $impact['exchange'][] = $dataset->id;
+            }
+        }
+        if ($impact['exchange'] !== []) {
+            foreach (ShaAccount::query()->select(['id', 'country_code', 'source_lineage'])->where('country_code', $grant->country_code)->lazyById(200) as $account) {
+                if (collect($account->getAttribute('source_lineage') ?? [])->contains(fn ($lineage): bool => is_array($lineage)
+                    && in_array($lineage['exchange_version_id'] ?? null, $impact['exchange'], true))) {
+                    $impact['sha_account'][] = $account->id;
                 }
             }
         }
@@ -76,6 +95,12 @@ class SourceAuthorizationGrantService
                 $impact['release'][] = $package->id;
             }
         }
+        $impact['ghed_submission'] = GhedSubmissionPackage::query()->where('country_code', $grant->country_code)
+            ->whereIn('statistical_release_package_id', $impact['release'])->pluck('id')->all();
+        $impact['national_report'] = NationalReportArtifact::query()->where('country_code', $grant->country_code)
+            ->whereIn('statistical_release_package_id', $impact['release'])->pluck('id')->all();
+        $impact['simulator_run'] = SimulatorRun::query()->where('country_code', $grant->country_code)
+            ->whereIn('statistical_release_package_id', $impact['release'])->pluck('id')->all();
 
         return array_map(fn (array $ids): array => array_values(array_unique($ids)), $impact);
     }
@@ -92,18 +117,20 @@ class SourceAuthorizationGrantService
             'operations.*' => ['required', 'distinct', Rule::in($grant->operations ?? [])],
             'reason' => ['required', 'string', 'min:10', 'max:2000'],
         ])->validate();
-        if ($grant->getRawOriginal('status') !== SourceAuthorizationGrantStatus::Active->value) {
-            throw ValidationException::withMessages(['grant' => 'Only active grants can have a use withdrawn.']);
-        }
 
         return DB::transaction(function () use ($administrator, $grant, $validated): SourceAuthorizationWithdrawal {
+            $grant = SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))
+                ->lockForUpdate()->findOrFail($grant->id);
+            if ($grant->getRawOriginal('status') !== SourceAuthorizationGrantStatus::Active->value) {
+                throw ValidationException::withMessages(['grant' => 'Only active grants can have a use withdrawn.']);
+            }
             $withdrawal = SourceAuthorizationWithdrawal::create([
                 ...$validated,
                 'source_authorization_grant_id' => $grant->id,
                 'actor_user_id' => $administrator->id,
                 'country_code' => $grant->country_code,
             ]);
-            if (array_intersect($validated['operations'], ['access', 'reuse', 'publication'])) {
+            if (array_intersect($validated['operations'], ['access', 'reuse', 'publication', 'retention'])) {
                 $this->releaseImpact->flagForReview($grant);
             }
 
@@ -131,7 +158,8 @@ class SourceAuthorizationGrantService
             && ! SourceAuthorizationWithdrawal::query()->where('source_authorization_grant_id', $grantId)
                 ->where('country_code', config('health_financing.instance.country_code'))
                 ->where('concept', $scope['concept'])->where('period', $scope['period'])
-                ->where('geography', $scope['geography'])->whereJsonContains('operations', $operation)->exists();
+                ->where('geography', $scope['geography'])
+                ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists();
     }
 
     /** @param array<string, mixed> $scope */
@@ -144,7 +172,7 @@ class SourceAuthorizationGrantService
         return SourceAuthorizationWithdrawal::query()->where('country_code', config('health_financing.instance.country_code'))
             ->where('source_authorization_grant_id', $grantId)->where('concept', $scope['concept'])
             ->where('period', $scope['period'])->where('geography', $scope['geography'])
-            ->whereJsonContains('operations', $operation)->exists();
+            ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists();
     }
 
     /**
@@ -370,7 +398,7 @@ class SourceAuthorizationGrantService
             || SourceAuthorizationWithdrawal::query()->where('source_authorization_grant_id', $request['grant_id'])
                 ->where('country_code', config('health_financing.instance.country_code'))
                 ->where('concept', $concept)->where('period', $period)->where('geography', $geography)
-                ->whereJsonContains('operations', $operation)->exists()) {
+                ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists()) {
             throw new AuthorizationException('No valid Ethiopia source authorization grant covers this request.');
         }
 

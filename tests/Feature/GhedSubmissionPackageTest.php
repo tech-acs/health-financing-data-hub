@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\GhedExportProfileService;
 use App\Services\GhedSubmissionPackageService;
 use App\Services\ReleaseOutputService;
+use App\Services\SourceAuthorizationGrantService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -116,6 +117,7 @@ test('previously generated exports stop serving data when a source grant expires
     $service = app(GhedSubmissionPackageService::class);
     $submission = $service->generate($administrator, $profile->id, $package->id);
     expect($submission->status)->toBe('GENERATED');
+    expect(app(SourceAuthorizationGrantService::class)->impact($administrator, $grant)['ghed_submission'])->toContain($submission->id);
 
     $grant->update(['effective_until' => now()->subMinute()]);
     expect(fn () => app(ReleaseOutputService::class)->packageFor($administrator, $package->fresh()))->toThrow(HttpException::class);

@@ -38,6 +38,7 @@ use App\Services\IndicatorExplorerService;
 use App\Services\PresentationEvidenceService;
 use App\Services\Processing\ProcessingMappingService;
 use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\ReleaseAuthorizationImpactService;
 use App\Services\ReleaseOutputService;
 use App\Services\ShaAccountService;
 use App\Services\SimulatorRunService;
@@ -221,7 +222,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     Storage::fake(config('filesystems.default'));
     $exchangeGrant = SourceAuthorizationGrant::factory()->create([
         'status' => 'ACTIVE', 'effective_from' => now()->subDay(), 'effective_until' => now()->addYear(),
-        'concepts' => ['health_spending'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'concepts' => ['health_spending', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'],
         'operations' => ['access', 'staging', 'transformation', 'reuse', 'export'],
     ]);
     $exchangeGrant->authorizedUsers()->attach($analyst);
@@ -429,13 +430,50 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'calibration_version' => 'calibration-tracer-v1', 'horizon' => '2025-2030',
         'contract_version' => 'simulator-contract-v1', 'environment' => 'testing',
     ]);
-    $exchangeGrant->update(['effective_until' => now()->subMinute()]);
+    $grants = app(SourceAuthorizationGrantService::class);
+    $scope = ['concept' => 'health_spending', 'period' => '2024', 'geography' => 'national'];
+    $scopedImpact = $grants->impact($analyst, $exchangeGrant, $scope);
+    expect($scopedImpact['warehouse'])->toContain($warehouse->id)
+        ->and($scopedImpact['processing_run'])->toContain($processingRun->id)
+        ->and($scopedImpact['exchange'])->toContain($input->id)
+        ->and($scopedImpact['sha_account'])->toContain($account->id)
+        ->and($scopedImpact['release'])->toContain($replacement->id)
+        ->and($scopedImpact['simulator_run'])->toContain($run->id, $pending->id)
+        ->and($grants->impact($analyst, $exchangeGrant, ['concept' => 'insurance', 'period' => '2024', 'geography' => 'national'])['sha_account'])->toBe([]);
+    $grants->withdraw($analyst, $exchangeGrant, [...$scope, 'operations' => ['reuse']], 'Source owner withdrew this scope from downstream reuse.');
     (new ProcessSimulatorRun($pending->id))->handle(mock(SimulatorRunner::class), app(ReleaseOutputService::class));
     expect($presentation->resolve(null, PresentationModule::IndicatorExplorer)->available)->toBeFalse()
         ->and(app(IndicatorExplorerService::class)->query(null)->rows)->toBe([])
         ->and($pending->fresh()->failure_code)->toBe('baseline_authorization_withdrawn')
         ->and(app(CurrentReleaseService::class)->latestPublishedForInstance())->toBeNull()
-        ->and($replacement->fresh()->is_current)->toBeFalse();
+        ->and($replacement->fresh()->is_current)->toBeFalse()
+        ->and($exchangeGrant->fresh()->status->value)->toBe('ACTIVE')
+        ->and($accountService->canDisclose($account->fresh()))->toBeFalse()
+        ->and($grants->authorize($analyst, ['grant_id' => $exchangeGrant->id, 'concept' => 'insurance', 'period' => '2024', 'geography' => 'national', 'operation' => 'reuse'])->id)->toBe($exchangeGrant->id);
+    expect(fn () => $accountService->viewAccount($analyst, $account->fresh()))->toThrow(HttpException::class);
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);
+    expect(fn () => app(ExchangeDatasetService::class)->preview($analyst, $input->fresh()))->toThrow(HttpException::class);
+    $otherGrant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'concepts' => ['insurance'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'operations' => ['access', 'reuse', 'export'], 'effective_until' => now()->addYear(),
+    ]);
+    $otherDataset = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $processingRun->id,
+        'output_name' => 'unaffected-insurance', 'records' => [],
+        'metadata' => ['access_conditions' => [['grant_id' => $otherGrant->id,
+            'scope' => ['concept' => 'insurance', 'period' => '2024', 'geography' => 'national']]]],
+    ]);
+    $safeAccount = ShaAccount::factory()->create(['source_lineage' => [['exchange_version_id' => $otherDataset->id]], 'version' => 'safe-insurance-v1']);
+    $safePackage = StatisticalReleasePackage::factory()->create(['reference_period' => '2025', 'reference_periods' => ['2025'], 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $safePackage->id, 'output_type' => 'sha_account', 'sha_account_id' => $safeAccount->id, 'derived_indicator_id' => null]);
+    $mixedPackage = StatisticalReleasePackage::factory()->create(['reference_period' => '2026', 'reference_periods' => ['2026'], 'status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    foreach ([$account, $safeAccount] as $itemAccount) {
+        ReleasePackageItem::factory()->create(['statistical_release_package_id' => $mixedPackage->id, 'output_type' => 'sha_account', 'sha_account_id' => $itemAccount->id, 'derived_indicator_id' => null, 'output_code' => 'account-'.$itemAccount->id]);
+    }
+    app(ReleaseAuthorizationImpactService::class)->flagForReview($exchangeGrant);
+    expect($accountService->canDisclose($safeAccount))->toBeTrue()
+        ->and($safePackage->fresh()->is_current)->toBeTrue()
+        ->and($mixedPackage->fresh()->affected_dependencies[0]['account_ids'])->toBe([$account->id]);
     app(SourceAuthorizationGrantService::class)->revoke($exchangeGrant, $analyst, 'Source owner withdrew reuse authorization.');
     $impact = app(SourceAuthorizationGrantService::class)->impact($analyst, $exchangeGrant);
     expect($impact['warehouse'])->toContain($warehouse->id)

@@ -49,7 +49,7 @@ class ReleaseAuthorizationImpactService
             return $withdrawals->contains(fn (SourceAuthorizationWithdrawal $withdrawal): bool => in_array($scope['concept'] ?? null, [$withdrawal->concept], true)
                 && in_array($scope['period'] ?? null, [$withdrawal->period], true)
                 && in_array($scope['geography'] ?? null, [$withdrawal->geography], true)
-                && array_intersect($withdrawal->getAttribute('operations'), ['access', 'reuse', 'publication']) !== []);
+                && array_intersect($withdrawal->getAttribute('operations'), ['access', 'reuse', 'publication', 'retention']) !== []);
         };
         $exchangeIds = ExchangeDataset::query()->select(['id', 'country_code', 'metadata'])->where('country_code', $grant->country_code)->lazyById(100)
             ->filter(fn (ExchangeDataset $dataset): bool => collect($dataset->metadata['access_conditions'] ?? [])
@@ -76,20 +76,19 @@ class ReleaseAuthorizationImpactService
         }
         foreach (StatisticalReleasePackage::query()->where('country_code', $grant->country_code)
             ->with(['items.derivedIndicator'])->lazyById(100) as $package) {
-            $affected = $package->items->contains(function ($item) use ($accountIds): bool {
-                if (in_array($item->sha_account_id, $accountIds, true)) {
-                    return true;
-                }
-
-                return collect($item->derivedIndicator?->getAttribute('dependency_manifest') ?? [])
-                    ->contains(fn ($dependency): bool => is_array($dependency) && in_array($dependency['sha_account_id'] ?? null, $accountIds, true));
-            });
-            if ($affected) {
+            $packageAccountIds = $package->items->flatMap(fn ($item): array => [
+                $item->sha_account_id,
+                ...collect($item->derivedIndicator?->getAttribute('dependency_manifest') ?? [])->pluck('sha_account_id')->all(),
+            ])->filter(fn ($id): bool => in_array($id, $accountIds, true))->unique()->values()->all();
+            if ($packageAccountIds !== []) {
                 $prior = $package->getAttribute('affected_dependencies');
                 $prior = is_array($prior) ? $prior : [];
+                if (collect($prior)->contains(fn ($item): bool => is_array($item) && ($item['reason'] ?? null) === 'source_authorization_withdrawn' && ($item['grant_id'] ?? null) === $grant->id && ($item['account_ids'] ?? []) === $packageAccountIds)) {
+                    continue;
+                }
                 DB::table($package->getTable())->where('id', $package->id)->update([
                     'is_current' => false,
-                    'affected_dependencies' => json_encode([...$prior, ['reason' => 'source_authorization_withdrawn', 'grant_id' => $grant->id, 'account_ids' => $accountIds]], JSON_THROW_ON_ERROR),
+                    'affected_dependencies' => json_encode([...$prior, ['reason' => 'source_authorization_withdrawn', 'grant_id' => $grant->id, 'account_ids' => $packageAccountIds]], JSON_THROW_ON_ERROR),
                     'updated_at' => now(),
                 ]);
             }

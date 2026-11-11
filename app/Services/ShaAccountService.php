@@ -85,8 +85,10 @@ class ShaAccountService
             }
             if (isset($lineage['exchange_version_id'])) {
                 $dataset = ExchangeDataset::query()->where('country_code', $account->country_code)->find($lineage['exchange_version_id']);
-                if ($dataset === null || collect($dataset->metadata['access_conditions'] ?? [])->contains(
-                    fn (array $condition): bool => ! $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], $operation)
+                $conditions = $dataset?->metadata['access_conditions'] ?? null;
+                if (! is_array($conditions) || $conditions === [] || collect($conditions)->contains(
+                    fn ($condition): bool => ! is_array($condition) || ! isset($condition['grant_id'])
+                        || ! $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], $operation)
                 )) {
                     return false;
                 }

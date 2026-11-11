@@ -524,9 +524,20 @@ new class extends Component
                         <p class="text-muted">No recorded dependencies for this scope.</p>
                     @else
                         <ul class="space-y-1 text-muted">
-                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output', 'release' => 'Release package'] as $kind => $label)
+                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output', 'release' => 'Release package', 'ghed_submission' => 'GHED submission', 'national_report' => 'National report', 'simulator_run' => 'Simulator run'] as $kind => $label)
                                 @foreach ($this->dependencyImpact[$kind] as $id)
-                                    <li>{{ $label }} #{{ $id }}@if ($kind === 'sha_account' && ($account = $this->impactedAccounts->get($id))) · {{ $account->version }} · {{ data_get($account->source_lineage, '0.selection_reason') ?? (data_get($account->source_lineage, '0.source_decision_id') ? 'Source decision '.data_get($account->source_lineage, '0.source_decision_id') : 'Source input lineage recorded') }}@endif</li>
+                                    <li>
+                                        {{ $label }} #{{ $id }}
+                                        @if ($kind === 'sha_account' && ($account = $this->impactedAccounts->get($id)))
+                                            · {{ $account->version }}
+                                            @if (data_get($account->source_lineage, '0.exchange_version_id'))
+                                                · Exchange dataset #{{ data_get($account->source_lineage, '0.exchange_version_id') }}
+                                            @endif
+                                            · {{ data_get($account->source_lineage, '0.selection_reason') ?? (data_get($account->source_lineage, '0.source_decision_id') ? 'Source decision '.data_get($account->source_lineage, '0.source_decision_id') : 'Source input lineage recorded') }}
+                                        @elseif (in_array($kind, ['ghed_submission', 'national_report', 'simulator_run'], true))
+                                            · Depends on an affected release package
+                                        @endif
+                                    </li>
                                 @endforeach
                             @endforeach
                         </ul>

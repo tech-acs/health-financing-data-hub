@@ -14,6 +14,7 @@ use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\NationalReportLifecycleService;
+use App\Services\SourceAuthorizationGrantService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -81,6 +82,7 @@ test('an expired historical source blocks a previously published report download
     $service->submitForReview($creator, $artifact);
     $service->publish($approver, $artifact->refresh());
     expect($service->canDownload(null, $artifact->refresh()))->toBeTrue();
+    expect(app(SourceAuthorizationGrantService::class)->impact($creator, $grant)['national_report'])->toContain($artifact->id);
 
     $grant->update(['effective_until' => now()->subMinute()]);
     expect($service->canDownload(null, $artifact->refresh()))->toBeFalse()

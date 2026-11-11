@@ -203,7 +203,8 @@ test('Health Accounts binds an exact compatible Exchange version without changin
         ->and($account->source_lineage[0]['exchange_version_id'])->toBe($dataset->id)
         ->and($account->source_lineage[0]['selection_reason'])->toBe('Prepared evidence is authoritative for this account.')
         ->and($account->rows->first()->lineage['upstream'])->toBe(['source' => 'budget'])
-        ->and(app(DatasetDependencyService::class)->dependents($analyst->country_code, 'exchange', $dataset->id))->toContain(['kind' => 'sha_account', 'id' => $account->id]);
+        ->and(app(DatasetDependencyService::class)->dependents($analyst->country_code, 'exchange', $dataset->id))->toContain(['kind' => 'sha_account', 'id' => $account->id])
+        ->and($service->canDisclose($account))->toBeFalse();
     $service->submitForReview($account, $analyst);
     expect($account->fresh()->status)->toBe(ShaAccountStatus::Review)
         ->and($other->fresh()->records)->toBe([['data' => ['budget_code' => 'A1']]])

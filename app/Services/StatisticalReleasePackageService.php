@@ -137,6 +137,9 @@ class StatisticalReleasePackageService
                 if ($item->shaAccount instanceof ShaAccount) {
                     $this->accountService->verifyExchangeAccess($item->shaAccount, $approver);
                 }
+                if ($item->derivedIndicator instanceof DerivedIndicator) {
+                    $this->verifyIndicatorAccess($item->derivedIndicator, $approver);
+                }
             }
             $excludedOutputs = $package->getAttribute('excluded_outputs');
             $domainGaps = $package->getAttribute('domain_gaps');
@@ -186,7 +189,10 @@ class StatisticalReleasePackageService
             if ($oldPackage->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value || $replacement->getRawOriginal('status') !== StatisticalReleasePackageStatus::Approved->value) {
                 throw ValidationException::withMessages(['package' => 'Release state changed while governance was being approved.']);
             }
-            $oldPackage->update(['status' => StatisticalReleasePackageStatus::Superseded, 'is_current' => false, 'superseded_by_id' => $replacement->id, 'affected_dependencies' => $validated['affected_dependencies']]);
+            if (collect($replacement->getAttribute('affected_dependencies') ?? [])->contains(fn ($entry): bool => is_array($entry) && ($entry['reason'] ?? null) === 'source_authorization_withdrawn')) {
+                throw ValidationException::withMessages(['package' => 'A release awaiting source authorization review cannot be made current.']);
+            }
+            $oldPackage->update(['status' => StatisticalReleasePackageStatus::Superseded, 'is_current' => false, 'superseded_by_id' => $replacement->id, 'affected_dependencies' => [...($oldPackage->getAttribute('affected_dependencies') ?? []), ...$validated['affected_dependencies']]]);
             DB::table($replacement->getTable())->where('id', $replacement->id)->update(['is_current' => true, 'updated_at' => now()]);
 
             return ReleaseSupersession::create(['supersession_id' => (string) Str::uuid(), 'superseded_package_id' => $oldPackage->id, 'replacement_package_id' => $replacement->id, 'country_code' => $oldPackage->country_code, 'reference_period' => $oldPackage->reference_period, 'reason' => $validated['reason'], 'affected_scope' => $validated['affected_scope'], 'old_manifest' => $oldPackage->dependency_manifest, 'new_manifest' => $replacement->dependency_manifest, 'impact' => $validated['impact'], 'affected_dependencies' => $validated['affected_dependencies'], 'reviewer_user_id' => $steward->id, 'approver_user_id' => $approver->id, 'effective_at' => now()]);
@@ -200,7 +206,7 @@ class StatisticalReleasePackageService
             throw ValidationException::withMessages(['package' => 'Only approved packages with a withdrawal reason can be withdrawn.']);
         }
         $this->approvalService->check($approver, ['work_id' => $package->approval_work_id, 'action' => 'approve:package']);
-        $package->update(['status' => StatisticalReleasePackageStatus::Withdrawn, 'is_current' => false, 'withdrawn_at' => now(), 'withdrawal_reason' => $reason, 'withdrawal_scope' => $scope, 'affected_dependencies' => $affectedDependencies]);
+        $package->update(['status' => StatisticalReleasePackageStatus::Withdrawn, 'is_current' => false, 'withdrawn_at' => now(), 'withdrawal_reason' => $reason, 'withdrawal_scope' => $scope, 'affected_dependencies' => [...($package->getAttribute('affected_dependencies') ?? []), ...$affectedDependencies]]);
         ReleaseWithdrawal::create(['withdrawal_id' => (string) Str::uuid(), 'package_id' => $package->id, 'country_code' => $package->country_code, 'reference_period' => $package->reference_period, 'reason' => $reason, 'scope' => $scope, 'manifest' => $package->dependency_manifest, 'affected_dependencies' => $affectedDependencies, 'reviewer_user_id' => $steward->id, 'approver_user_id' => $approver->id, 'effective_at' => now()]);
 
         return $package->refresh();
@@ -230,11 +236,22 @@ class StatisticalReleasePackageService
                 if ($indicator === null || ! $contract instanceof IndicatorContract || $indicator->accounting_round_id !== $round->id || $indicator->getAttribute('period') !== $period || $indicator->getAttribute('geography') !== ($scope['geography'] ?? $indicator->getAttribute('geography')) || ! $this->geographyScopeMatches($indicator, $contract) || ! $this->diseaseScopeMatches($indicator)) {
                     throw ValidationException::withMessages(['items' => 'Every derived indicator must belong to the selected round and match the Ethiopia package period and geography.']);
                 }
+                $this->verifyIndicatorAccess($indicator, $steward);
                 $resolved->push($this->resolvedIndicator($indicator));
             }
         }
 
         return $resolved;
+    }
+
+    private function verifyIndicatorAccess(DerivedIndicator $indicator, User $actor): void
+    {
+        foreach ($indicator->getAttribute('dependency_manifest') ?? [] as $dependency) {
+            if (is_array($dependency) && isset($dependency['sha_account_id'])) {
+                $account = ShaAccount::query()->where('country_code', $actor->country_code)->findOrFail($dependency['sha_account_id']);
+                $this->accountService->verifyExchangeAccess($account, $actor);
+            }
+        }
     }
 
     private function resolvedAccount(ShaAccount $account): array

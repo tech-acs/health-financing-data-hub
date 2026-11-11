@@ -407,6 +407,10 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($replacement->fresh()->affected_dependencies)->not->toBeEmpty();
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $package->fresh()))->toThrow(HttpException::class);
+    expect(fn () => $packageService->assemble($analyst, [
+        'reference_period' => '2024', 'version' => 'indicator-after-withdrawal', 'scope' => ['geography' => 'national'],
+        'quality_assessment' => ['status' => 'PASS'], 'accounting_round_id' => $round->id,
+    ], [['type' => 'derived_indicator', 'id' => $indicator->id]]))->toThrow(HttpException::class);
 });
 
 test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {

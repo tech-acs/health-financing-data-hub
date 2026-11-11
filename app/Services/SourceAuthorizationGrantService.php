@@ -144,7 +144,10 @@ class SourceAuthorizationGrantService
     public function expire(SourceAuthorizationGrant $grant, User $administrator): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('update', $grant);
-        $this->transition($grant, SourceAuthorizationGrantStatus::Active, SourceAuthorizationGrantStatus::Expired, $administrator, SourceAuthorizationGrantEventType::Expired);
+        DB::transaction(function () use ($grant, $administrator): void {
+            $this->transition($grant, SourceAuthorizationGrantStatus::Active, SourceAuthorizationGrantStatus::Expired, $administrator, SourceAuthorizationGrantEventType::Expired);
+            $this->releaseImpact->flagForReview($grant);
+        });
 
         return $grant->refresh();
     }

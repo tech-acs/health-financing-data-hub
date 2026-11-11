@@ -452,7 +452,7 @@ new class extends Component
             <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
-        <div class="max-w-md"><x-ui.select label="Input source" wire:model.live="inputMode" required>
+        <div class="max-w-md"><x-ui.select id="account-input-source" label="Input source" wire:model.live="inputMode" required>
             <option value="exchange">Compatible Data Exchange version</option>
             <option value="canonical">Approved canonical facts (legacy)</option>
         </x-ui.select></div>
@@ -475,13 +475,13 @@ new class extends Component
                             @elseif ($this->exchangeInputs->isEmpty())
                                 <x-ui.empty-state title="No compatible Exchange versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in Data Exchange." icon="accounts" />
                             @else
-                                <x-ui.select label="Pinned Exchange input version" wire:model.live="exchangeDatasetId" required>
+                                <x-ui.select id="account-exchange-version" label="Pinned Exchange input version" wire:model.live="exchangeDatasetId" required>
                                     <option value="">Select exact version</option>
                                     @foreach ($this->exchangeInputs as $input)
                                         <option value="{{ $input->id }}">{{ $input->metadata['name'] ?? $input->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $input->version_number ?? $input->id }} · {{ $input->metadata['coverage'] ?? 'Coverage unspecified' }}</option>
                                     @endforeach
                                 </x-ui.select>
-                                <div class="mt-4"><x-ui.textarea label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
+                                <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
                                 <p class="mt-2 text-xs text-muted">Required fields: period, geography, expenditure type, value (round currency), SHA 2011 HC and its classification version. Only observed records may be used.</p>
                             @endif
                         </div>

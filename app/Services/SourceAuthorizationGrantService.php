@@ -117,6 +117,9 @@ class SourceAuthorizationGrantService
             'operations.*' => ['required', 'distinct', Rule::in($grant->operations ?? [])],
             'reason' => ['required', 'string', 'min:10', 'max:2000'],
         ])->validate();
+        if (in_array('retention', $validated['operations'], true)) {
+            throw ValidationException::withMessages(['operations' => 'Retention withdrawal requires immediate material purge and is not available until scoped purge is implemented.']);
+        }
 
         return DB::transaction(function () use ($administrator, $grant, $validated): SourceAuthorizationWithdrawal {
             $grant = SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))

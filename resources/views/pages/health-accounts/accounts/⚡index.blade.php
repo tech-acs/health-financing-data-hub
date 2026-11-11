@@ -452,6 +452,11 @@ new class extends Component
             <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
+        <div class="max-w-md"><x-ui.select label="Input source" wire:model.live="inputMode" required>
+            <option value="exchange">Compatible Data Exchange version</option>
+            <option value="canonical">Approved canonical facts (legacy)</option>
+        </x-ui.select></div>
+
         @if (empty($this->availablePeriods))
             @if ($inputMode === 'exchange' && ! auth()->user()->can('view:exchange-datasets'))
                 <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
@@ -463,10 +468,6 @@ new class extends Component
         @else
             <x-ui.panel title="Account scope" description="Exchange admission is independent of Health Accounts compatibility. Managers can prepare incompatible data through Data Processing mappings.">
                     <form wire:submit="assemble" class="grid gap-4 md:grid-cols-2">
-                    <x-ui.select label="Input source" wire:model.live="inputMode" required>
-                        <option value="exchange">Compatible Data Exchange version</option>
-                        <option value="canonical">Approved canonical facts (legacy)</option>
-                    </x-ui.select>
                     @if ($inputMode === 'exchange')
                         <div class="md:col-span-2">
                             @if (! auth()->user()->can('view:exchange-datasets'))
@@ -474,7 +475,7 @@ new class extends Component
                             @elseif ($this->exchangeInputs->isEmpty())
                                 <x-ui.empty-state title="No compatible Exchange versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in Data Exchange." icon="accounts" />
                             @else
-                                <x-ui.select label="Pinned Exchange input version" wire:model="exchangeDatasetId" required>
+                                <x-ui.select label="Pinned Exchange input version" wire:model.live="exchangeDatasetId" required>
                                     <option value="">Select exact version</option>
                                     @foreach ($this->exchangeInputs as $input)
                                         <option value="{{ $input->id }}">{{ $input->metadata['name'] ?? $input->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $input->version_number ?? $input->id }} · {{ $input->metadata['coverage'] ?? 'Coverage unspecified' }}</option>

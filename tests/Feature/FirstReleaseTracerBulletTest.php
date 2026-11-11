@@ -239,7 +239,6 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect(ExchangeDataset::count())->toBe(0);
     $processingRun = app(ProcessingWorkflowService::class)->execute($analyst, $workflow, []);
     $input = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
-    $exchangeGrant->update(['operations' => ['access', 'staging', 'reuse', 'export']]);
     expect($processingRun->status)->toBe('SUCCEEDED')
         ->and($input->metadata['provenance']['inputs']['spending']['version_id'])->toBe($warehouse->id);
     $account = $accountService->assembleFromExchange($analyst, [
@@ -305,6 +304,12 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($indicator->dependency_manifest)->toHaveCount(2);
 
     $packageService = app(StatisticalReleasePackageService::class);
+    $exchangeGrant->update(['status' => 'REVOKED']);
+    expect(fn () => $packageService->assemble($analyst, [
+        'reference_period' => '2024', 'version' => 'blocked-release', 'scope' => ['geography' => 'national'],
+        'quality_assessment' => ['status' => 'PASS'], 'accounting_round_id' => $round->id,
+    ], [['type' => 'sha_account', 'id' => $account->id]]))->toThrow(HttpException::class);
+    $exchangeGrant->update(['status' => 'ACTIVE']);
     $package = $packageService->assemble($analyst, [
         'reference_period' => '2024',
         'version' => 'release-tracer-v1',

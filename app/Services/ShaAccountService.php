@@ -86,7 +86,7 @@ class ShaAccountService
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
             throw ValidationException::withMessages(['accounting_round_id' => 'Choose an open round that declares this reporting period.']);
         }
-        $dataset = $this->exchange->inspectProcessingInput($analyst, $validated['exchange_dataset_id']);
+        $dataset = $this->exchange->processingInput($analyst, $validated['exchange_dataset_id']);
         if (! $this->isCompatible($dataset)) {
             throw ValidationException::withMessages(['exchange_dataset_id' => 'This Exchange version does not satisfy Health Accounts input requirements. Ask a manager to prepare a compatible version using processing and mappings.']);
         }
@@ -315,7 +315,7 @@ class ShaAccountService
         if ($account->getRawOriginal('status') !== ShaAccountStatus::Draft->value) {
             throw ValidationException::withMessages(['account' => 'Only draft accounts can be submitted for review.']);
         }
-        $this->assertExchangeAccess($account);
+        $this->verifyExchangeAccess($account);
         $findings = $this->runQualityChecks($account);
         if ($findings->where('severity', ShaQualitySeverity::Critical->value)->isNotEmpty()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings must be resolved before review.']);
@@ -340,7 +340,7 @@ class ShaAccountService
             throw ValidationException::withMessages(['account' => 'Only accounts under review can be approved.']);
         }
         $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
-        $this->assertExchangeAccess($account);
+        $this->verifyExchangeAccess($account);
         if ($account->qualityFindings()->where('severity', ShaQualitySeverity::Critical->value)->where('resolved', false)->exists()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings block approval.']);
         }
@@ -392,7 +392,7 @@ class ShaAccountService
         return $findings;
     }
 
-    private function assertExchangeAccess(ShaAccount $account): void
+    public function verifyExchangeAccess(ShaAccount $account): void
     {
         $lineage = $account->getAttribute('source_lineage');
         $creator = $account->creator;
@@ -401,7 +401,7 @@ class ShaAccountService
         }
         foreach ($lineage as $input) {
             if (is_array($input) && isset($input['exchange_version_id'])) {
-                $this->exchange->inspectProcessingInput($creator, (int) $input['exchange_version_id']);
+                $this->exchange->processingInput($creator, (int) $input['exchange_version_id']);
             }
         }
     }

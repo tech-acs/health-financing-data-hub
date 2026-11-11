@@ -29,7 +29,7 @@ use Illuminate\Validation\ValidationException;
 
 class StatisticalReleasePackageService
 {
-    public function __construct(private readonly ApprovalService $approvalService) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaAccountService $accountService) {}
 
     /**
      * @param  array<string, mixed>  $attributes
@@ -131,6 +131,9 @@ class StatisticalReleasePackageService
                 if (! $this->itemIsEligible($item, $package)) {
                     throw ValidationException::withMessages(['items' => 'Every included output must remain approved, Ethiopia-scoped, and aligned to the package period and scope.']);
                 }
+                if ($item->shaAccount instanceof ShaAccount) {
+                    $this->accountService->verifyExchangeAccess($item->shaAccount);
+                }
             }
             $excludedOutputs = $package->getAttribute('excluded_outputs');
             $domainGaps = $package->getAttribute('domain_gaps');
@@ -216,6 +219,7 @@ class StatisticalReleasePackageService
                 if ($account === null || $account->accounting_round_id !== $round->id || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== ($scope['geography'] ?? $account->getAttribute('geography'))) {
                     throw ValidationException::withMessages(['items' => 'Every SHA account must belong to the selected round and match the Ethiopia package period and geography.']);
                 }
+                $this->accountService->verifyExchangeAccess($account);
                 $resolved->push($this->resolvedAccount($account));
             } else {
                 $indicator = DerivedIndicator::query()->where('country_code', config('health_financing.instance.country_code'))->find($item['id']);

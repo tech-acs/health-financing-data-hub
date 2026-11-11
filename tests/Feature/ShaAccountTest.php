@@ -138,10 +138,16 @@ test('Health Accounts binds an exact compatible Exchange version without changin
     ]);
     expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$dataset->id]);
     expect(fn () => $service->assembleFromExchange($analyst, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $modeled->id, 'period' => '2024', 'geography' => 'national', 'version' => 'modeled']))->toThrow(ValidationException::class);
+    $regional = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'regional',
+        'metadata' => $dataset->metadata,
+        'records' => [['data' => ['period' => '2024', 'geography' => 'region-1', 'expenditure_type' => 'CURRENT', 'value' => '5.00', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011']]],
+    ]);
     $this->withSession(['health_financing.accounting_round_id' => $round->id]);
     Livewire::actingAs($analyst)->test('pages::health-accounts.accounts.index')
-        ->call('create')->assertSee('Prepared health spending')
+        ->call('create')->assertSee('Prepared health spending')->assertSet('geography', 'region-1')
         ->set('exchangeDatasetId', (string) $dataset->id)
+        ->assertSet('geography', 'national')
         ->set('sourceSelectionReason', 'Prepared evidence is authoritative for this account.')
         ->call('assemble')->assertHasNoErrors()
         ->assertSet('message', 'Draft SHA account assembled for review.');
@@ -160,7 +166,7 @@ test('Health Accounts binds an exact compatible Exchange version without changin
     $service->submitForReview($account, $analyst);
     expect($account->fresh()->status)->toBe(ShaAccountStatus::Review)
         ->and($other->fresh()->records)->toBe([['data' => ['budget_code' => 'A1']]])
-        ->and(ExchangeDataset::count())->toBe(3);
+        ->and(ExchangeDataset::count())->toBe(4);
 });
 
 test('Health Accounts rejects incompatible and foreign Exchange inputs without affecting admission', function () {

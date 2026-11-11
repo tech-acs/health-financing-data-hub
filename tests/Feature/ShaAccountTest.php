@@ -132,6 +132,25 @@ test('Health Accounts binds an exact compatible Exchange version without changin
         'records' => [['data' => ['budget_code' => 'A1']]],
     ]);
     expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$dataset->id]);
+    $allocated = $service->assembleFromExchange($analyst, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'allocated-v1',
+        'source_selection_reason' => 'Prepared evidence is authoritative for this account.',
+        'allocations' => [['row' => 1, 'reason' => 'Split by reviewed expenditure proportions.', 'splits' => [
+            ['code' => 'HC.1', 'ratio' => '0.4'], ['code' => 'HC.2', 'ratio' => '0.6'],
+        ]]],
+    ]);
+    expect($allocated->rows)->toHaveCount(2)
+        ->and($allocated->rows->pluck('value')->all())->toBe(['50.00000000', '75.00000000'])
+        ->and($allocated->rows->first()->lineage['allocation']['reason'])->toBe('Split by reviewed expenditure proportions.');
+    expect(fn () => $service->assembleFromExchange($analyst, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'invalid-allocation',
+        'source_selection_reason' => 'Prepared evidence is authoritative for this account.',
+        'allocations' => [['row' => 1, 'reason' => 'Split by reviewed expenditure proportions.', 'splits' => [
+            ['code' => 'HC.1', 'ratio' => '0.4'], ['code' => 'HC.2', 'ratio' => '0.4'],
+        ]]],
+    ]))->toThrow(ValidationException::class);
     $modeled = ExchangeDataset::create([
         'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'projection',
         'metadata' => [...$dataset->metadata, 'data_type' => 'MODELED'], 'records' => $dataset->records,
@@ -149,6 +168,10 @@ test('Health Accounts binds an exact compatible Exchange version without changin
         ->set('exchangeDatasetId', (string) $dataset->id)
         ->assertSet('geography', 'national')
         ->set('sourceSelectionReason', 'Prepared evidence is authoritative for this account.')
+        ->set('allocationRow', '1')
+        ->set('allocationReason', 'Allocate according to the reviewed proportions.')
+        ->set('allocationFirstCode', 'HC.1')->set('allocationFirstRatio', '0.4')
+        ->set('allocationSecondCode', 'HC.2')->set('allocationSecondRatio', '0.6')
         ->call('assemble')->assertHasNoErrors()
         ->assertSet('message', 'Draft SHA account assembled for review.');
     $account = $service->assembleFromExchange($analyst, [

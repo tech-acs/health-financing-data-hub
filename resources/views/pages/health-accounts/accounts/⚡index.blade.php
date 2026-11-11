@@ -35,6 +35,18 @@ new class extends Component
 
     public string $sourceSelectionReason = '';
 
+    public string $allocationRow = '';
+
+    public string $allocationReason = '';
+
+    public string $allocationFirstCode = '';
+
+    public string $allocationFirstRatio = '';
+
+    public string $allocationSecondCode = '';
+
+    public string $allocationSecondRatio = '';
+
     /** @var array<int, int> */
     public array $selectedFactIds = [];
 
@@ -138,7 +150,11 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         if ($this->inputMode === 'exchange') {
-            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason]);
+            $allocations = $this->allocationRow === '' ? [] : [['row' => $this->allocationRow, 'reason' => $this->allocationReason, 'splits' => [
+                ['code' => $this->allocationFirstCode, 'ratio' => $this->allocationFirstRatio],
+                ['code' => $this->allocationSecondCode, 'ratio' => $this->allocationSecondRatio],
+            ]]];
+            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
         } else {
             $this->accountService->assemble(auth()->user(), [...$attributes, 'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds]);
         }
@@ -482,6 +498,18 @@ new class extends Component
                                     @endforeach
                                 </x-ui.select>
                                 <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
+                                <details class="mt-4 border-t border-border pt-4">
+                                    <summary class="cursor-pointer text-sm font-semibold text-foreground">Optional proportional allocation</summary>
+                                    <p class="mt-2 text-sm text-muted">Split one numbered Exchange row between two HC codes. Proportions must add up to 1.</p>
+                                    <div class="mt-4 grid gap-4 md:grid-cols-2">
+                                        <x-ui.input id="allocation-row" label="Exchange row number" type="number" min="1" wire:model="allocationRow" />
+                                        <x-ui.input id="allocation-first-code" label="First HC code" wire:model="allocationFirstCode" />
+                                        <x-ui.input id="allocation-first-ratio" label="First proportion" type="number" step="any" min="0" max="1" wire:model="allocationFirstRatio" />
+                                        <x-ui.input id="allocation-second-code" label="Second HC code" wire:model="allocationSecondCode" />
+                                        <x-ui.input id="allocation-second-ratio" label="Second proportion" type="number" step="any" min="0" max="1" wire:model="allocationSecondRatio" />
+                                        <x-ui.textarea id="allocation-reason" label="Allocation rationale" wire:model="allocationReason" />
+                                    </div>
+                                </details>
                                 <p class="mt-2 text-xs text-muted">Required fields: period, geography, expenditure type, value (round currency), SHA 2011 HC and its classification version. Only observed records may be used.</p>
                             @endif
                         </div>

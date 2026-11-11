@@ -26,6 +26,8 @@ use App\Models\SourceMappingRule;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\DatasetDependencyService;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -81,6 +83,12 @@ class ShaAccountService
             'version' => ['required', 'string', 'max:50'],
             'source_selection_reason' => ['required', 'string', 'min:10', 'max:2000'],
             'expected_total' => ['nullable', 'numeric'],
+            'allocations' => ['sometimes', 'array'],
+            'allocations.*.row' => ['required', 'integer', 'min:1', 'distinct'],
+            'allocations.*.reason' => ['required', 'string', 'min:10', 'max:2000'],
+            'allocations.*.splits' => ['required', 'array', 'min:2'],
+            'allocations.*.splits.*.code' => ['required', 'string'],
+            'allocations.*.splits.*.ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
         ])->validate();
         $round = AccountingRound::query()->where('country_code', $analyst->country_code)->with(['periods', 'classifications.codes'])->findOrFail($validated['accounting_round_id']);
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
@@ -110,8 +118,24 @@ class ShaAccountService
                 throw ValidationException::withMessages(['exchange_dataset_id' => 'Every input row must match the account scope and declare a valid expenditure type, amount and HC code.']);
             }
         }
+        $allocations = collect($validated['allocations'] ?? [])->keyBy('row');
+        foreach ($allocations as $rowNumber => $allocation) {
+            if (! $records->has($rowNumber - 1)) {
+                throw ValidationException::withMessages(['allocations' => 'Each allocation must refer to a row in the selected account scope.']);
+            }
+            if (count(array_unique(array_column($allocation['splits'], 'code'))) !== count($allocation['splits'])) {
+                throw ValidationException::withMessages(['allocations' => 'Each allocation must use distinct target codes.']);
+            }
+            $sum = BigDecimal::zero();
+            foreach ($allocation['splits'] as $split) {
+                $sum = $sum->plus((string) $split['ratio']);
+            }
+            if (! $sum->isEqualTo(BigDecimal::one())) {
+                throw ValidationException::withMessages(['allocations' => 'Allocation proportions must sum to one.']);
+            }
+        }
 
-        return DB::transaction(function () use ($analyst, $validated, $round, $dataset, $records, $currency): ShaAccount {
+        return DB::transaction(function () use ($analyst, $validated, $round, $dataset, $records, $currency, $allocations): ShaAccount {
             $account = ShaAccount::create([
                 'account_id' => (string) Str::uuid(), 'country_code' => $analyst->country_code,
                 'accounting_round_id' => $round->id, 'period' => $validated['period'], 'geography' => $validated['geography'],
@@ -124,17 +148,24 @@ class ShaAccountService
             ]);
             foreach ($records as $index => $record) {
                 $data = $record['data'];
-                $coordinates = $this->resolveCoordinates($round, ['HC' => $data['HC']], ['HC' => $data['HC_version']]);
-                $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? []];
-                $row = ShaAccountRow::create([
-                    'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
-                    'value' => $data['value'], 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
-                    'coverage_status' => (float) $data['value'] === 0.0 ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
-                    'lineage' => $lineage,
-                ]);
-                $row->dimensions()->createMany($coordinates->map(fn (array $coordinate): array => [
-                    'icha_classification_id' => $coordinate['classification']->id, 'icha_code_id' => $coordinate['code']->id,
-                ])->all());
+                $allocation = $allocations->get($index + 1);
+                $splits = $allocation['splits'] ?? [['code' => $data['HC'], 'ratio' => '1']];
+                $remaining = BigDecimal::of((string) $data['value'])->toScale(8, RoundingMode::HalfUp);
+                foreach ($splits as $splitIndex => $split) {
+                    $coordinates = $this->resolveCoordinates($round, ['HC' => $split['code']], ['HC' => $data['HC_version']]);
+                    $value = $splitIndex === count($splits) - 1 ? $remaining : BigDecimal::of((string) $data['value'])->multipliedBy((string) $split['ratio'])->toScale(8, RoundingMode::HalfUp);
+                    $remaining = $remaining->minus($value);
+                    $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? [], ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
+                    $row = ShaAccountRow::create([
+                        'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
+                        'value' => (string) $value, 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
+                        'coverage_status' => (float) $data['value'] === 0.0 ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
+                        'lineage' => $lineage,
+                    ]);
+                    $row->dimensions()->createMany($coordinates->map(fn (array $coordinate): array => [
+                        'icha_classification_id' => $coordinate['classification']->id, 'icha_code_id' => $coordinate['code']->id,
+                    ])->all());
+                }
             }
             $this->dependencies->record($analyst->country_code, 'exchange', $dataset->id, 'sha_account', $account->id);
             $this->reconciliationService->run($account);

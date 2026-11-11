@@ -102,7 +102,7 @@ class Sidebar extends Component
                 ], $this->visibleItem(...)),
             ],
             [
-                'label' => 'Health Accounts Engine',
+                'label' => 'Applications',
                 'items' => array_filter([
                     $this->item('ICHA cross-walks', 'workspace.sources.crosswalks', 'cross-walks', 'crosswalks', [
                         $this->child('Dataset mapping', 'workspace.sources.crosswalks.view', ['crosswalkView' => 'mapping-workspace'], ['workspace.sources.crosswalks', 'workspace.sources.crosswalks.view']),

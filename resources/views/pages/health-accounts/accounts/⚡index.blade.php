@@ -29,6 +29,10 @@ new class extends Component
 
     public string $version = '';
 
+    public string $inputMode = 'exchange';
+
+    public string $exchangeDatasetId = '';
+
     /** @var array<int, int> */
     public array $selectedFactIds = [];
 
@@ -73,6 +77,12 @@ new class extends Component
         $this->preselectFacts();
     }
 
+    public function updatedInputMode(): void
+    {
+        $this->exchangeDatasetId = '';
+        $this->preselectScope();
+    }
+
     public function updatedGeography(): void
     {
         $this->version = $this->nextVersion();
@@ -112,15 +122,19 @@ new class extends Component
     public function assemble(): void
     {
         $this->authorize('create', ShaAccount::class);
-        $this->accountService->assemble(auth()->user(), [
+        $attributes = [
             'period' => $this->period,
             'geography' => $this->geography,
             'version' => $this->version,
             'expected_total' => $this->expectedTotal,
             'accounting_round_id' => $this->activeRoundId(),
-            'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds,
-        ]);
-        $this->message = 'Draft SHA account assembled from approved canonical facts.';
+        ];
+        if ($this->inputMode === 'exchange') {
+            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId]);
+        } else {
+            $this->accountService->assemble(auth()->user(), [...$attributes, 'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds]);
+        }
+        $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
     }
 
@@ -229,6 +243,16 @@ new class extends Component
     }
 
     #[Computed]
+    public function exchangeInputs(): Collection
+    {
+        if (! auth()->user()->can('view:exchange-datasets')) {
+            return collect();
+        }
+
+        return $this->accountService->compatibleExchangeInputs(auth()->user());
+    }
+
+    #[Computed]
     public function reconciliationChecks()
     {
         return ShaReconciliationCheck::query()
@@ -278,6 +302,9 @@ new class extends Component
     #[Computed]
     public function availablePeriods(): array
     {
+        if ($this->inputMode === 'exchange') {
+            return $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label')->values()->all() ?? [];
+        }
         if ($this->round !== '') {
             return $this->accountingRounds->firstWhere('id', (int) $this->round)?->periods->pluck('label')->values()->all() ?? [];
         }
@@ -288,6 +315,9 @@ new class extends Component
     #[Computed]
     public function availableGeographies(): array
     {
+        if ($this->inputMode === 'exchange') {
+            return ['national'];
+        }
         return $this->factScopes()
             ->where('period', $this->period)
             ->pluck('geography')
@@ -310,6 +340,14 @@ new class extends Component
 
     private function preselectScope(): void
     {
+        if ($this->inputMode === 'exchange') {
+            $round = $this->accountingRounds->firstWhere('id', $this->activeRoundId());
+            $this->period = $round?->periods->first()?->label ?? '';
+            $this->geography = 'national';
+            $this->version = $this->nextVersion();
+
+            return;
+        }
         if ($this->round !== '') {
             $round = AccountingRound::query()->where('country_code', config('health_financing.instance.country_code'))->with('periods')->find((int) $this->round);
             $this->period = $round?->periods->first()?->label ?? '';
@@ -384,17 +422,38 @@ new class extends Component
     @php
         $breadcrumbLabels = ['index' => 'Accounts', 'sha-accounts' => 'Accounts', 'account-releases' => 'Release-ready accounts', 'reconciliation-checks' => 'Reconciliation checks', 'balancing-adjustments' => 'Balancing adjustments', 'create' => 'Assemble SHA account'];
     @endphp
-    <x-layout.breadcrumbs :items="[['label' => 'Health Accounts Engine'], ['label' => 'SHA'], ['label' => $breadcrumbLabels[$view] ?? 'Accounts']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Applications'], ['label' => 'Health Accounts'], ['label' => $breadcrumbLabels[$view] ?? 'Accounts']]" />
     @if ($view === 'create')
-        <x-layout.page-header eyebrow="Health Accounts Engine" title="Assemble SHA account" description="Create a versioned national-by-default account from approved canonical SHA facts.">
+        <x-layout.page-header eyebrow="Applications / Health Accounts" title="Assemble SHA account" description="Bind a compatible, pinned Exchange version to an accounting round and assemble an account for review.">
             <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
         @if (empty($this->availablePeriods))
-            <x-ui.empty-state title="No approved canonical facts yet" description="Complete cross-walks and map source rows to approved rules before assembling an account." icon="accounts" />
+            <x-ui.empty-state title="No eligible reporting periods" description="Open an accounting round with a reporting period before assembling an account." icon="accounts" />
         @else
-            <x-ui.panel title="Account scope" description="Scope is derived from the approved canonical SHA facts available upstream.">
+            <x-ui.panel title="Account scope" description="Exchange admission is independent of Health Accounts compatibility. Managers can prepare incompatible data through Data Processing mappings.">
                     <form wire:submit="assemble" class="grid gap-4 md:grid-cols-2">
+                    <x-ui.select label="Input source" wire:model.live="inputMode" required>
+                        <option value="exchange">Compatible Data Exchange version</option>
+                        <option value="canonical">Approved canonical facts (legacy)</option>
+                    </x-ui.select>
+                    @if ($inputMode === 'exchange')
+                        <div class="md:col-span-2">
+                            @if (! auth()->user()->can('view:exchange-datasets'))
+                                <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
+                            @elseif ($this->exchangeInputs->isEmpty())
+                                <x-ui.empty-state title="No compatible Exchange versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in Data Exchange." icon="accounts" />
+                            @else
+                                <x-ui.select label="Pinned Exchange input version" wire:model="exchangeDatasetId" required>
+                                    <option value="">Select exact version</option>
+                                    @foreach ($this->exchangeInputs as $input)
+                                        <option value="{{ $input->id }}">{{ $input->metadata['name'] ?? $input->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $input->version_number ?? $input->id }} · {{ $input->metadata['coverage'] ?? 'Coverage unspecified' }}</option>
+                                    @endforeach
+                                </x-ui.select>
+                                <p class="mt-2 text-xs text-muted">Required fields: period, geography, expenditure type, value (round currency), SHA 2011 HC and its classification version. Only observed records may be used.</p>
+                            @endif
+                        </div>
+                    @endif
                     <x-ui.select label="Accounting round" wire:model.live="round" required>
                         <option value="">Select accounting round</option>
                         @foreach ($this->accountingRounds as $accountingRound)
@@ -411,7 +470,7 @@ new class extends Component
                     </x-ui.select>
                     <x-ui.input label="Account version" wire:model="version" required />
                     <x-ui.input label="Expected total (optional)" type="number" step="0.01" wire:model="expectedTotal" />
-                    <div class="md:col-span-2">
+                    @if ($inputMode === 'canonical')<div class="md:col-span-2">
                         <div class="flex items-baseline justify-between gap-3">
                             <div>
                                 <p class="text-sm font-semibold text-foreground">Canonical facts</p>
@@ -436,8 +495,8 @@ new class extends Component
                                 </tbody>
                             </table>
                         </div>
-                    </div>
-                    <div class="md:col-span-2 flex justify-end border-t border-border pt-5"><x-ui.button type="submit" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
+                    </div>@endif
+                    <div class="md:col-span-2 flex justify-end border-t border-border pt-5"><x-ui.button type="submit" :disabled="$inputMode === 'exchange' && (! auth()->user()->can('view:exchange-datasets') || $this->exchangeInputs->isEmpty())" wire:loading.attr="disabled"><span wire:loading.remove wire:target="assemble">Assemble draft account</span><span wire:loading wire:target="assemble">Assembling...</span></x-ui.button></div>
                     @if ($errors->any())
                         <x-ui.alert variant="danger" title="Account could not be assembled">
                             <ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>

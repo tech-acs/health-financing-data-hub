@@ -14,6 +14,7 @@ use App\Jobs\ProcessSimulatorRun;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
 use App\Models\DerivedIndicator;
+use App\Models\ExchangeDataset;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
 use App\Models\ReportingPeriod;
@@ -28,15 +29,21 @@ use App\Services\AccountingRoundService;
 use App\Services\CrossWalkService;
 use App\Services\DerivedIndicatorService;
 use App\Services\DisclosureClearanceService;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\IndicatorContractService;
+use App\Services\Processing\ProcessingMappingService;
+use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\ReleaseOutputService;
 use App\Services\ShaAccountService;
 use App\Services\SimulatorRunService;
 use App\Services\SourceDecisionService;
 use App\Services\StatisticalReleasePackageService;
 use App\Services\Warehouse\SourceSubmissionService;
+use App\Services\Warehouse\WarehouseCollectionService;
 use Database\Seeders\IndicatorContractPresetSeeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -204,10 +211,38 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($fact->fact_type)->toBe(CanonicalShaFactType::Observed)
         ->and($fact->lineage['source_decision_id'])->toBe($decision->decision_id);
 
+    Storage::fake(config('filesystems.default'));
+    $exchangeGrant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'effective_from' => now()->subDay(), 'effective_until' => now()->addYear(),
+        'concepts' => ['health_spending'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'operations' => ['access', 'staging', 'transformation', 'reuse', 'export'],
+    ]);
+    $exchangeGrant->authorizedUsers()->attach($analyst);
+    $warehouse = app(WarehouseCollectionService::class)->collect($analyst, [
+        'grant_id' => $exchangeGrant->id, 'series_name' => 'Prepared health expenditure',
+        'coverage' => '2024', 'concept' => 'health_spending', 'period' => '2024', 'geography' => 'national',
+    ], UploadedFile::fake()->createWithContent('health.csv', "period,geography,expenditure_type,value,HC,HC_version\n2024,national,CURRENT,10000000,HC.5.1,SHA-2011"));
+    $mapping = app(ProcessingMappingService::class)->configure($analyst, ['name' => 'SHA input fields', 'fields' => array_map(
+        fn (string $field): array => ['source' => $field, 'target' => $field, 'required' => true],
+        ['period', 'geography', 'expenditure_type', 'value', 'HC', 'HC_version'],
+    )]);
     $accountService = app(ShaAccountService::class);
-    $account = $accountService->assemble($analyst, [
+    $workflow = app(ProcessingWorkflowService::class)->configure($analyst, [
+        'name' => 'Prepare SHA input', 'inputs' => [['name' => 'spending', 'default_version_id' => $warehouse->id]],
+        'steps' => [['type' => 'map', 'input' => 'spending', 'mapping_id' => $mapping->id, 'output' => 'sha_input']],
+        'outputs' => ['sha_input'], 'exchange' => ['sha_input' => [
+            'dataset_key' => 'sha-input', 'name' => 'Prepared SHA expenditure', 'coverage' => '2024', 'requires_review' => false,
+            'fields' => array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'ETB'] : $field, $accountService->exchangeRequirements()),
+        ]],
+    ]);
+    expect(ExchangeDataset::count())->toBe(0);
+    $processingRun = app(ProcessingWorkflowService::class)->execute($analyst, $workflow, []);
+    $input = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
+    expect($processingRun->status)->toBe('SUCCEEDED')
+        ->and($input->metadata['provenance']['inputs']['spending']['version_id'])->toBe($warehouse->id);
+    $account = $accountService->assembleFromExchange($analyst, [
         'accounting_round_id' => $round->id,
-        'canonical_sha_fact_ids' => [$fact->id],
+        'exchange_dataset_id' => $input->id,
         'period' => '2024',
         'geography' => 'national',
         'version' => 'sha-account-tracer-v1',
@@ -217,7 +252,9 @@ test('the Ethiopia product contract runs from authorized source to published rel
 
     expect($account->status)->toBe(ShaAccountStatus::Approved)
         ->and($account->rows)->toHaveCount(1)
-        ->and($account->rows->first()->value_type)->toBe(ShaValueType::Reported);
+        ->and($account->rows->first()->value_type)->toBe(ShaValueType::Reported)
+        ->and($account->source_lineage[0]['exchange_version_id'])->toBe($input->id)
+        ->and(ExchangeDataset::count())->toBe(1);
 
     $reference = app(IndicatorContractService::class)->createReferenceInput($analyst, [
         'series_key' => 'GDP_CURRENT_ETB',

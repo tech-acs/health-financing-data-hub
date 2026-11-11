@@ -9,7 +9,10 @@ use App\Enums\ShaValueType;
 use App\Models\AccountingRound;
 use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
+use App\Models\ExchangeDataset;
 use App\Models\IchaClassification;
+use App\Models\ProcessingRun;
+use App\Models\ProcessingWorkflow;
 use App\Models\ReportingPeriod;
 use App\Models\RoleAssignment;
 use App\Models\ShaAccount;
@@ -18,7 +21,10 @@ use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\User;
 use App\Services\AccountingRoundService;
+use App\Services\Processing\DatasetDependencyService;
 use App\Services\ShaAccountService;
+use Database\Seeders\IchaCodeListSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -94,6 +100,80 @@ function assembleShaAccount(User $analyst, array $attributes): ShaAccount
         'canonical_sha_fact_ids' => $attributes['canonical_sha_fact_ids'] ?? $factIds,
     ]);
 }
+
+function shaExchangeRun(User $actor): ProcessingRun
+{
+    $workflow = ProcessingWorkflow::create(['country_code' => $actor->country_code, 'name' => 'Prepared spending', 'version' => 1,
+        'created_by_user_id' => $actor->id, 'inputs' => [], 'steps' => [], 'outputs' => [], 'exchange' => []]);
+
+    return ProcessingRun::create(['country_code' => $actor->country_code, 'processing_workflow_id' => $workflow->id,
+        'executed_by_user_id' => $actor->id, 'status' => 'SUCCEEDED', 'configuration' => [], 'inputs' => [],
+        'parameters' => [], 'processor_versions' => [], 'results' => [], 'findings' => []]);
+}
+
+test('Health Accounts binds an exact compatible Exchange version without changing competing evidence', function () {
+    $this->seed(IchaCodeListSeeder::class);
+    $analyst = shaAnalyst();
+    $round = shaAccountingRound($analyst);
+    $run = shaExchangeRun($analyst);
+    $service = app(ShaAccountService::class);
+    $fields = $service->exchangeRequirements();
+    $dataset = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'nha',
+        'metadata' => ['dataset_key' => 'nha', 'name' => 'Prepared health spending', 'fields' => array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'ETB'] : $field, $fields), 'quality' => ['status' => 'PASSED'], 'access_conditions' => [], 'provenance' => ['workflow' => 'prepared-spending']],
+        'records' => [['data' => ['period' => '2024', 'geography' => 'national', 'expenditure_type' => 'CURRENT', 'value' => '125.00', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011'], 'lineage' => ['source' => 'budget']]],
+    ]);
+    $other = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'budget',
+        'metadata' => ['dataset_key' => 'budget', 'fields' => [['name' => 'budget_code', 'type' => 'string', 'meaning' => 'budget code']], 'quality' => ['status' => 'PASSED'], 'access_conditions' => []],
+        'records' => [['data' => ['budget_code' => 'A1']]],
+    ]);
+    expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$dataset->id]);
+    $modeled = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'projection',
+        'metadata' => [...$dataset->metadata, 'data_type' => 'MODELED'], 'records' => $dataset->records,
+    ]);
+    expect($service->compatibleExchangeInputs($analyst)->modelKeys())->toBe([$dataset->id]);
+    expect(fn () => $service->assembleFromExchange($analyst, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $modeled->id, 'period' => '2024', 'geography' => 'national', 'version' => 'modeled']))->toThrow(ValidationException::class);
+    $this->withSession(['health_financing.accounting_round_id' => $round->id]);
+    Livewire::actingAs($analyst)->test('pages::health-accounts.accounts.index')
+        ->call('create')->assertSee('Prepared health spending')
+        ->set('exchangeDatasetId', (string) $dataset->id)->call('assemble')->assertHasNoErrors()
+        ->assertSet('message', 'Draft SHA account assembled for review.');
+    $account = $service->assembleFromExchange($analyst, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-exchange-v1',
+    ]);
+    expect($account->rows)->toHaveCount(1)
+        ->and($account->rows->first()->coordinate('HC'))->toBe('HC.1')
+        ->and($account->source_lineage[0]['exchange_version_id'])->toBe($dataset->id)
+        ->and($account->rows->first()->lineage['upstream'])->toBe(['source' => 'budget'])
+        ->and(app(DatasetDependencyService::class)->dependents($analyst->country_code, 'exchange', $dataset->id))->toContain(['kind' => 'sha_account', 'id' => $account->id]);
+    $service->submitForReview($account, $analyst);
+    expect($account->fresh()->status)->toBe(ShaAccountStatus::Review)
+        ->and($other->fresh()->records)->toBe([['data' => ['budget_code' => 'A1']]])
+        ->and(ExchangeDataset::count())->toBe(3);
+});
+
+test('Health Accounts rejects incompatible and foreign Exchange inputs without affecting admission', function () {
+    $this->seed(IchaCodeListSeeder::class);
+    $analyst = shaAnalyst();
+    $round = shaAccountingRound($analyst);
+    $run = shaExchangeRun($analyst);
+    $service = app(ShaAccountService::class);
+    $dataset = ExchangeDataset::create([
+        'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'budget',
+        'metadata' => ['fields' => [['name' => 'value', 'type' => 'decimal', 'meaning' => 'budget appropriation']], 'quality' => ['status' => 'PASSED'], 'access_conditions' => []],
+        'records' => [['data' => ['value' => 10]]],
+    ]);
+    expect(fn () => $service->assembleFromExchange($analyst, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id, 'period' => '2024', 'geography' => 'national', 'version' => 'v1']))->toThrow(ValidationException::class);
+    expect($dataset->fresh()->exists)->toBeTrue();
+    $withoutPermission = User::factory()->create();
+    expect(fn () => $service->assembleFromExchange($withoutPermission, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id, 'period' => '2024', 'geography' => 'national', 'version' => 'v1']))->toThrow(AuthorizationException::class);
+    $dataset->update(['is_current' => true]);
+    $foreign = User::factory()->create(['country_code' => 'KEN']);
+    expect(fn () => $service->assembleFromExchange($foreign, ['accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id, 'period' => '2024', 'geography' => 'national', 'version' => 'v1']))->toThrow(AuthorizationException::class);
+});
 
 test('a SHA account assembles current and capital rows with typed coverage and lineage', function () {
     $analyst = shaAnalyst();
@@ -218,7 +298,7 @@ test('SHA account workspace is accessible and index first', function () {
         ->call('create')
         ->assertSet('view', 'create')
         ->assertSee('Assemble SHA account')
-        ->assertSee('No approved canonical facts yet');
+        ->assertSee('No compatible Exchange versions');
 });
 
 test('assemble form pre-populates scope and version from approved canonical facts', function () {
@@ -231,6 +311,7 @@ test('assemble form pre-populates scope and version from approved canonical fact
         ->actingAs($analyst)
         ->test('pages::health-accounts.accounts.index')
         ->call('create')
+        ->set('inputMode', 'canonical')
         ->assertSet('view', 'create')
         ->assertSet('period', '2024')
         ->assertSet('geography', 'national')
@@ -238,7 +319,7 @@ test('assemble form pre-populates scope and version from approved canonical fact
         ->assertSee('Assemble draft account')
         ->assertSee('md:col-span-2 flex justify-end border-t border-border pt-5', false)
         ->call('assemble')
-        ->assertSet('message', 'Draft SHA account assembled from approved canonical facts.')
+        ->assertSet('message', 'Draft SHA account assembled for review.')
         ->assertSet('view', 'index')
         ->call('create')
         ->assertSet('version', 'sha-account-v2');

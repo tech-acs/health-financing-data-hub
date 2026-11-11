@@ -14,6 +14,7 @@ use App\Models\AccountingRound;
 use App\Models\AccountingRoundInput;
 use App\Models\ApprovalWork;
 use App\Models\CanonicalShaFact;
+use App\Models\ExchangeDataset;
 use App\Models\IchaClassification;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountQualityFinding;
@@ -23,15 +24,121 @@ use App\Models\ShaReconciliationCheck;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
 use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\DatasetDependencyService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ShaAccountService
 {
-    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService, private readonly ExchangeDatasetService $exchange, private readonly DatasetDependencyService $dependencies) {}
+
+    /** @return array<int, array{name: string, type: string, meaning: string}> */
+    public function exchangeRequirements(): array
+    {
+        return [
+            ['name' => 'period', 'type' => 'string', 'meaning' => 'reporting period'],
+            ['name' => 'geography', 'type' => 'string', 'meaning' => 'reporting geography'],
+            ['name' => 'expenditure_type', 'type' => 'string', 'meaning' => 'SHA expenditure type'],
+            ['name' => 'value', 'type' => 'decimal', 'meaning' => 'health expenditure amount'],
+            ['name' => 'HC', 'type' => 'string', 'meaning' => 'SHA 2011 health care function'],
+            ['name' => 'HC_version', 'type' => 'string', 'meaning' => 'SHA classification version'],
+        ];
+    }
+
+    /** @return Collection<int, ExchangeDataset> */
+    public function compatibleExchangeInputs(User $actor): Collection
+    {
+        return $this->exchange->catalogue($actor)->filter(fn (ExchangeDataset $dataset): bool => $this->isCompatible($dataset))->values();
+    }
+
+    private function isCompatible(ExchangeDataset $dataset): bool
+    {
+        foreach ($this->exchangeRequirements() as $required) {
+            $field = collect($dataset->metadata['fields'] ?? [])->firstWhere('name', $required['name']);
+            if (! is_array($field) || ($field['type'] ?? null) !== $required['type'] || ($field['meaning'] ?? null) !== $required['meaning']) {
+                return false;
+            }
+        }
+
+        return ($dataset->metadata['quality']['status'] ?? null) === 'PASSED'
+            && ! in_array($dataset->metadata['data_type'] ?? 'OBSERVED', ['MODELED', 'PROJECTED'], true);
+    }
+
+    /** @param array<string, mixed> $attributes */
+    public function assembleFromExchange(User $analyst, array $attributes): ShaAccount
+    {
+        Gate::forUser($analyst)->authorize('create', ShaAccount::class);
+        $validated = validator($attributes, [
+            'accounting_round_id' => ['required', 'integer'],
+            'exchange_dataset_id' => ['required', 'integer'],
+            'period' => ['required', 'string', 'max:50'],
+            'geography' => ['required', 'string', 'max:100'],
+            'version' => ['required', 'string', 'max:50'],
+            'expected_total' => ['nullable', 'numeric'],
+        ])->validate();
+        $round = AccountingRound::query()->where('country_code', $analyst->country_code)->with(['periods', 'classifications.codes'])->findOrFail($validated['accounting_round_id']);
+        if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
+            throw ValidationException::withMessages(['accounting_round_id' => 'Choose an open round that declares this reporting period.']);
+        }
+        $dataset = $this->exchange->processingInput($analyst, $validated['exchange_dataset_id']);
+        if (! $this->isCompatible($dataset)) {
+            throw ValidationException::withMessages(['exchange_dataset_id' => 'This Exchange version does not satisfy Health Accounts input requirements. Ask a manager to prepare a compatible version using processing and mappings.']);
+        }
+        $records = collect($dataset->records);
+        if ($records->isEmpty()) {
+            throw ValidationException::withMessages(['exchange_dataset_id' => 'The selected Exchange version has no account rows.']);
+        }
+        $currency = $round->reporting_currency;
+        $amountField = collect($dataset->metadata['fields'])->firstWhere('name', 'value');
+        if (($amountField['currency'] ?? null) !== $currency) {
+            throw ValidationException::withMessages(['exchange_dataset_id' => 'The input amount currency differs from the accounting round currency. Prepare a compatible version in Data Processing.']);
+        }
+        foreach ($records as $record) {
+            $data = $record['data'] ?? [];
+            if (! is_array($data) || ($data['period'] ?? null) !== $validated['period'] || ($data['geography'] ?? null) !== $validated['geography']
+                || ! in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true) || ! is_numeric($data['value'] ?? null)
+                || blank($data['HC'] ?? null) || blank($data['HC_version'] ?? null)
+                || in_array($data['value_type'] ?? 'REPORTED', ['MODELED', 'PROJECTED'], true)) {
+                throw ValidationException::withMessages(['exchange_dataset_id' => 'Every input row must match the account scope and declare a valid expenditure type, amount and HC code.']);
+            }
+        }
+
+        return DB::transaction(function () use ($analyst, $validated, $round, $dataset, $records, $currency): ShaAccount {
+            $account = ShaAccount::create([
+                'account_id' => (string) Str::uuid(), 'country_code' => $analyst->country_code,
+                'accounting_round_id' => $round->id, 'period' => $validated['period'], 'geography' => $validated['geography'],
+                'version' => $validated['version'], 'status' => ShaAccountStatus::Draft,
+                'method_version' => $round->methodology_version, 'created_by_user_id' => $analyst->id,
+                'is_partial' => false, 'source_lineage' => [['exchange_version_id' => $dataset->id, 'version_number' => $dataset->version_number,
+                    'dataset_key' => $dataset->metadata['dataset_key'] ?? null, 'processing_provenance' => $dataset->metadata['provenance'] ?? null]],
+                'mapping_lineage' => $dataset->metadata['provenance']['mappings'] ?? [],
+            ]);
+            foreach ($records as $index => $record) {
+                $data = $record['data'];
+                $coordinates = $this->resolveCoordinates($round, ['HC' => $data['HC']], ['HC' => $data['HC_version']]);
+                $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? []];
+                $row = ShaAccountRow::create([
+                    'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
+                    'value' => $data['value'], 'unit' => $currency, 'value_type' => ShaValueType::Reported,
+                    'coverage_status' => (float) $data['value'] === 0.0 ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
+                    'lineage' => $lineage,
+                ]);
+                $row->dimensions()->createMany($coordinates->map(fn (array $coordinate): array => [
+                    'icha_classification_id' => $coordinate['classification']->id, 'icha_code_id' => $coordinate['code']->id,
+                ])->all());
+            }
+            $this->dependencies->record($analyst->country_code, 'exchange', $dataset->id, 'sha_account', $account->id);
+            $this->reconciliationService->run($account);
+            $this->reconcile($account, isset($validated['expected_total']) ? (float) $validated['expected_total'] : null);
+
+            return $account->load(['rows.dimensions.classification', 'rows.dimensions.code', 'reconciliationChecks']);
+        });
+    }
 
     public function assemble(User $analyst, array $attributes): ShaAccount
     {
@@ -259,7 +366,8 @@ class ShaAccountService
         foreach ($account->rows()->get() as $row) {
             $lineage = $row->getAttribute('lineage');
             $lineage = is_array($lineage) ? $lineage : [];
-            foreach (['source_row_id', 'staged_source_id', 'source_checksum', 'mapping_rule_id', 'source_decision_id'] as $key) {
+            $required = isset($lineage['exchange_version_id']) ? ['exchange_version_id', 'row'] : ['source_row_id', 'staged_source_id', 'source_checksum', 'mapping_rule_id', 'source_decision_id'];
+            foreach ($required as $key) {
                 if (! filled($lineage[$key] ?? null)) {
                     $findings->push($this->finding($account, 'lineage_missing_'.$key, ShaQualitySeverity::Critical, 'Row lineage is missing '.$key.'.'));
                 }

@@ -406,6 +406,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect($replacement->fresh()->is_current)->toBeFalse()
         ->and($replacement->fresh()->affected_dependencies)->not->toBeEmpty();
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $package->fresh()))->toThrow(HttpException::class);
 });
 
 test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {

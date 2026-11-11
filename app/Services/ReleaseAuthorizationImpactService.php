@@ -12,21 +12,21 @@ class ReleaseAuthorizationImpactService
 {
     public function flagForReview(SourceAuthorizationGrant $grant): void
     {
-        $exchangeIds = ExchangeDataset::query()->where('country_code', $grant->country_code)->get()
+        $exchangeIds = ExchangeDataset::query()->select(['id', 'country_code', 'metadata'])->where('country_code', $grant->country_code)->lazyById(100)
             ->filter(fn (ExchangeDataset $dataset): bool => collect($dataset->metadata['access_conditions'] ?? [])
                 ->contains(fn (array $condition): bool => ($condition['grant_id'] ?? null) === $grant->id))
-            ->modelKeys();
+            ->pluck('id')->all();
         if ($exchangeIds === []) {
             return;
         }
-        $accountIds = ShaAccount::query()->where('country_code', $grant->country_code)->get()
+        $accountIds = ShaAccount::query()->select(['id', 'country_code', 'source_lineage'])->where('country_code', $grant->country_code)->lazyById(100)
             ->filter(fn (ShaAccount $account): bool => collect($account->getAttribute('source_lineage') ?? [])
                 ->contains(fn ($lineage): bool => is_array($lineage) && in_array($lineage['exchange_version_id'] ?? null, $exchangeIds, true)))
-            ->modelKeys();
+            ->pluck('id')->all();
         if ($accountIds === []) {
             return;
         }
-        foreach (StatisticalReleasePackage::query()->where('country_code', $grant->country_code)->where('status', 'APPROVED')
+        foreach (StatisticalReleasePackage::query()->where('country_code', $grant->country_code)
             ->with(['items.derivedIndicator'])->lazyById(100) as $package) {
             $affected = $package->items->contains(function ($item) use ($accountIds): bool {
                 if (in_array($item->sha_account_id, $accountIds, true)) {

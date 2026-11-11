@@ -127,6 +127,9 @@ class StatisticalReleasePackageService
 
         return DB::transaction(function () use ($package, $approver): StatisticalReleasePackage {
             $package = StatisticalReleasePackage::query()->with(['items.shaAccount.reconciliationChecks', 'items.shaAccount.rows', 'items.derivedIndicator.contract'])->lockForUpdate()->findOrFail($package->id);
+            if (collect($package->getAttribute('affected_dependencies') ?? [])->contains(fn ($entry): bool => is_array($entry) && ($entry['reason'] ?? null) === 'source_authorization_withdrawn')) {
+                throw ValidationException::withMessages(['items' => 'The release requires review after source authorization withdrawal.']);
+            }
             foreach ($package->items as $item) {
                 if (! $this->itemIsEligible($item, $package)) {
                     throw ValidationException::withMessages(['items' => 'Every included output must remain approved, Ethiopia-scoped, and aligned to the package period and scope.']);

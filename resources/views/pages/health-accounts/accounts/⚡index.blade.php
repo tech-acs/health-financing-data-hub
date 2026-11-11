@@ -36,27 +36,28 @@ new class extends Component
 
     public function addAllocation(): void
     {
-        $this->allocations[] = ['row' => '', 'reason' => '', 'splits' => [['code' => '', 'ratio' => ''], ['code' => '', 'ratio' => '']]];
+        $index = $this->allocations === [] ? 0 : max(array_keys($this->allocations)) + 1;
+        $this->allocations[$index] = ['row' => '', 'reason' => '', 'splits' => [['code' => '', 'ratio' => ''], ['code' => '', 'ratio' => '']]];
     }
 
     public function addAllocationSplit(int $index): void
     {
         if (isset($this->allocations[$index])) {
-            $this->allocations[$index]['splits'][] = ['code' => '', 'ratio' => ''];
+            $splits = $this->allocations[$index]['splits'];
+            $next = $splits === [] ? 0 : max(array_keys($splits)) + 1;
+            $this->allocations[$index]['splits'][$next] = ['code' => '', 'ratio' => ''];
         }
     }
 
     public function removeAllocation(int $index): void
     {
         unset($this->allocations[$index]);
-        $this->allocations = array_values($this->allocations);
     }
 
     public function removeAllocationSplit(int $index, int $split): void
     {
         if (isset($this->allocations[$index]['splits'][$split])) {
             unset($this->allocations[$index]['splits'][$split]);
-            $this->allocations[$index]['splits'] = array_values($this->allocations[$index]['splits']);
         }
     }
 
@@ -154,7 +155,8 @@ new class extends Component
             'expected_total' => $this->expectedTotal,
             'accounting_round_id' => $this->activeRoundId(),
         ];
-        $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $this->allocations]);
+        $allocations = array_values(array_map(fn (array $allocation): array => [...$allocation, 'splits' => array_values($allocation['splits'])], $this->allocations));
+        $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
     }

@@ -151,6 +151,8 @@ class GhedSubmissionPackageService
         abort_unless($administrator->country_code === config('health_financing.instance.country_code'), 403);
         Gate::forUser($administrator)->authorize('export:ghed-submissions');
         $package = GhedSubmissionPackage::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'GENERATED')->findOrFail($packageId);
+        $affected = $package->releasePackage?->getAttribute('affected_dependencies');
+        abort_if(is_array($affected) && collect($affected)->contains(fn ($item): bool => is_array($item) && ($item['reason'] ?? null) === 'source_authorization_withdrawn'), 403, 'This export is unavailable pending source authorization review.');
         $path = Storage::disk('local')->path((string) $package->storage_identity);
         abort_unless(is_file($path) && hash_file('sha256', $path) === $package->checksum, 404);
 

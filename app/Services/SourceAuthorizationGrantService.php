@@ -195,6 +195,7 @@ class SourceAuthorizationGrantService
             }
             $grant->update(['status' => SourceAuthorizationGrantStatus::Superseded, 'superseded_by_id' => $replacement->id]);
             $this->recordEvent($grant, $administrator, SourceAuthorizationGrantEventType::Superseded, $fromStatus, SourceAuthorizationGrantStatus::Superseded, $reason, $replacement->id);
+            $this->releaseImpact->flagForReview($grant);
         });
 
         return $grant->refresh();

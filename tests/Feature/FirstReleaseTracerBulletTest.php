@@ -250,6 +250,9 @@ test('the Ethiopia product contract runs from authorized source to published rel
         'version' => 'sha-account-tracer-v1',
     ]);
     $accountService->submitForReview($account, $analyst);
+    expect(fn () => $accountService->approveAccount($account, $approver))->toThrow(HttpException::class);
+    $approver->assignRole('exchange-analyst');
+    $exchangeGrant->authorizedUsers()->attach($approver);
     $exchangeGrant->update(['status' => 'REVOKED']);
     expect(fn () => $accountService->approveAccount($account, $approver))->toThrow(HttpException::class);
     $exchangeGrant->update(['status' => 'ACTIVE']);

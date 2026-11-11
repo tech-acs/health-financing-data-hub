@@ -64,7 +64,7 @@ class StatisticalReleasePackageService
             throw ValidationException::withMessages(['version' => 'A release package with this version already exists for the selected reference period. Choose a new version.']);
         }
         $this->assertPartialScope($validated);
-        $resolvedItems = $this->resolveItems($items, $validated['reference_period'], $validated['scope'], $round);
+        $resolvedItems = $this->resolveItems($items, $validated['reference_period'], $validated['scope'], $round, $steward);
 
         return DB::transaction(function () use ($steward, $validated, $resolvedItems, $round): StatisticalReleasePackage {
             $manifest = $resolvedItems->map(fn (array $item): array => $item['manifest'])->values()->all();
@@ -132,7 +132,7 @@ class StatisticalReleasePackageService
                     throw ValidationException::withMessages(['items' => 'Every included output must remain approved, Ethiopia-scoped, and aligned to the package period and scope.']);
                 }
                 if ($item->shaAccount instanceof ShaAccount) {
-                    $this->accountService->verifyExchangeAccess($item->shaAccount);
+                    $this->accountService->verifyExchangeAccess($item->shaAccount, $approver);
                 }
             }
             $excludedOutputs = $package->getAttribute('excluded_outputs');
@@ -204,7 +204,7 @@ class StatisticalReleasePackageService
     }
 
     /** @param array<int, array{type: string, id: int}> $items @return Collection<int, array{record: array<string, mixed>, output: array<string, mixed>, manifest: array<string, mixed>}> */
-    private function resolveItems(array $items, string $period, array $scope, AccountingRound $round): Collection
+    private function resolveItems(array $items, string $period, array $scope, AccountingRound $round, User $steward): Collection
     {
         if ($items === []) {
             throw ValidationException::withMessages(['items' => 'Select at least one approved account or derived indicator.']);
@@ -219,7 +219,7 @@ class StatisticalReleasePackageService
                 if ($account === null || $account->accounting_round_id !== $round->id || $account->getAttribute('period') !== $period || $account->getAttribute('geography') !== ($scope['geography'] ?? $account->getAttribute('geography'))) {
                     throw ValidationException::withMessages(['items' => 'Every SHA account must belong to the selected round and match the Ethiopia package period and geography.']);
                 }
-                $this->accountService->verifyExchangeAccess($account);
+                $this->accountService->verifyExchangeAccess($account, $steward);
                 $resolved->push($this->resolvedAccount($account));
             } else {
                 $indicator = DerivedIndicator::query()->where('country_code', config('health_financing.instance.country_code'))->find($item['id']);

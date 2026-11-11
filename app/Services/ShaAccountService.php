@@ -315,7 +315,7 @@ class ShaAccountService
         if ($account->getRawOriginal('status') !== ShaAccountStatus::Draft->value) {
             throw ValidationException::withMessages(['account' => 'Only draft accounts can be submitted for review.']);
         }
-        $this->verifyExchangeAccess($account);
+        $this->verifyExchangeAccess($account, $analyst);
         $findings = $this->runQualityChecks($account);
         if ($findings->where('severity', ShaQualitySeverity::Critical->value)->isNotEmpty()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings must be resolved before review.']);
@@ -340,7 +340,7 @@ class ShaAccountService
             throw ValidationException::withMessages(['account' => 'Only accounts under review can be approved.']);
         }
         $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
-        $this->verifyExchangeAccess($account);
+        $this->verifyExchangeAccess($account, $approver);
         if ($account->qualityFindings()->where('severity', ShaQualitySeverity::Critical->value)->where('resolved', false)->exists()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings block approval.']);
         }
@@ -392,7 +392,7 @@ class ShaAccountService
         return $findings;
     }
 
-    public function verifyExchangeAccess(ShaAccount $account): void
+    public function verifyExchangeAccess(ShaAccount $account, User $actor): void
     {
         $lineage = $account->getAttribute('source_lineage');
         $creator = $account->creator;
@@ -402,6 +402,7 @@ class ShaAccountService
         foreach ($lineage as $input) {
             if (is_array($input) && isset($input['exchange_version_id'])) {
                 $this->exchange->processingInput($creator, (int) $input['exchange_version_id']);
+                $this->exchange->inspectProcessingInput($actor, (int) $input['exchange_version_id']);
             }
         }
     }

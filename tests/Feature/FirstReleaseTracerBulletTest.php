@@ -403,6 +403,11 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and(app(ReleaseOutputService::class)->packageFor($analyst, $replacement)->id)->toBe($replacement->id)
         ->and(collect(app(ReleaseOutputService::class)->history($analyst))->pluck('id'))->toContain($package->id);
     app(SourceAuthorizationGrantService::class)->revoke($exchangeGrant, $analyst, 'Source owner withdrew reuse authorization.');
+    $impact = app(SourceAuthorizationGrantService::class)->impact($analyst, $exchangeGrant);
+    expect($impact['warehouse'])->toContain($warehouse->id)
+        ->and($impact['processing_run'])->toContain($processingRun->id)
+        ->and($impact['exchange'])->toContain($input->id)
+        ->and($impact['sha_account'])->toContain($account->id);
     expect($replacement->fresh()->is_current)->toBeFalse()
         ->and($replacement->fresh()->affected_dependencies)->not->toBeEmpty();
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);

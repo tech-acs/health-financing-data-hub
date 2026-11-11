@@ -16,6 +16,8 @@ use App\Models\SourceAuthorizationGrantEvent;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
+use App\Services\Processing\DatasetDependencyService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -25,7 +27,25 @@ use Illuminate\Validation\ValidationException;
 
 class SourceAuthorizationGrantService
 {
-    public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact, private readonly DatasetDependencyService $dependencies) {}
+
+    /** @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>} */
+    public function impact(User $administrator, SourceAuthorizationGrant $grant): array
+    {
+        Gate::forUser($administrator)->authorize('view', $grant);
+        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => []];
+        foreach (WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
+            ->where('source_authorization_grant_id', $grant->id)->lazyById(200) as $version) {
+            $impact['warehouse'][] = $version->id;
+            foreach ($this->dependencies->dependents($grant->country_code, 'warehouse', $version->id) as $node) {
+                if (array_key_exists($node['kind'], $impact)) {
+                    $impact[$node['kind']][] = $node['id'];
+                }
+            }
+        }
+
+        return array_map(fn (array $ids): array => array_values(array_unique($ids)), $impact);
+    }
 
     /**
      * @param  array<string, mixed>  $attributes

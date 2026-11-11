@@ -7,7 +7,9 @@ use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\DatasetDependencyService;
 use App\Services\Processing\ProcessingMappingService;
 use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\SourceAuthorizationGrantService;
 use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -33,6 +35,13 @@ test('a correction flags versioned downstream results without starting a run or 
     expect($run->findings)->toBe([]);
     $exchange = app(ExchangeDatasetService::class);
     $old = $exchange->catalogue($user)->sole();
+    $impact = app(SourceAuthorizationGrantService::class)->impact($manager, $grant);
+    expect($impact['warehouse'])->toContain($first->id)
+        ->and($impact['processing_run'])->toContain($run->id)
+        ->and($impact['exchange'])->toContain($old->id);
+    expect(fn () => app(SourceAuthorizationGrantService::class)->impact($user, $grant))->toThrow(AuthorizationException::class);
+    $this->actingAs($manager)->get(route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]))
+        ->assertSuccessful()->assertSee('Dependency impact')->assertSee('Exchange dataset #'.$old->id);
     $corrected = $collect("department,amount\nClinic,12");
 
     expect($corrected->version_number)->toBe(2)
@@ -83,6 +92,12 @@ test('a correction flags versioned downstream results without starting a run or 
     $joinDefinition['exchange']['joined']['fields'][2]['currency'] = 'ETB';
     $resolvedJoin = $processing->configure($manager, $joinDefinition);
     expect($processing->execute($user, $resolvedJoin, [])->status)->toBe('SUCCEEDED');
+    app(SourceAuthorizationGrantService::class)->revoke($grant, $manager, 'The source owner withdrew authorization.');
+    expect($exchange->catalogue($user))->toBeEmpty()
+        ->and($processing->viewRun($user, $run->fresh())->results)->toBe([]);
+    expect(fn () => $exchange->preview($user, $old))->toThrow(HttpException::class);
+    expect(fn () => $processing->execute($user, $workflow, []))->toThrow(AuthorizationException::class);
+    $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertForbidden();
 });
 
 test('impact ignores versions already consumed alongside an earlier edition version', function () {

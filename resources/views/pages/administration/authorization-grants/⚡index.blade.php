@@ -248,6 +248,12 @@ new class extends Component
 
 
     #[Computed]
+    public function dependencyImpact(): array
+    {
+        return $this->grantService->impact(auth()->user(), $this->grant($this->actionGrantId ?? 0));
+    }
+
+    #[Computed]
     public function grants()
     {
         return SourceAuthorizationGrant::query()
@@ -482,6 +488,21 @@ new class extends Component
         @php($selectedGrant = $this->grant($actionGrantId))
         <x-ui.modal :title="$action === 'revoke' ? 'Revoke authorization grant' : 'Supersede authorization grant'" :description="$selectedGrant->name" :close-url="route('administration.authorization-grants')">
             <form wire:submit="executeAction" class="space-y-4">
+                <section aria-labelledby="grant-impact-title" class="space-y-2 rounded-md border border-border bg-surface-muted p-4 text-sm">
+                    <h3 id="grant-impact-title" class="font-semibold text-foreground">Dependency impact</h3>
+                    <p class="text-muted">These records depend on source versions collected under this grant. Review their authorization and downstream uses before changing the grant.</p>
+                    @if (collect($this->dependencyImpact)->every(fn ($ids) => $ids === []))
+                        <p class="text-muted">No recorded Warehouse dependencies.</p>
+                    @else
+                        <ul class="space-y-1 text-muted">
+                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output'] as $kind => $label)
+                                @foreach ($this->dependencyImpact[$kind] as $id)
+                                    <li>{{ $label }} #{{ $id }}</li>
+                                @endforeach
+                            @endforeach
+                        </ul>
+                    @endif
+                </section>
                 @if ($action === 'supersede')
                     <x-ui.select label="Replacement grant" wire:model="replacementId" required>
                         <option value="">Select a replacement grant</option>

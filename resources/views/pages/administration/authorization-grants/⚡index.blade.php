@@ -490,7 +490,7 @@ new class extends Component
             <form wire:submit="executeAction" class="space-y-4">
                 <section aria-labelledby="grant-impact-title" class="space-y-2 rounded-md border border-border bg-surface-muted p-4 text-sm">
                     <h3 id="grant-impact-title" class="font-semibold text-foreground">Dependency impact</h3>
-                    <p class="text-muted">These records depend on source versions collected under this grant. Review their authorization and downstream uses before changing the grant.</p>
+                    <p class="text-muted">These records depend on Warehouse versions collected under this grant. Legacy accounts and other outputs without recorded dependencies are not included; review them separately before changing the grant.</p>
                     @if (collect($this->dependencyImpact)->every(fn ($ids) => $ids === []))
                         <p class="text-muted">No recorded Warehouse dependencies.</p>
                     @else

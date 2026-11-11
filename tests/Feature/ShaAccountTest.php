@@ -121,7 +121,10 @@ test('Health Accounts binds an exact compatible Exchange version without changin
     $dataset = ExchangeDataset::create([
         'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'nha',
         'metadata' => ['dataset_key' => 'nha', 'name' => 'Prepared health spending', 'fields' => array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'ETB'] : $field, $fields), 'quality' => ['status' => 'PASSED'], 'access_conditions' => [], 'provenance' => ['workflow' => 'prepared-spending']],
-        'records' => [['data' => ['period' => '2024', 'geography' => 'national', 'expenditure_type' => 'CURRENT', 'value' => '125.00', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011'], 'lineage' => ['source' => 'budget']]],
+        'records' => [
+            ['data' => ['period' => '2024', 'geography' => 'national', 'expenditure_type' => 'CURRENT', 'value' => '125.00', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011', 'value_type' => 'ESTIMATED'], 'lineage' => ['source' => 'budget']],
+            ['data' => ['period' => '2025', 'geography' => 'national', 'expenditure_type' => 'CURRENT', 'value' => '140.00', 'HC' => 'HC.1', 'HC_version' => 'SHA-2011'], 'lineage' => ['source' => 'updated-budget']],
+        ],
     ]);
     $other = ExchangeDataset::create([
         'country_code' => $analyst->country_code, 'processing_run_id' => $run->id, 'output_name' => 'budget',
@@ -138,15 +141,20 @@ test('Health Accounts binds an exact compatible Exchange version without changin
     $this->withSession(['health_financing.accounting_round_id' => $round->id]);
     Livewire::actingAs($analyst)->test('pages::health-accounts.accounts.index')
         ->call('create')->assertSee('Prepared health spending')
-        ->set('exchangeDatasetId', (string) $dataset->id)->call('assemble')->assertHasNoErrors()
+        ->set('exchangeDatasetId', (string) $dataset->id)
+        ->set('sourceSelectionReason', 'Prepared evidence is authoritative for this account.')
+        ->call('assemble')->assertHasNoErrors()
         ->assertSet('message', 'Draft SHA account assembled for review.');
     $account = $service->assembleFromExchange($analyst, [
         'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
         'period' => '2024', 'geography' => 'national', 'version' => 'sha-exchange-v1',
+        'source_selection_reason' => 'Prepared evidence is authoritative for this account.',
     ]);
     expect($account->rows)->toHaveCount(1)
         ->and($account->rows->first()->coordinate('HC'))->toBe('HC.1')
+        ->and($account->rows->first()->value_type)->toBe(ShaValueType::Estimated)
         ->and($account->source_lineage[0]['exchange_version_id'])->toBe($dataset->id)
+        ->and($account->source_lineage[0]['selection_reason'])->toBe('Prepared evidence is authoritative for this account.')
         ->and($account->rows->first()->lineage['upstream'])->toBe(['source' => 'budget'])
         ->and(app(DatasetDependencyService::class)->dependents($analyst->country_code, 'exchange', $dataset->id))->toContain(['kind' => 'sha_account', 'id' => $account->id]);
     $service->submitForReview($account, $analyst);
@@ -298,7 +306,7 @@ test('SHA account workspace is accessible and index first', function () {
         ->call('create')
         ->assertSet('view', 'create')
         ->assertSee('Assemble SHA account')
-        ->assertSee('No compatible Exchange versions');
+        ->assertSee('No eligible Exchange input scope');
 });
 
 test('assemble form pre-populates scope and version from approved canonical facts', function () {

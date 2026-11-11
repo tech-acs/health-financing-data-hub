@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 use function Pest\Laravel\mock;
 
@@ -238,16 +239,21 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect(ExchangeDataset::count())->toBe(0);
     $processingRun = app(ProcessingWorkflowService::class)->execute($analyst, $workflow, []);
     $input = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
+    $exchangeGrant->update(['operations' => ['access', 'staging', 'reuse', 'export']]);
     expect($processingRun->status)->toBe('SUCCEEDED')
         ->and($input->metadata['provenance']['inputs']['spending']['version_id'])->toBe($warehouse->id);
     $account = $accountService->assembleFromExchange($analyst, [
         'accounting_round_id' => $round->id,
         'exchange_dataset_id' => $input->id,
+        'source_selection_reason' => 'Select the prepared budget evidence for this round; retain competing source evidence.',
         'period' => '2024',
         'geography' => 'national',
         'version' => 'sha-account-tracer-v1',
     ]);
     $accountService->submitForReview($account, $analyst);
+    $exchangeGrant->update(['status' => 'REVOKED']);
+    expect(fn () => $accountService->approveAccount($account, $approver))->toThrow(HttpException::class);
+    $exchangeGrant->update(['status' => 'ACTIVE']);
     $account = $accountService->approveAccount($account, $approver);
 
     expect($account->status)->toBe(ShaAccountStatus::Approved)

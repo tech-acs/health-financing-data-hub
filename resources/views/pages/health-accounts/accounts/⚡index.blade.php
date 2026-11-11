@@ -33,6 +33,8 @@ new class extends Component
 
     public string $exchangeDatasetId = '';
 
+    public string $sourceSelectionReason = '';
+
     /** @var array<int, int> */
     public array $selectedFactIds = [];
 
@@ -83,6 +85,11 @@ new class extends Component
         $this->preselectScope();
     }
 
+    public function updatedExchangeDatasetId(): void
+    {
+        $this->preselectScope();
+    }
+
     public function updatedGeography(): void
     {
         $this->version = $this->nextVersion();
@@ -91,6 +98,7 @@ new class extends Component
 
     public function updatedRound(): void
     {
+        $this->exchangeDatasetId = '';
         $round = $this->accountingRounds->firstWhere('id', (int) $this->round);
         if ($round === null) {
             throw ValidationException::withMessages(['round' => 'Select an open accounting round.']);
@@ -130,7 +138,7 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         if ($this->inputMode === 'exchange') {
-            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId]);
+            $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason]);
         } else {
             $this->accountService->assemble(auth()->user(), [...$attributes, 'canonical_sha_fact_ids' => $this->selectedFactIds === [] ? null : $this->selectedFactIds]);
         }
@@ -249,7 +257,22 @@ new class extends Component
             return collect();
         }
 
-        return $this->accountService->compatibleExchangeInputs(auth()->user());
+        $periods = $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label') ?? collect();
+
+        return $this->accountService->compatibleExchangeInputs(auth()->user())
+            ->filter(fn ($input): bool => collect($input->records)->contains(fn (array $row): bool => $periods->contains($row['data']['period'] ?? null)))
+            ->values();
+    }
+
+    #[Computed]
+    public function exchangeScopes(): Collection
+    {
+        $inputs = $this->exchangeDatasetId === '' ? $this->exchangeInputs : $this->exchangeInputs->where('id', (int) $this->exchangeDatasetId);
+
+        return $inputs->flatMap(fn ($input) => collect($input->records)->pluck('data')
+            ->filter(fn ($data) => is_array($data) && filled($data['period'] ?? null) && filled($data['geography'] ?? null))
+            ->map(fn ($data) => ['period' => $data['period'], 'geography' => $data['geography']]))
+            ->unique(fn (array $scope): string => $scope['period'].':'.$scope['geography'])->values();
     }
 
     #[Computed]
@@ -303,7 +326,9 @@ new class extends Component
     public function availablePeriods(): array
     {
         if ($this->inputMode === 'exchange') {
-            return $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label')->values()->all() ?? [];
+            $periods = $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->periods->pluck('label') ?? collect();
+
+            return $this->exchangeScopes->pluck('period')->intersect($periods)->unique()->values()->all();
         }
         if ($this->round !== '') {
             return $this->accountingRounds->firstWhere('id', (int) $this->round)?->periods->pluck('label')->values()->all() ?? [];
@@ -316,7 +341,7 @@ new class extends Component
     public function availableGeographies(): array
     {
         if ($this->inputMode === 'exchange') {
-            return ['national'];
+            return $this->exchangeScopes->where('period', $this->period)->pluck('geography')->unique()->values()->all();
         }
         return $this->factScopes()
             ->where('period', $this->period)
@@ -341,9 +366,8 @@ new class extends Component
     private function preselectScope(): void
     {
         if ($this->inputMode === 'exchange') {
-            $round = $this->accountingRounds->firstWhere('id', $this->activeRoundId());
-            $this->period = $round?->periods->first()?->label ?? '';
-            $this->geography = 'national';
+            $this->period = $this->availablePeriods[0] ?? '';
+            $this->geography = $this->availableGeographies[0] ?? '';
             $this->version = $this->nextVersion();
 
             return;
@@ -429,7 +453,13 @@ new class extends Component
         </x-layout.page-header>
 
         @if (empty($this->availablePeriods))
-            <x-ui.empty-state title="No eligible reporting periods" description="Open an accounting round with a reporting period before assembling an account." icon="accounts" />
+            @if ($inputMode === 'exchange' && ! auth()->user()->can('view:exchange-datasets'))
+                <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
+            @elseif ($inputMode === 'canonical')
+                <x-ui.empty-state title="No approved canonical facts yet" description="Complete cross-walks and map source rows to approved rules before assembling an account." icon="accounts" />
+            @else
+                <x-ui.empty-state title="No eligible Exchange input scope" description="Open an accounting round and admit compatible Exchange evidence for one of its reporting periods before assembling an account." icon="accounts" />
+            @endif
         @else
             <x-ui.panel title="Account scope" description="Exchange admission is independent of Health Accounts compatibility. Managers can prepare incompatible data through Data Processing mappings.">
                     <form wire:submit="assemble" class="grid gap-4 md:grid-cols-2">
@@ -450,6 +480,7 @@ new class extends Component
                                         <option value="{{ $input->id }}">{{ $input->metadata['name'] ?? $input->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $input->version_number ?? $input->id }} · {{ $input->metadata['coverage'] ?? 'Coverage unspecified' }}</option>
                                     @endforeach
                                 </x-ui.select>
+                                <div class="mt-4"><x-ui.textarea label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
                                 <p class="mt-2 text-xs text-muted">Required fields: period, geography, expenditure type, value (round currency), SHA 2011 HC and its classification version. Only observed records may be used.</p>
                             @endif
                         </div>
@@ -548,6 +579,11 @@ new class extends Component
                 @forelse ($this->accounts as $account)
                     <article wire:key="sha-account-{{ $account->id }}" class="rounded-md border border-border p-5">
                         <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="text-sm font-semibold text-foreground">{{ $account->period }} · {{ $account->geography }} · {{ $account->version }}</h2><p class="mt-1 text-xs text-muted">{{ $account->account_id }} · Method {{ $account->method_version }}</p></div><x-ui.badge :variant="$account->status->value === 'APPROVED' ? 'success' : ($account->status->value === 'REJECTED' ? 'danger' : 'warning')">{{ str($account->status->value)->lower()->headline() }}</x-ui.badge></div>
+                        @foreach ($account->source_lineage ?? [] as $source)
+                            @if (isset($source['exchange_version_id']))
+                                <p class="mt-2 text-xs text-muted">Pinned Exchange version #{{ $source['exchange_version_id'] }} · {{ $source['dataset_key'] ?? 'Prepared dataset' }} · {{ $source['selection_reason'] ?? 'Source selection not recorded' }}</p>
+                            @endif
+                        @endforeach
                         <div class="mt-4 grid gap-3 text-xs sm:grid-cols-4"><div><dt class="text-muted">Rows</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->rows->count() }}</dd></div><div><dt class="text-muted">Current</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CURRENT')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Capital</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CAPITAL')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Reconciliation</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->reconciliationChecks->last()?->status->value ?? 'Not run' }}</dd></div></div>
                         @if ($account->qualityFindings->isNotEmpty())<details class="mt-4 border-t border-border pt-4"><summary class="cursor-pointer text-xs font-semibold text-warning">{{ $account->qualityFindings->count() }} quality finding(s)</summary><ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-warning">@foreach ($account->qualityFindings as $finding)<li>{{ $finding->message }}</li>@endforeach</ul></details>@endif
                         <div class="mt-4 flex flex-wrap justify-end gap-2">@if ($account->status->value === 'DRAFT')<x-ui.button size="sm" variant="secondary" type="button" wire:click="submitForReview({{ $account->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $account->id }})"><span wire:loading.remove wire:target="submitForReview({{ $account->id }})">Submit for review</span><span wire:loading wire:target="submitForReview({{ $account->id }})">Submitting...</span></x-ui.button>@elseif ($account->status->value === 'REVIEW')<x-ui.button size="sm" type="button" wire:click="approve({{ $account->id }})" wire:loading.attr="disabled" wire:target="approve({{ $account->id }})"><span wire:loading.remove wire:target="approve({{ $account->id }})">Approve</span><span wire:loading wire:target="approve({{ $account->id }})">Approving...</span></x-ui.button><x-ui.input aria-label="Rejection reason for {{ $account->version }}" placeholder="Rejection reason" wire:model="rejectionReason" /><x-ui.button size="sm" variant="danger" type="button" wire:click="reject({{ $account->id }})" wire:loading.attr="disabled" wire:target="reject({{ $account->id }})"><span wire:loading.remove wire:target="reject({{ $account->id }})">Reject</span><span wire:loading wire:target="reject({{ $account->id }})">Rejecting...</span></x-ui.button>@endif<x-ui.button size="sm" variant="secondary" type="button" wire:click="reconcile({{ $account->id }})" wire:loading.attr="disabled" wire:target="reconcile({{ $account->id }})"><span wire:loading.remove wire:target="reconcile({{ $account->id }})">Refresh reconciliation</span><span wire:loading wire:target="reconcile({{ $account->id }})">Refreshing...</span></x-ui.button></div>

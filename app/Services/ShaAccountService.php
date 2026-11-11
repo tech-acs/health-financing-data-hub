@@ -79,19 +79,21 @@ class ShaAccountService
             'period' => ['required', 'string', 'max:50'],
             'geography' => ['required', 'string', 'max:100'],
             'version' => ['required', 'string', 'max:50'],
+            'source_selection_reason' => ['required', 'string', 'min:10', 'max:2000'],
             'expected_total' => ['nullable', 'numeric'],
         ])->validate();
         $round = AccountingRound::query()->where('country_code', $analyst->country_code)->with(['periods', 'classifications.codes'])->findOrFail($validated['accounting_round_id']);
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
             throw ValidationException::withMessages(['accounting_round_id' => 'Choose an open round that declares this reporting period.']);
         }
-        $dataset = $this->exchange->processingInput($analyst, $validated['exchange_dataset_id']);
+        $dataset = $this->exchange->inspectProcessingInput($analyst, $validated['exchange_dataset_id']);
         if (! $this->isCompatible($dataset)) {
             throw ValidationException::withMessages(['exchange_dataset_id' => 'This Exchange version does not satisfy Health Accounts input requirements. Ask a manager to prepare a compatible version using processing and mappings.']);
         }
-        $records = collect($dataset->records);
+        $records = collect($dataset->records)->filter(fn (array $record): bool => ($record['data']['period'] ?? null) === $validated['period']
+            && ($record['data']['geography'] ?? null) === $validated['geography']);
         if ($records->isEmpty()) {
-            throw ValidationException::withMessages(['exchange_dataset_id' => 'The selected Exchange version has no account rows.']);
+            throw ValidationException::withMessages(['exchange_dataset_id' => 'The selected Exchange version has no rows for this account period and geography.']);
         }
         $currency = $round->reporting_currency;
         $amountField = collect($dataset->metadata['fields'])->firstWhere('name', 'value');
@@ -103,7 +105,8 @@ class ShaAccountService
             if (! is_array($data) || ($data['period'] ?? null) !== $validated['period'] || ($data['geography'] ?? null) !== $validated['geography']
                 || ! in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true) || ! is_numeric($data['value'] ?? null)
                 || blank($data['HC'] ?? null) || blank($data['HC_version'] ?? null)
-                || in_array($data['value_type'] ?? 'REPORTED', ['MODELED', 'PROJECTED'], true)) {
+                || ShaValueType::tryFrom((string) ($data['value_type'] ?? 'REPORTED')) === null
+                || ($data['value_type'] ?? 'REPORTED') === ShaValueType::Modeled->value) {
                 throw ValidationException::withMessages(['exchange_dataset_id' => 'Every input row must match the account scope and declare a valid expenditure type, amount and HC code.']);
             }
         }
@@ -115,7 +118,8 @@ class ShaAccountService
                 'version' => $validated['version'], 'status' => ShaAccountStatus::Draft,
                 'method_version' => $round->methodology_version, 'created_by_user_id' => $analyst->id,
                 'is_partial' => false, 'source_lineage' => [['exchange_version_id' => $dataset->id, 'version_number' => $dataset->version_number,
-                    'dataset_key' => $dataset->metadata['dataset_key'] ?? null, 'processing_provenance' => $dataset->metadata['provenance'] ?? null]],
+                    'dataset_key' => $dataset->metadata['dataset_key'] ?? null, 'selection_reason' => $validated['source_selection_reason'],
+                    'processing_provenance' => $dataset->metadata['provenance'] ?? null]],
                 'mapping_lineage' => $dataset->metadata['provenance']['mappings'] ?? [],
             ]);
             foreach ($records as $index => $record) {
@@ -124,7 +128,7 @@ class ShaAccountService
                 $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? []];
                 $row = ShaAccountRow::create([
                     'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
-                    'value' => $data['value'], 'unit' => $currency, 'value_type' => ShaValueType::Reported,
+                    'value' => $data['value'], 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
                     'coverage_status' => (float) $data['value'] === 0.0 ? ShaCoverageStatus::Zero : ShaCoverageStatus::Complete,
                     'lineage' => $lineage,
                 ]);
@@ -311,6 +315,7 @@ class ShaAccountService
         if ($account->getRawOriginal('status') !== ShaAccountStatus::Draft->value) {
             throw ValidationException::withMessages(['account' => 'Only draft accounts can be submitted for review.']);
         }
+        $this->assertExchangeAccess($account);
         $findings = $this->runQualityChecks($account);
         if ($findings->where('severity', ShaQualitySeverity::Critical->value)->isNotEmpty()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings must be resolved before review.']);
@@ -335,6 +340,7 @@ class ShaAccountService
             throw ValidationException::withMessages(['account' => 'Only accounts under review can be approved.']);
         }
         $this->approvalService->check($approver, ['work_id' => $account->approval_work_id, 'action' => 'approve:review']);
+        $this->assertExchangeAccess($account);
         if ($account->qualityFindings()->where('severity', ShaQualitySeverity::Critical->value)->where('resolved', false)->exists()) {
             throw ValidationException::withMessages(['quality' => 'Critical quality findings block approval.']);
         }
@@ -384,6 +390,20 @@ class ShaAccountService
         }
 
         return $findings;
+    }
+
+    private function assertExchangeAccess(ShaAccount $account): void
+    {
+        $lineage = $account->getAttribute('source_lineage');
+        $creator = $account->creator;
+        if (! is_array($lineage) || ! $creator instanceof User) {
+            throw ValidationException::withMessages(['account' => 'The account input lineage or its owner is unavailable.']);
+        }
+        foreach ($lineage as $input) {
+            if (is_array($input) && isset($input['exchange_version_id'])) {
+                $this->exchange->inspectProcessingInput($creator, (int) $input['exchange_version_id']);
+            }
+        }
     }
 
     private function finding(ShaAccount $account, string $code, ShaQualitySeverity $severity, string $message): ShaAccountQualityFinding

@@ -12,6 +12,7 @@ use App\Models\WarehouseDatasetVersion;
 use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -164,12 +165,18 @@ class WarehouseCollectionService
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $version->country_code === $actor->country_code, 403);
         $grant = $version->grant;
+        $available = $grant !== null && SourceAuthorizationGrant::query()->whereKey($grant->id)->where('status', 'ACTIVE')
+            ->where('effective_from', '<=', now())
+            ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
+            ->whereJsonContains('operations', 'access')->exists()
+            && ! $this->grants->isUseWithdrawn((int) $grant->id, $version->authorized_scope ?? [], 'access');
         abort_unless($actor->hasPermissionTo('manage:ingestion-pipelines')
-            || ($grant !== null && SourceAuthorizationGrant::query()->whereKey($grant->id)->where('status', 'ACTIVE')
-                ->where('effective_from', '<=', now())
-                ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
-                ->whereJsonContains('operations', 'access')
-                ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id))->exists()), 403);
+            || ($available && $grant->authorizedUsers()->whereKey($actor->id)->exists()), 403);
+
+        if (! $available) {
+            $version->setAttribute('preview', []);
+            $version->setAttribute('audit_redacted', true);
+        }
 
         return $version->load('edition.series.dataSource');
     }
@@ -198,12 +205,16 @@ class WarehouseCollectionService
             ->when(! $manager, fn ($query) => $query->whereHas('grant', fn ($grant) => $grant->where('status', 'ACTIVE')->whereJsonContains('operations', 'access')
                 ->where('effective_from', '<=', now())->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
                 ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id))))
-            ->latest('id')->limit(100)->get();
+            ->latest('id')->limit(100)->get()
+            ->filter(fn (WarehouseDatasetVersion $version): bool => $manager
+                || ! $this->grants->isUseWithdrawn((int) $version->source_authorization_grant_id, $version->authorized_scope ?? [], 'access'))
+            ->map(fn (WarehouseDatasetVersion $version): WarehouseDatasetVersion => $manager ? $this->view($actor, $version) : $version)->values();
     }
 
     public function download(User $actor, WarehouseDatasetVersion $version): BinaryFileResponse|StreamedResponse
     {
         $this->view($actor, $version);
+        abort_if($version->getAttribute('audit_redacted') === true, 403);
 
         return Storage::disk(config('filesystems.default'))->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
@@ -246,6 +257,15 @@ class WarehouseCollectionService
             'grant_id' => $version->source_authorization_grant_id,
             'concept' => $scope['concept'], 'period' => $scope['period'], 'geography' => $scope['geography'],
         ]);
+    }
+
+    public function authorizeResultDisclosure(User $actor, WarehouseDatasetVersion $version): void
+    {
+        $this->view($actor, $version);
+        abort_if($version->getAttribute('audit_redacted') === true, 403, 'The source authorization is no longer valid.');
+        if ($this->grants->isUseWithdrawn((int) $version->source_authorization_grant_id, $version->authorized_scope ?? [], 'reuse')) {
+            throw new AuthorizationException('Downstream reuse of this source has been withdrawn.');
+        }
     }
 
     public function processingVersion(User $actor, int $versionId): WarehouseDatasetVersion

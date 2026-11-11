@@ -4,6 +4,7 @@ use App\Contracts\SimulatorRunner;
 use App\Enums\CanonicalShaFactType;
 use App\Enums\DisclosureClearanceDecision;
 use App\Enums\IndicatorContractStatus;
+use App\Enums\PresentationModule;
 use App\Enums\ShaAccountStatus;
 use App\Enums\ShaValueType;
 use App\Enums\SimulatorRunStatus;
@@ -19,6 +20,7 @@ use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
 use App\Models\ReportingPeriod;
 use App\Models\RoleAssignment;
+use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceDecisionCandidate;
 use App\Models\SourceRow;
@@ -27,10 +29,13 @@ use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\AccountingRoundService;
 use App\Services\CrossWalkService;
+use App\Services\CurrentReleaseService;
 use App\Services\DerivedIndicatorService;
 use App\Services\DisclosureClearanceService;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\IndicatorContractService;
+use App\Services\IndicatorExplorerService;
+use App\Services\PresentationEvidenceService;
 use App\Services\Processing\ProcessingMappingService;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\ReleaseOutputService;
@@ -264,6 +269,9 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($account->rows->first()->value_type)->toBe(ShaValueType::Reported)
         ->and($account->source_lineage[0]['exchange_version_id'])->toBe($input->id)
         ->and(ExchangeDataset::count())->toBe(1);
+    $unlistedViewer = tracerAdmin();
+    expect($accountService->canViewAccount($unlistedViewer, $account->fresh()))->toBeFalse()
+        ->and($accountService->viewAccount($analyst, $account->fresh())->id)->toBe($account->id);
 
     $reference = app(IndicatorContractService::class)->createReferenceInput($analyst, [
         'series_key' => 'GDP_CURRENT_ETB',
@@ -371,7 +379,7 @@ test('the Ethiopia product contract runs from authorized source to published rel
         ->and($run->contract_version)->toBe('simulator-contract-v1')
         ->and($run->country_code)->toBe('ETH')
         ->and($run->environment)->toBe('testing');
-    (new ProcessSimulatorRun($run->id))->handle($runner);
+    (new ProcessSimulatorRun($run->id))->handle($runner, app(ReleaseOutputService::class));
 
     expect($run->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
         ->and($run->fresh()->result->data_type)->toBe('MODELED')
@@ -402,20 +410,63 @@ test('the Ethiopia product contract runs from authorized source to published rel
     expect($run->fresh()->baseline_version)->toBe('release-tracer-v1')
         ->and(app(ReleaseOutputService::class)->packageFor($analyst, $replacement)->id)->toBe($replacement->id)
         ->and(collect(app(ReleaseOutputService::class)->history($analyst))->pluck('id'))->toContain($package->id);
+    app(SourceAuthorizationGrantService::class)->withdraw($analyst, $exchangeGrant, [
+        'concept' => 'health_spending', 'period' => '2024', 'geography' => 'national', 'operations' => ['export'],
+    ], 'Source owner withdrew downstream export rights.');
+    expect($accountService->canDisclose($account->fresh()))->toBeTrue()
+        ->and(app(ReleaseOutputService::class)->packageFor($analyst, $replacement)->id)->toBe($replacement->id);
+    expect(fn () => app(ReleaseOutputService::class)->export($analyst, $replacement))->toThrow(HttpException::class);
+    $presentation = app(PresentationEvidenceService::class);
+    $presentation->feature($analyst, PresentationModule::IndicatorExplorer, [$replacement->id]);
+    $presentation->featureIndicators($analyst, [$replacement->id => [$indicator->id]]);
+    expect($presentation->resolve(null, PresentationModule::IndicatorExplorer)->available)->toBeTrue()
+        ->and(app(IndicatorExplorerService::class)->query(null)->rows)->not->toBeEmpty();
+    expect(fn () => app(IndicatorExplorerService::class)->export(null))->toThrow(HttpException::class);
+    $pending = app(SimulatorRunService::class)->submit($analyst, [
+        'baseline_package_id' => $replacement->id, 'selected_cells' => [$indicator->code],
+        'external_inputs' => [['key' => $reference->series_key, 'version' => $reference->version]],
+        'parameters' => ['scenario' => 'pending'], 'model_version' => 'model-tracer-v1',
+        'calibration_version' => 'calibration-tracer-v1', 'horizon' => '2025-2030',
+        'contract_version' => 'simulator-contract-v1', 'environment' => 'testing',
+    ]);
+    $exchangeGrant->update(['effective_until' => now()->subMinute()]);
+    (new ProcessSimulatorRun($pending->id))->handle(mock(SimulatorRunner::class), app(ReleaseOutputService::class));
+    expect($presentation->resolve(null, PresentationModule::IndicatorExplorer)->available)->toBeFalse()
+        ->and(app(IndicatorExplorerService::class)->query(null)->rows)->toBe([])
+        ->and($pending->fresh()->failure_code)->toBe('baseline_authorization_withdrawn')
+        ->and(app(CurrentReleaseService::class)->latestPublishedForInstance())->toBeNull()
+        ->and($replacement->fresh()->is_current)->toBeFalse();
     app(SourceAuthorizationGrantService::class)->revoke($exchangeGrant, $analyst, 'Source owner withdrew reuse authorization.');
     $impact = app(SourceAuthorizationGrantService::class)->impact($analyst, $exchangeGrant);
     expect($impact['warehouse'])->toContain($warehouse->id)
         ->and($impact['processing_run'])->toContain($processingRun->id)
         ->and($impact['exchange'])->toContain($input->id)
         ->and($impact['sha_account'])->toContain($account->id);
+    expect($accountService->canDisclose($account->fresh()))->toBeFalse();
+    expect(fn () => $accountService->viewAccount($analyst, $account->fresh()))->toThrow(HttpException::class);
     expect($replacement->fresh()->is_current)->toBeFalse()
         ->and($replacement->fresh()->affected_dependencies)->not->toBeEmpty();
+    expect(app(SimulatorRunService::class)->results($analyst))->toBe([])
+        ->and(app(SimulatorRunService::class)->runs($analyst)[0]->result)->toBeNull();
+    $auditPackage = collect(app(ReleaseOutputService::class)->history($analyst))->firstWhere('id', $replacement->id);
+    expect($auditPackage)->not->toBeNull()
+        ->and($auditPackage->included_outputs)->toBe([])
+        ->and($auditPackage->version)->toBe('release-tracer-v2');
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $replacement->fresh()))->toThrow(HttpException::class);
     expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $package->fresh()))->toThrow(HttpException::class);
     expect(fn () => $packageService->assemble($analyst, [
         'reference_period' => '2024', 'version' => 'indicator-after-withdrawal', 'scope' => ['geography' => 'national'],
         'quality_assessment' => ['status' => 'PASS'], 'accounting_round_id' => $round->id,
     ], [['type' => 'derived_indicator', 'id' => $indicator->id]]))->toThrow(HttpException::class);
+
+    $historical = ShaAccount::factory()->create(['source_lineage' => [$fact->lineage], 'period' => '2024', 'geography' => 'national']);
+    expect($accountService->canDisclose($historical))->toBeTrue();
+    $historicalPackage = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $historicalPackage->id, 'output_type' => 'sha_account', 'sha_account_id' => $historical->id, 'derived_indicator_id' => null]);
+    app(SourceAuthorizationGrantService::class)->revoke($grant, $analyst, 'Legacy source authorization withdrawn.');
+    expect($accountService->canDisclose($historical->fresh()))->toBeFalse()
+        ->and($historicalPackage->fresh()->is_current)->toBeFalse();
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $historicalPackage->fresh()))->toThrow(HttpException::class);
 });
 
 test('the tracer rejects malformed and uncleared restricted outputs without publication', function () {

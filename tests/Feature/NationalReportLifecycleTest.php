@@ -8,6 +8,9 @@ use App\Models\PresentationModuleFeature;
 use App\Models\ReleasePackageItem;
 use App\Models\RoleAssignment;
 use App\Models\ShaAccount;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceRow;
+use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\NationalReportLifecycleService;
@@ -66,6 +69,24 @@ test('history and downloads are country-scoped and published-only', function () 
     expect($service->history($creator))->toHaveCount(2)
         ->and($service->canDownload(null, $artifact->refresh()))->toBeTrue()
         ->and($service->canDownload(User::factory()->create(['country_code' => 'KEN']), $artifact->refresh()))->toBeFalse();
+});
+
+test('an expired historical source blocks a previously published report download', function () {
+    [$creator, $approver, $artifact, $package, $item] = reportLifecycleFixture();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['transformation', 'export'], 'effective_until' => now()->addDay()]);
+    $source = StagedSource::factory()->create(['source_authorization_grant_id' => $grant->id]);
+    $row = SourceRow::factory()->create(['staged_source_id' => $source->id, 'concept' => 'budget', 'period' => '2024', 'geography' => 'national']);
+    $item->shaAccount->update(['source_lineage' => [['staged_source_id' => $source->staged_source_id, 'source_row_id' => $row->source_row_id]]]);
+    $service = app(NationalReportLifecycleService::class);
+    $service->submitForReview($creator, $artifact);
+    $service->publish($approver, $artifact->refresh());
+    expect($service->canDownload(null, $artifact->refresh()))->toBeTrue();
+
+    $grant->update(['effective_until' => now()->subMinute()]);
+    expect($service->canDownload(null, $artifact->refresh()))->toBeFalse()
+        ->and($service->published())->toBe([])
+        ->and($package->fresh()->is_current)->toBeFalse();
+    $this->get(route('presentation.reports.download', $artifact->id))->assertNotFound();
 });
 
 test('publishing a replacement supersedes the current report and links the replacement', function () {

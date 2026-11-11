@@ -262,7 +262,7 @@ class ProcessingWorkflowService
                 if (($input['source'] ?? 'warehouse') === 'exchange') {
                     $this->exchange->inspectProcessingInput($actor, $input['version_id']);
                 } else {
-                    $this->warehouse->processingVersion($actor, $input['version_id']);
+                    $this->warehouse->authorizeResultDisclosure($actor, $this->warehouse->processingVersion($actor, $input['version_id']));
                 }
             } catch (AuthorizationException|HttpException $exception) {
                 $redacted = true;

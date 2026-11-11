@@ -25,7 +25,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MatrixTableService
 {
-    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules) {}
+    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules, private readonly ReleaseOutputService $outputs) {}
 
     public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, ?string $diseaseCode = null): MatrixGridResult
     {
@@ -129,6 +129,7 @@ class MatrixTableService
     {
         $grid = $this->grid($user, $matrix, $valuation, $releaseVersion, $diseaseCode);
         abort_unless($grid->available, 404, $grid->reason);
+        abort_unless($grid->package !== null && $this->outputs->canPresent($grid->package, 'export'), 403, 'Source authorization no longer permits this export.');
 
         return response()->streamDownload(function () use ($grid, $hierarchyDepth, $diseaseCode): void {
             $path = tempnam(sys_get_temp_dir(), 'matrix-').'.xlsx';
@@ -146,7 +147,7 @@ class MatrixTableService
                         continue;
                     }
                     $label = $rowLabels[$row] ?? collect($grid->rows)->firstWhere('code', $row)['label'] ?? $row;
-                    $writer->addRow([$row, $label, $column, $columnLabels[$column] ?? $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package?->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons']), $diseaseCode]);
+                    $writer->addRow([$row, $label, $column, $columnLabels[$column] ?? $column, $cell['value'], $cell['underlying_value'], $cell['unit'], $grid->valuation, $cell['value_type'], $cell['coverage'], $grid->package->version, json_encode($cell['dependencies'], JSON_THROW_ON_ERROR), implode(' ', $cell['unavailable_reasons']), $diseaseCode]);
                 }
             }
             $writer->close();

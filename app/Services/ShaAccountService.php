@@ -23,21 +23,91 @@ use App\Models\ShaBalancingAdjustment;
 use App\Models\ShaReconciliationCheck;
 use App\Models\SourceDecision;
 use App\Models\SourceMappingRule;
+use App\Models\SourceRow;
+use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\DatasetDependencyService;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ShaAccountService
 {
-    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService, private readonly ExchangeDatasetService $exchange, private readonly DatasetDependencyService $dependencies) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService, private readonly ExchangeDatasetService $exchange, private readonly DatasetDependencyService $dependencies, private readonly SourceAuthorizationGrantService $grants) {}
+
+    public function viewAccount(User $actor, ShaAccount $account): ShaAccount
+    {
+        Gate::forUser($actor)->authorize('viewAny', ShaAccount::class);
+        abort_unless($account->country_code === $actor->country_code, 403);
+        abort_unless($this->canDisclose($account), 403, 'Account source authorization is no longer valid.');
+        foreach ($account->getAttribute('source_lineage') ?? [] as $lineage) {
+            if (isset($lineage['exchange_version_id'])) {
+                $this->exchange->detail($actor, ExchangeDataset::query()->findOrFail($lineage['exchange_version_id']));
+            } elseif (isset($lineage['staged_source_id'], $lineage['source_row_id'])) {
+                $source = StagedSource::query()->where('staged_source_id', $lineage['staged_source_id'])->firstOrFail();
+                $row = SourceRow::query()->where('source_row_id', $lineage['source_row_id'])->firstOrFail();
+                $this->grants->authorize($actor, [...$row->only(['concept', 'period', 'geography']),
+                    'grant_id' => $source->source_authorization_grant_id, 'operation' => 'access']);
+            }
+        }
+
+        return $account;
+    }
+
+    public function canViewAccount(User $actor, ShaAccount $account): bool
+    {
+        try {
+            $this->viewAccount($actor, $account);
+
+            return true;
+        } catch (AuthorizationException|HttpException|ModelNotFoundException) {
+            return false;
+        }
+    }
+
+    public function canDisclose(ShaAccount $account, string $operation = 'reuse'): bool
+    {
+        if ($account->country_code !== config('health_financing.instance.country_code')) {
+            return false;
+        }
+        foreach ($account->getAttribute('source_lineage') ?? [] as $lineage) {
+            if (! is_array($lineage)) {
+                return false;
+            }
+            if (isset($lineage['exchange_version_id'])) {
+                $dataset = ExchangeDataset::query()->where('country_code', $account->country_code)->find($lineage['exchange_version_id']);
+                if ($dataset === null || collect($dataset->metadata['access_conditions'] ?? [])->contains(
+                    fn (array $condition): bool => ! $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], $operation)
+                )) {
+                    return false;
+                }
+            } elseif (isset($lineage['staged_source_id'])) {
+                $source = StagedSource::query()->where('country_code', $account->country_code)
+                    ->where('staged_source_id', $lineage['staged_source_id'])->first();
+                $row = SourceRow::query()->where('country_code', $account->country_code)
+                    ->where('source_row_id', $lineage['source_row_id'] ?? null)->first();
+                $scope = $row?->only(['concept', 'period', 'geography']) ?? [];
+                if ($source === null || $row === null || $row->staged_source_id !== $source->id
+                    || ! $this->grants->permitsUse((int) $source->source_authorization_grant_id,
+                        $scope, $operation === 'reuse' ? 'transformation' : $operation)
+                    || ($operation === 'reuse' && ($this->grants->isUseWithdrawn((int) $source->source_authorization_grant_id, $scope, 'reuse')
+                        || $this->grants->isUseWithdrawn((int) $source->source_authorization_grant_id, $scope, 'access')))) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
 
     /** @return array<int, array{name: string, type: string, meaning: string}> */
     public function exchangeRequirements(): array

@@ -7,6 +7,8 @@ use App\Enums\SimulatorRunStatus;
 use App\Exceptions\SimulatorIncompatibilityException;
 use App\Models\SimulatorResult;
 use App\Models\SimulatorRun;
+use App\Models\StatisticalReleasePackage;
+use App\Services\ReleaseOutputService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -30,7 +32,7 @@ class ProcessSimulatorRun implements ShouldBeUnique, ShouldQueue
         return (string) $this->runId;
     }
 
-    public function handle(SimulatorRunner $runner): void
+    public function handle(SimulatorRunner $runner, ReleaseOutputService $outputs): void
     {
         $claimed = SimulatorRun::query()->whereKey($this->runId)->where('status', SimulatorRunStatus::Queued->value)->update([
             'status' => SimulatorRunStatus::Running,
@@ -43,6 +45,10 @@ class ProcessSimulatorRun implements ShouldBeUnique, ShouldQueue
         $run = SimulatorRun::query()->findOrFail($this->runId);
 
         try {
+            $package = $run->getRelationValue('package');
+            if (! $package instanceof StatisticalReleasePackage || ! $outputs->canPresent($package)) {
+                throw new SimulatorIncompatibilityException('The baseline source authorization is no longer valid.', ['code' => 'baseline_authorization_withdrawn']);
+            }
             $previous = SimulatorRun::query()->with('result')->where('bundle_fingerprint', $run->bundle_fingerprint)->where('status', SimulatorRunStatus::Succeeded->value)->whereKeyNot($run->id)->first();
             $previousResult = $previous?->result;
             $result = $previousResult === null ? $runner->run($run) : [
@@ -50,8 +56,12 @@ class ProcessSimulatorRun implements ShouldBeUnique, ShouldQueue
                 'payload' => $previousResult->getAttribute('payload'),
                 'lineage' => ($previousResult->getAttribute('lineage') ?? []) + ['replayed_from_run_id' => $previous->run_id],
             ];
-            DB::transaction(function () use ($run, $result): void {
+            DB::transaction(function () use ($run, $result, $outputs): void {
                 $run = SimulatorRun::query()->lockForUpdate()->findOrFail($run->id);
+                $package = $run->getRelationValue('package');
+                if (! $package instanceof StatisticalReleasePackage || ! $outputs->canPresent($package)) {
+                    throw new SimulatorIncompatibilityException('The baseline source authorization is no longer valid.', ['code' => 'baseline_authorization_withdrawn']);
+                }
                 if ($run->getRawOriginal('status') !== SimulatorRunStatus::Running->value) {
                     return;
                 }

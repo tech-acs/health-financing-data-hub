@@ -21,7 +21,7 @@ use ZipArchive;
 
 class GhedSubmissionPackageService
 {
-    public function __construct(private readonly GhedExportProfileService $profiles, private readonly GhedQuestionnaireAdapter $questionnaire) {}
+    public function __construct(private readonly GhedExportProfileService $profiles, private readonly GhedQuestionnaireAdapter $questionnaire, private readonly ShaAccountService $accounts) {}
 
     public function generate(User $administrator, ?int $profileId = null, ?int $releaseId = null): GhedSubmissionPackage
     {
@@ -85,6 +85,9 @@ class GhedSubmissionPackageService
         $account = ShaAccount::query()->find($profile->sha_account_id);
         if ($releaseItem === null || $account === null || $account->country_code !== config('health_financing.instance.country_code') || $account->getRawOriginal('status') !== ShaAccountStatus::Approved->value || $releaseItem->output_version !== $account->version) {
             $errors[] = 'The selected SHA account is not pinned to the selected release version.';
+        }
+        if ($account !== null && (! $this->accounts->canDisclose($account) || ! $this->accounts->canDisclose($account, 'export'))) {
+            $errors[] = 'Source authorization no longer permits this downstream export.';
         }
         foreach ($release->reference_periods ?: [$release->reference_period] as $period) {
             if (! $this->periodIsEffective($profile, (string) $period)) {
@@ -153,6 +156,8 @@ class GhedSubmissionPackageService
         $package = GhedSubmissionPackage::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', 'GENERATED')->findOrFail($packageId);
         $affected = $package->releasePackage?->getAttribute('affected_dependencies');
         abort_if(is_array($affected) && collect($affected)->contains(fn ($item): bool => is_array($item) && ($item['reason'] ?? null) === 'source_authorization_withdrawn'), 403, 'This export is unavailable pending source authorization review.');
+        $account = ShaAccount::query()->where('country_code', $package->country_code)->find($package->profile?->getAttribute('sha_account_id'));
+        abort_unless($account !== null && $this->accounts->canDisclose($account) && $this->accounts->canDisclose($account, 'export'), 403);
         $path = Storage::disk('local')->path((string) $package->storage_identity);
         abort_unless(is_file($path) && hash_file('sha256', $path) === $package->checksum, 404);
 

@@ -64,6 +64,12 @@ class SourceAuthorizationGrant extends Model
         return $this->hasMany(SourceAuthorizationGrantEvent::class);
     }
 
+    /** @return HasMany<SourceAuthorizationWithdrawal, $this> */
+    public function withdrawals(): HasMany
+    {
+        return $this->hasMany(SourceAuthorizationWithdrawal::class);
+    }
+
     public function supersededBy(): BelongsTo
     {
         return $this->belongsTo(self::class, 'superseded_by_id');

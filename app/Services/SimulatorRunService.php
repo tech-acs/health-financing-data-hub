@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class SimulatorRunService
 {
+    public function __construct(private readonly ReleaseOutputService $outputs) {}
+
     /**
      * @param  array<string, mixed>  $attributes
      */
@@ -44,6 +46,9 @@ class SimulatorRunService
 
         if ($package === null) {
             throw ValidationException::withMessages(['baseline_package_id' => 'Select an approved current Ethiopia release package.']);
+        }
+        if (! $this->outputs->canPresent($package)) {
+            throw ValidationException::withMessages(['baseline_package_id' => 'The selected release is unavailable pending source authorization review.']);
         }
 
         $includedCodes = collect($package->included_outputs ?? [])->pluck('code')->filter()->values();
@@ -122,7 +127,7 @@ class SimulatorRunService
             ->where('is_current', true)
             ->latest()
             ->limit(50)
-            ->get()
+            ->get()->filter(fn (StatisticalReleasePackage $package): bool => $this->outputs->canPresent($package))
             ->all();
     }
 
@@ -137,7 +142,7 @@ class SimulatorRunService
             ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereBelongsTo($user, 'submitter'))
             ->latest()
             ->limit(100)
-            ->get()
+            ->get()->map(fn (SimulatorRun $run): SimulatorRun => $this->redactRestrictedRun($run))
             ->all();
     }
 
@@ -159,7 +164,7 @@ class SimulatorRunService
             })
             ->when($status !== 'all', fn ($query) => $query->where('status', $status))
             ->latest()
-            ->paginate(15);
+            ->paginate(15)->through(fn (SimulatorRun $run): SimulatorRun => $this->redactRestrictedRun($run));
     }
 
     /** @return array<string, int> */
@@ -195,8 +200,27 @@ class SimulatorRunService
             ->when(! $user->hasRole('administrator'), fn ($query) => $query->whereHas('run', fn ($query) => $query->whereBelongsTo($user, 'submitter')))
             ->latest()
             ->limit(100)
-            ->get()
+            ->get()->filter(function (SimulatorResult $result): bool {
+                $run = $result->getRelationValue('run');
+                $package = $run instanceof SimulatorRun ? $run->getRelationValue('package') : null;
+
+                return $package instanceof StatisticalReleasePackage && $this->outputs->canPresent($package);
+            })
             ->all();
+    }
+
+    private function redactRestrictedRun(SimulatorRun $run): SimulatorRun
+    {
+        $package = $run->getRelationValue('package');
+        if (! $package instanceof StatisticalReleasePackage || ! $this->outputs->canPresent($package)) {
+            $run->setRelation('result', null);
+            $run->setRelation('package', null);
+            $run->setAttribute('baseline_manifest', []);
+            $run->setAttribute('selected_cells', []);
+            $run->setAttribute('external_inputs', []);
+        }
+
+        return $run;
     }
 
     /** @param array<string, mixed> $value @return array<string, mixed> */

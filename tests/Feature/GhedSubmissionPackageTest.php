@@ -2,14 +2,19 @@
 
 use App\Enums\ShaAccountStatus;
 use App\Enums\StatisticalReleasePackageStatus;
+use App\Models\ExchangeDataset;
 use App\Models\GhedSubmissionPackage;
+use App\Models\ProcessingRun;
+use App\Models\ProcessingWorkflow;
 use App\Models\ReleasePackageItem;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
+use App\Models\SourceAuthorizationGrant;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
 use App\Services\GhedExportProfileService;
 use App\Services\GhedSubmissionPackageService;
+use App\Services\ReleaseOutputService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -98,4 +103,24 @@ test('generated submission packages are immutable and authorization is country s
 
     expect(fn () => $submission->update(['profile_version' => 'changed']))->toThrow(LogicException::class)
         ->and(fn () => app(GhedSubmissionPackageService::class)->generate(User::factory()->create(['country_code' => 'KEN']), $profile->id, $package->id))->toThrow(HttpException::class);
+});
+
+test('previously generated exports stop serving data when a source grant expires naturally', function () {
+    Storage::fake('local');
+    [$administrator, $package, $profile] = ghedSubmissionFixture();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['reuse', 'export'], 'effective_until' => now()->addDay()]);
+    $workflow = ProcessingWorkflow::create(['country_code' => config('health_financing.instance.country_code'), 'created_by_user_id' => $administrator->id, 'name' => 'Export input', 'version' => 1, 'inputs' => [], 'steps' => [], 'outputs' => []]);
+    $run = ProcessingRun::create(['country_code' => config('health_financing.instance.country_code'), 'processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $administrator->id, 'status' => 'SUCCEEDED', 'configuration' => [], 'inputs' => [], 'parameters' => [], 'processor_versions' => [], 'results' => [], 'findings' => []]);
+    $dataset = ExchangeDataset::create(['country_code' => config('health_financing.instance.country_code'), 'processing_run_id' => $run->id, 'output_name' => 'approved', 'records' => [], 'metadata' => ['access_conditions' => [['grant_id' => $grant->id, 'scope' => ['concept' => 'budget', 'period' => '2024', 'geography' => 'national']]]]]);
+    $profile->shaAccount->update(['source_lineage' => [['exchange_version_id' => $dataset->id]]]);
+    $service = app(GhedSubmissionPackageService::class);
+    $submission = $service->generate($administrator, $profile->id, $package->id);
+    expect($submission->status)->toBe('GENERATED');
+
+    $grant->update(['effective_until' => now()->subMinute()]);
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($administrator, $package->fresh()))->toThrow(HttpException::class);
+    expect($package->fresh()->is_current)->toBeFalse()
+        ->and($package->fresh()->affected_dependencies)->not->toBeEmpty();
+    expect(fn () => $service->download($administrator, $submission->id))->toThrow(HttpException::class);
+    expect(fn () => $service->generate($administrator, $profile->id, $package->id))->toThrow(ValidationException::class);
 });

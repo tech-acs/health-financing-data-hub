@@ -20,9 +20,9 @@ class IndicatorExplorerService
     public function __construct(private readonly PresentationEvidenceService $evidence) {}
 
     /** @param array<string, mixed> $filters */
-    public function query(?User $user, array $filters = []): IndicatorExplorerResult
+    public function query(?User $user, array $filters = [], string $operation = 'reuse'): IndicatorExplorerResult
     {
-        $evidence = $this->evidence->resolve($user, PresentationModule::IndicatorExplorer);
+        $evidence = $this->evidence->resolve($user, PresentationModule::IndicatorExplorer, null, $operation);
         if (! $evidence->available || $evidence->package === null) {
             return new IndicatorExplorerResult(false, $evidence->reason ?? 'No discoverable indicators are available for this audience.', null, [], [], [], [], [], $evidence->unavailableReasons);
         }
@@ -97,7 +97,7 @@ class IndicatorExplorerService
     /** @param array<string, mixed> $filters */
     public function export(?User $user, array $filters = []): StreamedResponse
     {
-        $result = $this->query($user, $filters);
+        $result = $this->query($user, $filters, 'export');
         abort_unless($result->available, 404, $result->reason);
         $format = $filters['format'] ?? 'csv';
 

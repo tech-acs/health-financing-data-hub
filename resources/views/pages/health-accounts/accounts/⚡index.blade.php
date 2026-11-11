@@ -222,6 +222,7 @@ new class extends Component
             ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code')))
             ->whereHas('account', fn ($query) => $query->where('accounting_round_id', $this->activeRoundId()))
             ->findOrFail($adjustmentId);
+        $this->accountService->viewAccount(auth()->user(), $adjustment->account);
         $this->authorize('update', $adjustment->account);
         $this->accountService->approveAdjustment($adjustment, auth()->user());
         $this->message = 'Balancing adjustment approved and appended to the account rows.';
@@ -237,7 +238,7 @@ new class extends Component
             ->where('accounting_round_id', $this->activeRoundId())
             ->latest()
             ->limit(50)
-            ->get();
+            ->get()->filter(fn (ShaAccount $account): bool => $this->accountService->canViewAccount(auth()->user(), $account))->values();
     }
 
     #[Computed]
@@ -293,7 +294,7 @@ new class extends Component
             ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId()))
             ->latest()
             ->limit(100)
-            ->get();
+            ->get()->filter(fn (ShaReconciliationCheck $check): bool => $this->accountService->canViewAccount(auth()->user(), $check->account))->values();
     }
 
     #[Computed]
@@ -304,7 +305,7 @@ new class extends Component
             ->whereHas('account', fn ($query) => $query->where('country_code', config('health_financing.instance.country_code'))->where('accounting_round_id', $this->activeRoundId()))
             ->latest()
             ->limit(100)
-            ->get();
+            ->get()->filter(fn (ShaBalancingAdjustment $adjustment): bool => $this->accountService->canViewAccount(auth()->user(), $adjustment->account))->values();
     }
 
     #[Computed]
@@ -316,7 +317,7 @@ new class extends Component
             ->whereHas('reconciliationChecks', fn ($query) => $query->where('status', ShaReconciliationStatus::Fail))
             ->latest()
             ->limit(100)
-            ->get();
+            ->get()->filter(fn (ShaAccount $account): bool => $this->accountService->canViewAccount(auth()->user(), $account))->values();
     }
 
     #[Computed]
@@ -329,7 +330,7 @@ new class extends Component
             ->where('status', 'APPROVED')
             ->latest()
             ->limit(100)
-            ->get();
+            ->get()->filter(fn (ShaAccount $account): bool => $this->accountService->canViewAccount(auth()->user(), $account))->values();
     }
 
     #[Computed]
@@ -376,10 +377,12 @@ new class extends Component
 
     private function account(int $accountId): ShaAccount
     {
-        return ShaAccount::query()
+        $account = ShaAccount::query()
             ->where('country_code', config('health_financing.instance.country_code'))
             ->where('accounting_round_id', $this->activeRoundId())
             ->findOrFail($accountId);
+
+        return $this->accountService->viewAccount(auth()->user(), $account);
     }
 
     private function resetAdjustmentForm(): void

@@ -20,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 
 class PresentationEvidenceService
 {
-    public function __construct(private readonly PresentationModuleService $modules) {}
+    public function __construct(private readonly PresentationModuleService $modules, private readonly ReleaseOutputService $outputs) {}
 
     /** @return Collection<int, StatisticalReleasePackage> */
     public function eligiblePackages(): Collection
@@ -31,7 +31,7 @@ class PresentationEvidenceService
             ->where('is_current', true)
             ->with('items.derivedIndicator.contract')
             ->latest('decided_at')
-            ->get();
+            ->get()->filter(fn (StatisticalReleasePackage $package): bool => $this->outputs->canPresent($package))->values();
     }
 
     /** @param list<int> $packageIds */
@@ -44,13 +44,7 @@ class PresentationEvidenceService
             throw ValidationException::withMessages(['module' => 'The selected presentation module is unavailable.']);
         }
 
-        $eligibleIds = StatisticalReleasePackage::query()
-            ->where('country_code', config('health_financing.instance.country_code'))
-            ->where('status', StatisticalReleasePackageStatus::Approved)
-            ->where('is_current', true)
-            ->whereIn('id', $packageIds)
-            ->pluck('id')
-            ->all();
+        $eligibleIds = $this->eligiblePackages()->whereIn('id', $packageIds)->pluck('id')->all();
         if (count($eligibleIds) !== count(array_unique($packageIds))) {
             throw ValidationException::withMessages(['packages' => 'Only approved current packages from the configured country can be featured.']);
         }
@@ -87,6 +81,9 @@ class PresentationEvidenceService
         foreach ($packageIds as $packageId) {
             $indicatorIds = $selections[$packageId] ?? $selections[(string) $packageId] ?? [];
             $package = StatisticalReleasePackage::query()->where('country_code', config('health_financing.instance.country_code'))->where('status', StatisticalReleasePackageStatus::Approved)->where('is_current', true)->findOrFail((int) $packageId);
+            if (! $this->outputs->canPresent($package)) {
+                throw ValidationException::withMessages(['packages' => 'Source authorization no longer permits this package to be featured.']);
+            }
             $eligibleIds = $package->items()->where('output_type', 'derived_indicator')->whereIn('derived_indicator_id', $indicatorIds)->pluck('derived_indicator_id')->all();
             if (count($eligibleIds) !== count(array_unique($indicatorIds))) {
                 throw ValidationException::withMessages(['indicators' => 'Only indicators included in the approved current package can be discovered.']);
@@ -108,7 +105,7 @@ class PresentationEvidenceService
         $setting->update(['featured_indicator_id' => $indicatorId, 'updated_by_user_id' => $administrator->id]);
     }
 
-    public function resolve(?User $user, PresentationModule|string $module, ?string $releaseVersion = null): PresentationEvidenceResult
+    public function resolve(?User $user, PresentationModule|string $module, ?string $releaseVersion = null, string $operation = 'reuse'): PresentationEvidenceResult
     {
         $setting = $this->modules->setting($module);
         if (! $setting->enabled) {
@@ -140,7 +137,8 @@ class PresentationEvidenceService
             ->filter(fn (?StatisticalReleasePackage $package): bool => $package !== null
                 && $package->getRawOriginal('country_code') === config('health_financing.instance.country_code')
                 && $package->getRawOriginal('status') === StatisticalReleasePackageStatus::Approved->value
-                && (bool) $package->getRawOriginal('is_current'))
+                && (bool) $package->getRawOriginal('is_current')
+                && $this->outputs->canPresent($package, $operation))
             ->values();
         if ($releaseVersion !== null && $releaseVersion !== '') {
             $selectedPackage = $packages->first(fn (StatisticalReleasePackage $package): bool => $package->version === $releaseVersion);

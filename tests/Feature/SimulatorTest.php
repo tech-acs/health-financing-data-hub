@@ -7,6 +7,7 @@ use App\Models\SimulatorResult;
 use App\Models\SimulatorRun;
 use App\Models\StatisticalReleasePackage;
 use App\Models\User;
+use App\Services\ReleaseOutputService;
 use App\Services\SimulatorRunService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Database\Eloquent\Factories\Sequence;
@@ -102,7 +103,7 @@ test('a deterministic runner creates modeled results without touching observed r
         'lineage' => ['bundle_fingerprint' => $run->bundle_fingerprint],
     ]);
 
-    (new ProcessSimulatorRun($run->id))->handle($runner);
+    (new ProcessSimulatorRun($run->id))->handle($runner, app(ReleaseOutputService::class));
 
     expect($run->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
         ->and(SimulatorResult::query()->whereBelongsTo($run, 'run')->count())->toBe(1)
@@ -117,7 +118,7 @@ test('the unavailable adapter records explicit incompatibility and no result', f
     $package = currentSimulatorBaseline();
     $run = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
 
-    (new ProcessSimulatorRun($run->id))->handle(app(SimulatorRunner::class));
+    (new ProcessSimulatorRun($run->id))->handle(app(SimulatorRunner::class), app(ReleaseOutputService::class));
 
     expect($run->fresh()->status)->toBe(SimulatorRunStatus::Failed)
         ->and($run->fresh()->failure_code)->toBe('simulator_adapter_unavailable')
@@ -142,10 +143,10 @@ test('a matching completed bundle reuses the prior modeled result', function () 
     $firstRun = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
     $runner = mock(SimulatorRunner::class);
     $runner->shouldReceive('run')->once()->andReturn(['result_version' => 'result-v1', 'payload' => ['value' => 123], 'lineage' => []]);
-    (new ProcessSimulatorRun($firstRun->id))->handle($runner);
+    (new ProcessSimulatorRun($firstRun->id))->handle($runner, app(ReleaseOutputService::class));
 
     $secondRun = app(SimulatorRunService::class)->submit($user, simulatorAttributes($package));
-    (new ProcessSimulatorRun($secondRun->id))->handle(mock(SimulatorRunner::class));
+    (new ProcessSimulatorRun($secondRun->id))->handle(mock(SimulatorRunner::class), app(ReleaseOutputService::class));
 
     expect($secondRun->fresh()->status)->toBe(SimulatorRunStatus::Succeeded)
         ->and($secondRun->fresh()->result->payload)->toBe($firstRun->fresh()->result->payload);

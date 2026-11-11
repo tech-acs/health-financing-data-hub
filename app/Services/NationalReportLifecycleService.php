@@ -20,7 +20,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class NationalReportLifecycleService
 {
-    public function __construct(private readonly ApprovalService $approval) {}
+    public function __construct(private readonly ApprovalService $approval, private readonly ReleaseOutputService $outputs) {}
 
     public function submitForReview(User $actor, NationalReportArtifact $artifact): NationalReportArtifact
     {
@@ -152,7 +152,8 @@ class NationalReportLifecycleService
     private function eligibleRelease(NationalReportArtifact $artifact): ?StatisticalReleasePackage
     {
         return StatisticalReleasePackage::query()->whereKey($artifact->statistical_release_package_id)->where('country_code', $artifact->country_code)->where('status', StatisticalReleasePackageStatus::Approved)->where('is_current', true)->lockForUpdate()->get()->first(function (StatisticalReleasePackage $package) use ($artifact): bool {
-            return $package->getAttribute('dependency_manifest') === $artifact->release_manifest;
+            return $package->getAttribute('dependency_manifest') === $artifact->release_manifest
+                && $this->outputs->canPresent($package, 'export');
         });
     }
 

@@ -21,7 +21,7 @@ test('a correction flags versioned downstream results without starting a run or 
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
     $user->assignRole('exchange-analyst');
-    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
     $grant->authorizedUsers()->attach([$user->id, $manager->id]);
     $warehouse = app(WarehouseCollectionService::class);
     $collect = fn (string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March 2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', $csv));
@@ -92,7 +92,30 @@ test('a correction flags versioned downstream results without starting a run or 
     $joinDefinition['exchange']['joined']['fields'][2]['currency'] = 'ETB';
     $resolvedJoin = $processing->configure($manager, $joinDefinition);
     expect($processing->execute($user, $resolvedJoin, [])->status)->toBe('SUCCEEDED');
+    $grants = app(SourceAuthorizationGrantService::class);
+    $this->actingAs($manager)->get(route('administration.authorization-grants', ['action' => 'withdraw', 'grant' => $grant->id]))
+        ->assertSuccessful()->assertSee('Withdraw a scoped use')->assertSee('Uses to withdraw');
+    expect(fn () => $grants->withdraw($user, $grant, ['concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['export']], 'No exports.'))
+        ->toThrow(AuthorizationException::class);
+    $grants->withdraw($manager, $grant, ['concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['export']], 'The owner withdrew export rights.');
+    $this->actingAs($manager)->get(route('administration.authorization-grants', ['action' => 'withdraw', 'grant' => $grant->id]))
+        ->assertSuccessful()->assertSee('Previous scoped withdrawals')->assertSee('The owner withdrew export rights.');
+    expect($exchange->preview($user, $old))->not->toBeEmpty()
+        ->and($processing->execute($user, $workflow, [])->status)->toBe('SUCCEEDED')
+        ->and($grants->authorize($user, ['grant_id' => $grant->id, 'concept' => 'insurance', 'period' => '2024', 'geography' => 'national', 'operation' => 'export'])->id)->toBe($grant->id);
+    $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertForbidden();
+    $grant->update(['effective_until' => now()->subMinute()]);
+    expect($processing->viewRun($user, $run->fresh())->results)->toBe([]);
+    $grant->update(['effective_until' => now()->addYear()]);
+    $grants->withdraw($manager, $grant, ['concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['reuse']], 'Source owner withdrew downstream reuse.');
+    expect($grant->fresh()->status->value)->toBe('ACTIVE')
+        ->and($exchange->catalogue($user))->toBeEmpty()
+        ->and($processing->viewRun($user, $run->fresh())->results)->toBe([]);
+    expect(fn () => $exchange->preview($user, $old))->toThrow(HttpException::class);
     app(SourceAuthorizationGrantService::class)->revoke($grant, $manager, 'The source owner withdrew authorization.');
+    expect($warehouse->view($manager, $first->fresh())->preview)->toBe([]);
+    expect($warehouse->catalogue($manager)->firstWhere('id', $first->id)?->preview)->toBe([]);
+    $this->actingAs($manager)->get(route('warehouse.datasets.download', $first->id))->assertForbidden();
     expect($exchange->catalogue($user))->toBeEmpty()
         ->and($processing->viewRun($user, $run->fresh())->results)->toBe([]);
     expect(fn () => $exchange->preview($user, $old))->toThrow(HttpException::class);

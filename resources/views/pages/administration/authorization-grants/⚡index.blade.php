@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Models\DomainConcept;
 use App\Models\ReportingPeriod;
 use App\Models\Geography;
+use App\Models\ShaAccount;
 use App\Enums\SourceAuthorizationOperation;
 use App\Enums\SourceAuthorizationGrantStatus;
 use App\Services\SourceAuthorizationGrantService;
@@ -71,6 +72,14 @@ new class extends Component
     public string $actionReason = '';
 
     public ?int $replacementId = null;
+
+    public string $withdrawConcept = '';
+
+    public string $withdrawPeriod = '';
+
+    public string $withdrawGeography = '';
+
+    public array $withdrawOperations = [];
 
     public function boot(SourceAuthorizationGrantService $grantService): void
     {
@@ -176,6 +185,11 @@ new class extends Component
         if ($this->action === 'revoke') {
             $validated = Validator::make(['reason' => $this->actionReason], ['reason' => ['required', 'string', 'max:2000']])->validate();
             $this->grantService->revoke($grant, auth()->user(), $validated['reason']);
+        } elseif ($this->action === 'withdraw') {
+            $this->grantService->withdraw(auth()->user(), $grant, [
+                'concept' => $this->withdrawConcept, 'period' => $this->withdrawPeriod,
+                'geography' => $this->withdrawGeography, 'operations' => $this->withdrawOperations,
+            ], $this->actionReason);
         } elseif ($this->action === 'supersede') {
             $validated = Validator::make(['replacement' => $this->replacementId, 'reason' => $this->actionReason], [
                 'replacement' => ['required', 'integer', Rule::exists('source_authorization_grants', 'id')->where('country_code', config('health_financing.instance.country_code'))],
@@ -250,7 +264,17 @@ new class extends Component
     #[Computed]
     public function dependencyImpact(): array
     {
-        return $this->grantService->impact(auth()->user(), $this->grant($this->actionGrantId ?? 0));
+        $scope = $this->action === 'withdraw' && filled($this->withdrawConcept) && filled($this->withdrawPeriod) && filled($this->withdrawGeography)
+            ? ['concept' => $this->withdrawConcept, 'period' => $this->withdrawPeriod, 'geography' => $this->withdrawGeography] : [];
+
+        return $this->grantService->impact(auth()->user(), $this->grant($this->actionGrantId ?? 0), $scope);
+    }
+
+    #[Computed]
+    public function impactedAccounts()
+    {
+        return ShaAccount::query()->where('country_code', config('health_financing.instance.country_code'))
+            ->whereIn('id', $this->dependencyImpact['sha_account'])->get()->keyBy('id');
     }
 
     #[Computed]
@@ -346,7 +370,7 @@ new class extends Component
 
     private function grant(int $grantId): SourceAuthorizationGrant
     {
-        return SourceAuthorizationGrant::query()->where('country_code', config('health_financing.instance.country_code'))->findOrFail($grantId);
+        return SourceAuthorizationGrant::query()->with('withdrawals')->where('country_code', config('health_financing.instance.country_code'))->findOrFail($grantId);
     }
 }
 
@@ -449,7 +473,7 @@ new class extends Component
                                         <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a>@if (in_array($grant->status, [\App\Enums\SourceAuthorizationGrantStatus::Active, \App\Enums\SourceAuthorizationGrantStatus::Expired], true))<a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a>@endif</x-ui.action-menu>
                                     @elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Active)
                                         <x-ui.button type="button" size="compact" variant="secondary" wire:click="expireGrant({{ $grant->id }})" wire:loading.attr="disabled" wire:target="expireGrant({{ $grant->id }})"><span wire:loading.remove wire:target="expireGrant({{ $grant->id }})">Expire</span><span wire:loading wire:target="expireGrant({{ $grant->id }})">Expiring...</span></x-ui.button>
-                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a></x-ui.action-menu>
+                                        <x-ui.action-menu label="More actions for {{ $grant->source_name }}"><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'withdraw', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Withdraw use</a><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-danger hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Revoke</a><a role="menuitem" href="{{ route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id]) }}" wire:navigate class="block rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Supersede</a></x-ui.action-menu>
                                     @endif
                                 </div>
                             </td>
@@ -466,7 +490,7 @@ new class extends Component
                         <x-ui.badge variant="info">{{ $grant->status->value }}</x-ui.badge>
                     </div>
                     <dl class="grid grid-cols-2 gap-3 text-xs"><div><dt class="text-muted">Effective from</dt><dd class="mt-1 font-medium text-foreground">{{ $grant->effective_from?->toDateString() }}</dd></div><div><dt class="text-muted">Effective until</dt><dd class="mt-1 font-medium text-foreground">{{ $grant->effective_until?->toDateString() ?? 'Open-ended' }}</dd></div></dl>
-                    @if ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Draft)<x-ui.button type="button" size="sm" variant="secondary" wire:click="submitForReview({{ $grant->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $grant->id }})">Submit for review</x-ui.button>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Review)<div class="flex flex-wrap gap-2"><x-ui.button type="button" size="sm" variant="primary" wire:click="activateGrant({{ $grant->id }})">Activate</x-ui.button><x-ui.button type="button" size="sm" variant="danger" :href="route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id])">Revoke</x-ui.button></div>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Active)<div class="flex flex-wrap gap-2"><x-ui.button type="button" size="sm" variant="secondary" wire:click="expireGrant({{ $grant->id }})">Expire</x-ui.button><x-ui.button type="button" size="sm" variant="danger" :href="route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id])">Revoke</x-ui.button><x-ui.button size="sm" variant="secondary" :href="route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id])">Supersede</x-ui.button></div>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Expired)<x-ui.button size="sm" variant="secondary" :href="route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id])">Supersede</x-ui.button>@endif
+                    @if ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Draft)<x-ui.button type="button" size="sm" variant="secondary" wire:click="submitForReview({{ $grant->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $grant->id }})">Submit for review</x-ui.button>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Review)<div class="flex flex-wrap gap-2"><x-ui.button type="button" size="sm" variant="primary" wire:click="activateGrant({{ $grant->id }})">Activate</x-ui.button><x-ui.button type="button" size="sm" variant="danger" :href="route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id])">Revoke</x-ui.button></div>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Active)<div class="flex flex-wrap gap-2"><x-ui.button size="sm" variant="secondary" :href="route('administration.authorization-grants', ['action' => 'withdraw', 'grant' => $grant->id])">Withdraw use</x-ui.button><x-ui.button type="button" size="sm" variant="secondary" wire:click="expireGrant({{ $grant->id }})">Expire</x-ui.button><x-ui.button type="button" size="sm" variant="danger" :href="route('administration.authorization-grants', ['action' => 'revoke', 'grant' => $grant->id])">Revoke</x-ui.button><x-ui.button size="sm" variant="secondary" :href="route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id])">Supersede</x-ui.button></div>@elseif ($grant->status === \App\Enums\SourceAuthorizationGrantStatus::Expired)<x-ui.button size="sm" variant="secondary" :href="route('administration.authorization-grants', ['action' => 'supersede', 'grant' => $grant->id])">Supersede</x-ui.button>@endif
                 </article>
             @endforeach
         </div>
@@ -484,25 +508,46 @@ new class extends Component
     </x-ui.panel>
     @endif
 
-    @if ($view === 'index' && in_array($action, ['revoke', 'supersede'], true) && $actionGrantId)
+    @if ($view === 'index' && in_array($action, ['revoke', 'supersede', 'withdraw'], true) && $actionGrantId)
         @php($selectedGrant = $this->grant($actionGrantId))
-        <x-ui.modal :title="$action === 'revoke' ? 'Revoke authorization grant' : 'Supersede authorization grant'" :description="$selectedGrant->name" :close-url="route('administration.authorization-grants')">
+        <x-ui.modal :title="match ($action) {'revoke' => 'Revoke authorization grant', 'withdraw' => 'Withdraw a scoped use', default => 'Supersede authorization grant'}" :description="$selectedGrant->name" :close-url="route('administration.authorization-grants')">
             <form wire:submit="executeAction" class="space-y-4">
+                @if ($action === 'withdraw' && $errors->any())
+                    <x-ui.alert variant="danger" title="Review the withdrawal details">
+                        <ul class="list-disc space-y-1 ps-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+                    </x-ui.alert>
+                @endif
                 <section aria-labelledby="grant-impact-title" class="space-y-2 rounded-md border border-border bg-surface-muted p-4 text-sm">
                     <h3 id="grant-impact-title" class="font-semibold text-foreground">Dependency impact</h3>
-                    <p class="text-muted">These records depend on Warehouse versions collected under this grant. Legacy accounts and other outputs without recorded dependencies are not included; review them separately before changing the grant.</p>
+                    <p class="text-muted">These outputs depend on source versions under this grant. Choose a concept, period, and geography to narrow the review; a withdrawn use blocks only that exact scope.</p>
                     @if (collect($this->dependencyImpact)->every(fn ($ids) => $ids === []))
-                        <p class="text-muted">No recorded Warehouse dependencies.</p>
+                        <p class="text-muted">No recorded dependencies for this scope.</p>
                     @else
                         <ul class="space-y-1 text-muted">
-                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output'] as $kind => $label)
+                            @foreach (['warehouse' => 'Warehouse version', 'processing_run' => 'Processing run', 'exchange' => 'Exchange dataset', 'sha_account' => 'Health Accounts output', 'release' => 'Release package'] as $kind => $label)
                                 @foreach ($this->dependencyImpact[$kind] as $id)
-                                    <li>{{ $label }} #{{ $id }}</li>
+                                    <li>{{ $label }} #{{ $id }}@if ($kind === 'sha_account' && ($account = $this->impactedAccounts->get($id))) · {{ $account->version }} · {{ data_get($account->source_lineage, '0.selection_reason') ?? (data_get($account->source_lineage, '0.source_decision_id') ? 'Source decision '.data_get($account->source_lineage, '0.source_decision_id') : 'Source input lineage recorded') }}@endif</li>
                                 @endforeach
                             @endforeach
                         </ul>
                     @endif
                 </section>
+                @if ($selectedGrant->withdrawals->isNotEmpty())
+                    <section aria-label="Previous scoped withdrawals" class="space-y-2 text-sm">
+                        <h3 class="font-semibold text-foreground">Previous scoped withdrawals</h3>
+                        <ul class="space-y-2 text-muted">
+                            @foreach ($selectedGrant->withdrawals as $withdrawal)
+                                <li>{{ $withdrawal->concept }} · {{ $withdrawal->period }} · {{ $withdrawal->geography }} · {{ implode(', ', $withdrawal->operations) }} — {{ $withdrawal->reason }}</li>
+                            @endforeach
+                        </ul>
+                    </section>
+                @endif
+                @if ($action === 'withdraw')
+                    <x-ui.select label="Concept" wire:model.live="withdrawConcept" required><option value="">Select concept</option>@foreach ($selectedGrant->concepts ?? [] as $concept)<option value="{{ $concept }}">{{ $concept }}</option>@endforeach</x-ui.select>
+                    <x-ui.select label="Period" wire:model.live="withdrawPeriod" required><option value="">Select period</option>@foreach ($selectedGrant->periods ?? [] as $period)<option value="{{ $period }}">{{ $period }}</option>@endforeach</x-ui.select>
+                    <x-ui.select label="Geography" wire:model.live="withdrawGeography" required><option value="">Select geography</option>@foreach ($selectedGrant->geographies ?? [] as $geography)<option value="{{ $geography }}">{{ $geography }}</option>@endforeach</x-ui.select>
+                    <fieldset class="space-y-2 rounded-md border border-border p-3"><legend class="px-1 text-sm font-medium text-foreground">Uses to withdraw</legend><div class="flex flex-wrap gap-3">@foreach ($selectedGrant->operations ?? [] as $operation)<x-ui.checkbox wire:model="withdrawOperations" value="{{ $operation }}" :label="str($operation)->headline()" />@endforeach</div></fieldset>
+                @endif
                 @if ($action === 'supersede')
                     <x-ui.select label="Replacement grant" wire:model="replacementId" required>
                         <option value="">Select a replacement grant</option>
@@ -514,7 +559,7 @@ new class extends Component
                     </x-ui.select>
                 @endif
                 <x-ui.textarea label="Reason" wire:model="actionReason" required />
-                <div class="flex justify-end gap-2"><x-ui.button href="{{ route('administration.authorization-grants') }}" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit" variant="{{ $action === 'revoke' ? 'danger' : 'primary' }}">Confirm {{ $action === 'revoke' ? 'revocation' : 'supersession' }}</x-ui.button></div>
+                <div class="flex justify-end gap-2"><x-ui.button :href="route('administration.authorization-grants')" variant="secondary">Cancel</x-ui.button><x-ui.button type="submit" :variant="$action === 'supersede' ? 'primary' : 'danger'" wire:loading.attr="disabled" wire:target="executeAction">Confirm {{ match ($action) {'revoke' => 'revocation', 'withdraw' => 'withdrawal', default => 'supersession'} }}</x-ui.button></div>
             </form>
         </x-ui.modal>
     @endif

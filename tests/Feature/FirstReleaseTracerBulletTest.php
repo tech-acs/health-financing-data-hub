@@ -507,6 +507,17 @@ test('the Ethiopia product contract runs from authorized source to published rel
 
     $historical = ShaAccount::factory()->create(['source_lineage' => [$fact->lineage], 'period' => '2024', 'geography' => 'national']);
     expect($accountService->canDisclose($historical))->toBeTrue();
+    $this->travel(2)->years();
+    expect($accountService->canDisclose($historical->fresh()))->toBeFalse();
+    $this->travelBack();
+    $historicalPackage = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true, 'version' => 'legacy-revocation-v1']);
+    ReleasePackageItem::factory()->create(['statistical_release_package_id' => $historicalPackage->id, 'output_type' => 'sha_account', 'sha_account_id' => $historical->id, 'derived_indicator_id' => null]);
+    expect($historicalPackage->fresh()->is_current)->toBeTrue()
+        ->and(app(ReleaseOutputService::class)->packageFor($analyst, $historicalPackage)->id)->toBe($historicalPackage->id);
+    $this->travel(2)->years();
+    expect(fn () => app(ReleaseOutputService::class)->packageFor($analyst, $historicalPackage->fresh()))->toThrow(HttpException::class);
+    expect($historicalPackage->fresh()->is_current)->toBeFalse();
+    $this->travelBack();
     $historicalPackage = StatisticalReleasePackage::factory()->create(['status' => StatisticalReleasePackageStatus::Approved, 'is_current' => true]);
     ReleasePackageItem::factory()->create(['statistical_release_package_id' => $historicalPackage->id, 'output_type' => 'sha_account', 'sha_account_id' => $historical->id, 'derived_indicator_id' => null]);
     app(SourceAuthorizationGrantService::class)->revoke($grant, $analyst, 'Legacy source authorization withdrawn.');

@@ -62,6 +62,21 @@ test('configuration and execution enforce manager and source access independentl
     expect(fn () => $processing->execute($user, $workflow, [], ['invalid' => []]))->toThrow(ValidationException::class);
 });
 
+test('unimplemented external processing cannot be configured as a supported workflow', function () {
+    $manager = User::factory()->administrator()->create();
+    $processing = app(ProcessingWorkflowService::class);
+
+    expect(fn () => $processing->configure($manager, [
+        'name' => 'External preparation',
+        'inputs' => [['name' => 'source']],
+        'steps' => [['type' => 'external', 'input' => 'source', 'output' => 'prepared']],
+        'outputs' => ['prepared'],
+    ]))->toThrow(ValidationException::class);
+
+    expect($processing->workflows($manager))->toBeEmpty()
+        ->and(ProcessingRun::count())->toBe(0);
+});
+
 test('multiple exact inputs are pinned, failed runs retain findings and revoked access prevents inspection', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();

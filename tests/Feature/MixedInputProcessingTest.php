@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AccountingRound;
 use App\Models\ExchangeDataset;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
@@ -94,6 +95,17 @@ test('an explicit join pins budget and admitted reference versions, retains comb
     expect($joined->metadata['access_conditions'])->toHaveCount(2)
         ->and($joined->metadata['provenance']['inputs']['reference']['version_id'])->toBe($reference->id)
         ->and($exchange->preview($analyst, $joined)[0]['data']['organization_name'])->toBe('North Clinic');
+    $export = $exchange->export($analyst, $joined);
+    ob_start();
+    $export->sendContent();
+    $csv = ob_get_clean();
+    $rows = array_map(str_getcsv(...), explode("\n", trim($csv)));
+    expect($rows)->toBe([
+        ['organization_id', 'amount', 'organization_name'],
+        ['001', '7', 'North Clinic'],
+        ['002', '3', 'South Clinic'],
+    ])
+        ->and(AccountingRound::count())->toBe(0);
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $joined))->assertSuccessful()->assertSee('North Clinic');
     $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Exchange version');
     $threeInputRun = $processing->execute($steward, $threeInputWorkflow, []);

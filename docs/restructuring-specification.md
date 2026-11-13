@@ -2,6 +2,8 @@
 
 Status: Consolidated design for user review; implementation has not been authorized.
 
+Terminology update: in this historical specification, “Warehouse” refers to the **data lake** and “Exchange” refers to the **data warehouse**. See `CONTEXT.md` for the canonical terminology.
+
 ## Purpose and agreed scope
 
 Reorganize the Hub around reusable data, with NHA as its first downstream application rather than the organizing principle of the entire platform. Independence means explicit code boundaries and distinct UI modules within one Laravel application, not separate deployments.

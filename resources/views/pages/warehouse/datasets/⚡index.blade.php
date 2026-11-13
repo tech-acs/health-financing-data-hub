@@ -98,8 +98,8 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Data Warehouse', 'url' => route('warehouse.datasets.index')], ['label' => $this->selectedVersion ? 'Version detail' : 'Datasets']]" />
-    <x-layout.page-header eyebrow="Data Warehouse" title="Collected datasets" description="Preserved source editions and versions. Collection does not run processing or select a current version." />
+    <x-layout.breadcrumbs :items="[['label' => 'Data lake', 'url' => route('warehouse.datasets.index')], ['label' => $this->selectedVersion ? 'Version detail' : 'Datasets']]" />
+    <x-layout.page-header eyebrow="Data lake" title="Collected datasets" description="Preserved source editions and versions. Collection does not run processing or select a current version." />
     @if ($message)<x-ui.alert variant="success" title="Collection updated">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Collection needs attention">

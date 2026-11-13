@@ -190,7 +190,7 @@ new class extends Component
         $workflow = ProcessingWorkflow::findOrFail($this->workflowId);
         $run = $this->processing->execute(auth()->user(), $workflow, $this->bindings);
         $this->runId = $run->id;
-        $this->message = $run->status === 'SUCCEEDED' ? 'Processing completed. Eligible contracted outputs are admitted to Data Exchange; review-required outputs remain in this run.' : 'Processing failed. Review the findings below.';
+        $this->message = $run->status === 'SUCCEEDED' ? 'Processing completed. Eligible contracted outputs are admitted to the data warehouse; review-required outputs remain in this run.' : 'Processing failed. Review the findings below.';
         unset($this->runs, $this->selectedRun);
     }
 
@@ -215,7 +215,7 @@ new class extends Component
 
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data Processing', 'url' => route('processing.workflows.index')], ['label' => $this->selectedRun ? 'Run detail' : 'Workflows']]" />
-    <x-layout.page-header eyebrow="Data Processing" title="Processing workflows" description="Run a manager-configured transformation on pinned Warehouse and Exchange versions. Collection never starts processing." />
+    <x-layout.page-header eyebrow="Data processing" title="Processing workflows" description="Run a manager-configured transformation on pinned data lake and data warehouse versions. Collection never starts processing." />
     @if ($message)<x-ui.alert :variant="$this->selectedRun?->status === 'FAILED' ? 'danger' : 'success'" title="Processing status">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())<x-ui.alert variant="danger" title="Action needs attention"><ul class="list-disc pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></x-ui.alert>@endif
 
@@ -229,24 +229,24 @@ new class extends Component
             @if ($this->mappingVersions->isEmpty())<x-ui.empty-state title="No mappings yet" description="Save a field mapping to use it in a workflow." icon="sources" />
             @else <ul class="mt-4 space-y-2 text-sm text-muted">@foreach ($this->mappingVersions as $mapping)<li wire:key="mapping-{{ $mapping->id }}">{{ $mapping->name }} · v{{ $mapping->version }} · #{{ $mapping->id }}</li>@endforeach</ul>@endif
         </x-ui.panel>
-        <x-ui.panel title="Configure a processing workflow" description="Create an immutable version with named Warehouse or Exchange requirements. Choose aggregation, mapping, union or an explicit join; only selected outputs enter Exchange admission.">
+        <x-ui.panel title="Configure a processing workflow" description="Create an immutable version with named data lake or data warehouse requirements. Choose aggregation, mapping, union or an explicit join; only selected outputs enter warehouse admission.">
             <form wire:submit="configure" class="grid gap-4 sm:grid-cols-2">
                 <x-ui.input id="processing-name" label="Workflow name" wire:model="name" required />
                 <x-ui.input id="processing-input" label="Input requirement name" wire:model="inputName" required />
-                <x-ui.select id="processing-input-source" label="First input source" wire:model="inputSource"><option value="warehouse">Warehouse</option><option value="exchange">Exchange</option></x-ui.select>
+                <x-ui.select id="processing-input-source" label="First input source" wire:model="inputSource"><option value="warehouse">Data lake</option><option value="exchange">Data warehouse</option></x-ui.select>
                 <x-ui.input id="processing-default" label="Default first input version ID (optional)" type="number" min="1" wire:model="defaultVersionId" />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-requirements" label="First input required fields (JSON list, optional)" wire:model="inputRequirements" hint='Example: [{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"thousands","currency":"ETB"}]. Meaning, unit and currency require an exact source description or Exchange contract. To resolve a corrected field that no longer has a unit or currency, bind the corrected version and explicitly set that attribute to null.' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-requirements" label="First input required fields (JSON list, optional)" wire:model="inputRequirements" hint='Example: [{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"thousands","currency":"ETB"}]. Meaning, unit and currency require an exact source description or warehouse contract. To resolve a corrected field that no longer has a unit or currency, bind the corrected version and explicitly set that attribute to null.' /></div>
                 <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
-                <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Warehouse</option><option value="exchange">Exchange</option></x-ui.select>
+                <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Data lake</option><option value="exchange">Data warehouse</option></x-ui.select>
                 <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-second-requirements" label="Second input required fields (JSON list, optional)" wire:model="secondInputRequirements" hint='For Exchange inputs, type, meaning and unit must match the admitted contract when specified.' /></div>
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-second-requirements" label="Second input required fields (JSON list, optional)" wire:model="secondInputRequirements" hint='For data warehouse inputs, type, meaning and unit must match the admitted contract when specified.' /></div>
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-additional-inputs" label="Additional named inputs (JSON list, optional; up to five total)" wire:model="additionalInputs" hint='Example: [{"name":"other_reference","source":"exchange","default_version_id":42,"required_fields":[{"name":"code","type":"string"}]}]. Steps and selected outputs remain explicit.' /></div>
                 <x-ui.checkbox id="processing-combine" label="Combine compatible input rows before aggregating" wire:model="combineInputs" hint="Requires a second named input. Both datasets must have the same fields." />
                 <x-ui.checkbox id="processing-join" label="Join first input with second input explicitly" wire:model.live="joinInputs" hint="The reference key must be unique and every first-input row must match. No join runs until a user starts processing." />
                 @if ($joinInputs)
                     <x-ui.input id="processing-left-key" label="First input join field" wire:model="joinLeftField" required />
                     <x-ui.input id="processing-right-key" label="Second input join field" wire:model="joinRightField" required />
-                    <x-ui.input id="processing-key-meaning" label="Shared join key meaning" wire:model="joinKeyMeaning" required hint="Declare what both identifiers mean. For Exchange inputs this must match the admitted field meaning exactly; Warehouse meaning is a manager assertion." />
+                    <x-ui.input id="processing-key-meaning" label="Shared join key meaning" wire:model="joinKeyMeaning" required hint="Declare what both identifiers mean. For data warehouse inputs this must match the admitted field meaning exactly; data lake meaning is a manager assertion." />
                     <div class="sm:col-span-2"><x-ui.textarea id="processing-join-select" label="Reference fields to add (JSON list)" wire:model="joinSelections" required hint='Example: [{"field":"organization_name","as":"provider_name"}]' /></div>
                 @endif
                 <x-ui.checkbox id="processing-use-mapping" label="Use a versioned mapping instead of aggregation" wire:model.live="useMapping" />
@@ -264,8 +264,8 @@ new class extends Component
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 @endif
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-steps" label="Ordered workflow steps (JSON list, optional advanced configuration)" wire:model="workflowSteps" hint='Overrides the controls above to combine three or more named inputs. Each join needs input, with, left_field, right_field, key_meaning, select and output. Select final outputs below.' /></div>
-                <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future Exchange submission." />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Exchange admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
+                <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future warehouse submission." />
+                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Warehouse admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>
             </form>
         </x-ui.panel>
@@ -292,7 +292,7 @@ new class extends Component
                         @foreach ($this->resolvedInputs as $name => $input)<p class="text-sm text-muted" wire:key="resolved-{{ $name }}">{{ $name }}: {{ str($input['source'])->headline() }} version {{ $input['version_id'] ? '#'.$input['version_id'] : 'not bound' }} · {{ $input['status'] }} · {{ $input['message'] }} @if (isset($input['checksum'])) · SHA-256 {{ $input['checksum'] }} @endif</p>@endforeach
                     </section>
                 @endif
-                @if ($selected)<p class="text-sm text-muted">Selected outputs: {{ implode(', ', $selected->outputs) }}. Contracted passing outputs enter Exchange unless separate review is required.</p>@endif
+                @if ($selected)<p class="text-sm text-muted">Selected outputs: {{ implode(', ', $selected->outputs) }}. Contracted passing outputs enter the warehouse unless separate review is required.</p>@endif
                 <x-ui.button type="submit" :disabled="! $selected || collect($this->resolvedInputs)->contains(fn ($input) => $input['status'] !== 'available')" wire:loading.attr="disabled" wire:target="execute"><span wire:loading.remove wire:target="execute">Run processing</span><span wire:loading wire:target="execute">Processing...</span></x-ui.button>
             </form>
         @endif
@@ -311,7 +311,7 @@ new class extends Component
             @foreach ($run->configuration['steps'] as $step)
                 @if ($step['type'] === 'map')<p class="mt-2 break-words text-xs text-muted">Mapping: {{ $step['mapping']['name'] }} · v{{ $step['mapping']['version'] }} · #{{ $step['mapping']['id'] }} · Rules: {{ json_encode($step['mapping']['fields']) }}</p>@endif
             @endforeach
-            @if ($run->status === 'SUCCEEDED' && auth()->user()->can('view:exchange-datasets'))<x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Browse Data Exchange</x-ui.button>@endif
+            @if ($run->status === 'SUCCEEDED' && auth()->user()->can('view:exchange-datasets'))<x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Browse data warehouse</x-ui.button>@endif
             @foreach ($run->findings as $field => $messages)
                 <x-ui.alert variant="danger" :title="str($field)->headline()">{{ implode(' ', $messages) }}</x-ui.alert>
             @endforeach

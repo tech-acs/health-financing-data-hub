@@ -62,7 +62,7 @@ new class extends Component
     public function chooseCurrent(): void
     {
         $this->exchange->selectCurrent(auth()->user(), $this->selected);
-        $this->selectionMessage = 'Current Exchange version selected. Earlier versions remain available under their own access conditions.';
+        $this->selectionMessage = 'Current warehouse version selected. Earlier versions remain available under their own access conditions.';
         unset($this->selected);
     }
 
@@ -119,8 +119,8 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Data Exchange', 'url' => route('exchange.datasets.index')], ['label' => $this->selected ? 'Dataset detail' : 'Catalogue']]" />
-    <x-layout.page-header eyebrow="Data Exchange" title="Exchange datasets" description="Discover governed processed datasets. Admission makes data available here, not publicly published." />
+    <x-layout.breadcrumbs :items="[['label' => 'Data warehouse', 'url' => route('exchange.datasets.index')], ['label' => $this->selected ? 'Dataset detail' : 'Catalogue']]" />
+    <x-layout.page-header eyebrow="Data warehouse" title="Dataset catalogue" description="Discover governed processed datasets. Admission makes data available here, not publicly published." />
     @if (auth()->user()->can('approve:review'))<div><x-ui.button variant="secondary" :href="route('exchange.reviews.index')">Admission review queue</x-ui.button></div>@endif
     @if (auth()->user()->can('manage:ingestion-pipelines') && $datasetId === null)
         <x-ui.panel title="Dataset admission governance" description="Require a separate reviewer for a stable dataset key, independently of workflow execution and public access. The rule applies to future outputs from every workflow bound to that key, even if its display name changes.">
@@ -140,7 +140,7 @@ new class extends Component
         @php($metadata = $dataset->metadata)
         <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Edition version '.($dataset->version_number ?? '#'.$dataset->id).' · ID #'.$dataset->id">
             @if ($selectionMessage)<x-ui.alert variant="success" title="Current selection">{{ $selectionMessage }}</x-ui.alert>@endif
-            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Exchange only · Not publicly published</span></div>
+            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · Not publicly published</span></div>
             @if ($this->impact['updated_inputs'])
                 <x-ui.alert variant="warning" title="Updated inputs">Newer source versions are available (up to 25 shown): @foreach ($this->impact['newer_versions'] as $input){{ str($input['source'])->headline() }} #{{ $input['version_id'] }}@if (! $loop->last), @endif @endforeach. This result has not changed. Choose compatible inputs and explicitly rerun its workflow; admission and current selection remain separate.</x-ui.alert>
             @else
@@ -163,11 +163,11 @@ new class extends Component
             @if ($relationshipMessage)<x-ui.alert variant="success" title="Relationship saved">{{ $relationshipMessage }}</x-ui.alert>@endif
             @if ($errors->any())<x-ui.alert variant="danger" title="Relationship needs attention">{{ implode(' ', $errors->all()) }}</x-ui.alert>@endif
             @if ($this->relationships->isEmpty())<x-ui.empty-state title="No relationships" description="No field relationships have been recorded for this version." icon="sources" />
-            @else <ul class="space-y-2 text-sm text-muted">@foreach ($this->relationships as $relationship)<li wire:key="relationship-{{ $relationship->id }}">Exchange #{{ $relationship->left_dataset_id }} · {{ $relationship->left_field }} → Exchange #{{ $relationship->right_dataset_id }} · {{ $relationship->right_field }} — {{ $relationship->description }}</li>@endforeach</ul>@endif
+            @else <ul class="space-y-2 text-sm text-muted">@foreach ($this->relationships as $relationship)<li wire:key="relationship-{{ $relationship->id }}">Warehouse #{{ $relationship->left_dataset_id }} · {{ $relationship->left_field }} → Warehouse #{{ $relationship->right_dataset_id }} · {{ $relationship->right_field }} — {{ $relationship->description }}</li>@endforeach</ul>@endif
             @if (auth()->user()->can('manage:ingestion-pipelines'))
                 <form wire:submit="saveRelationship" class="mt-4 grid gap-4 sm:grid-cols-2">
                     <x-ui.select id="relationship-left" label="Field in this version" wire:model="leftField" required><option value="">Select a field</option>@foreach ($metadata['fields'] as $field)<option value="{{ $field['name'] }}">{{ $field['name'] }}</option>@endforeach</x-ui.select>
-                    <x-ui.select id="relationship-version" label="Related Exchange version" wire:model.live="relatedDatasetId" required><option value="">Select a version</option>@foreach ($this->datasets as $candidate)<option value="{{ $candidate->id }}">#{{ $candidate->id }} · {{ $candidate->metadata['name'] }}</option>@endforeach</x-ui.select>
+                    <x-ui.select id="relationship-version" label="Related warehouse version" wire:model.live="relatedDatasetId" required><option value="">Select a version</option>@foreach ($this->datasets as $candidate)<option value="{{ $candidate->id }}">#{{ $candidate->id }} · {{ $candidate->metadata['name'] }}</option>@endforeach</x-ui.select>
                     <x-ui.input id="relationship-right" label="Field in related version" wire:model="rightField" required hint="Use an exact field name in the selected version." />
                     <x-ui.input id="relationship-description" label="Relationship description" wire:model="relationshipDescription" required />
                     <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="saveRelationship">Record relationship</x-ui.button></div>

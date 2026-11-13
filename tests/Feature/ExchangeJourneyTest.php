@@ -227,7 +227,7 @@ test('a manager configures an admission contract on screen and an ordinary user 
     $contract = ['totals' => ['dataset_key' => 'clinic-totals', 'name' => 'Clinic totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Clinic totals')->set('defaultVersionId', $version->id)->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->firstOrFail();
-    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse Data Exchange');
+    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse data warehouse');
     $this->actingAs($steward)->get(route('exchange.datasets.index'))->assertSuccessful()->assertSee('Clinic totals');
 });
 

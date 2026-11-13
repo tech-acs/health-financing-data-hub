@@ -129,6 +129,13 @@ const syncSidebarActiveState = () => {
     const currentPath = new URL(window.location.href).pathname;
     let activeSection = null;
 
+    document.querySelectorAll('[data-sidebar-direct-link]').forEach((link) => {
+        const isActive = sidebarPathMatches(JSON.parse(link.dataset.sidebarActivePaths || '[]'), currentPath);
+        sidebarParentActiveClasses.forEach((className) => link.classList.toggle(className, isActive));
+        sidebarInactiveClasses.forEach((className) => link.classList.toggle(className, ! isActive));
+        link.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
     document.querySelectorAll('[data-sidebar-section]').forEach((section) => {
         const sectionPaths = JSON.parse(section.dataset.sidebarActivePaths || '[]');
         const sectionLinks = section.querySelectorAll('[data-sidebar-link]');

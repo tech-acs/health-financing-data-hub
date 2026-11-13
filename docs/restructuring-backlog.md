@@ -2,6 +2,8 @@
 
 Status: Proposed local backlog for review; no GitHub issues have been created.
 
+Terminology update: in this historical backlog, “Warehouse” refers to the **data lake** and “Exchange” refers to the **data warehouse**. See `CONTEXT.md` for the canonical terminology.
+
 The [restructuring specification](restructuring-specification.md) is the scope and acceptance reference. Work begins after approval. Phases express dependencies, not duration estimates.
 
 ## Phase 1 — Establish boundaries and prove the external handoff

@@ -64,10 +64,10 @@ Use the semantic tokens defined in `tailwind.config.js` and `resources/css/app.c
 
 The sidebar uses four product modules:
 
-1. Data Ingestion
-2. Health Accounts Engine
-3. Analytics & Publication
-4. Simulator
+1. Data lake
+2. Data processing
+3. Data warehouse
+4. Applications
 
 Module names are text-only section headings. Do not add icons to module headings. Navigation items may use icons.
 

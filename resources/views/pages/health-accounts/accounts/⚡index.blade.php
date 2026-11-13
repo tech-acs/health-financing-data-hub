@@ -429,7 +429,7 @@ new class extends Component
                             @if (! auth()->user()->can('view:exchange-datasets'))
                                 <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
                             @elseif ($this->exchangeInputs->isEmpty())
-                                <x-ui.empty-state title="No compatible Exchange versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in Data Exchange." icon="accounts" />
+                                <x-ui.empty-state title="No compatible warehouse versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in the data warehouse." icon="accounts" />
                             @else
                                 <x-ui.select id="account-exchange-version" label="Pinned Exchange input version" wire:model.live="exchangeDatasetId" required>
                                     <option value="">Select exact version</option>

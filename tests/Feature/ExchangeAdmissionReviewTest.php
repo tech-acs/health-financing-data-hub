@@ -32,7 +32,7 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $pending = $exchange->reviews($reviewer)->sole();
     expect($pending->status)->toBe('PENDING')->and($pending->processing_run_id)->toBe($run->id)
         ->and($exchange->catalogue($analyst))->toBeEmpty();
-    $this->actingAs($reviewer)->get(route('exchange.reviews.show', $pending))->assertSuccessful()->assertSee('Warehouse version #'.$version->id)->assertSee('Output preview')->assertSee('Clinic');
+    $this->actingAs($reviewer)->get(route('exchange.reviews.show', $pending))->assertSuccessful()->assertSee('Data lake version #'.$version->id)->assertSee('Output preview')->assertSee('Clinic');
     $this->actingAs($analyst)->get(route('exchange.reviews.show', $pending))->assertForbidden();
     $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Pending review');
     $steward->assignRole('approver');

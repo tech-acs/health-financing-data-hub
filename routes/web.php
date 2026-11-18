@@ -83,6 +83,8 @@ Route::middleware([
     Route::livewire('/warehouse/datasets/create', 'pages::warehouse.datasets.create')
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
+    Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
+    Route::livewire('/processing/pipelines/runs/{run}', 'pages::processing.pipelines.index')->name('processing.pipelines.runs.show');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
     Route::livewire('/exchange/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
     Route::livewire('/exchange/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');

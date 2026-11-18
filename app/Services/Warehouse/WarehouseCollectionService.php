@@ -58,6 +58,21 @@ class WarehouseCollectionService
             throw ValidationException::withMessages(['file' => 'Upload a non-empty CSV, JSON, or XLSX file with a supported file type.']);
         }
         $payload = $file->get();
+        if ($format === 'JSON' && ! json_validate($payload)) {
+            throw ValidationException::withMessages(['file' => 'The JSON file is not readable. Check its syntax and try again.']);
+        }
+        if ($format === 'XLSX') {
+            $archive = new \ZipArchive;
+            if ($archive->open($file->getRealPath()) !== true) {
+                throw ValidationException::withMessages(['file' => 'The XLSX file is not a readable spreadsheet.']);
+            }
+            $isSpreadsheet = $archive->locateName('[Content_Types].xml') !== false
+                && $archive->locateName('xl/workbook.xml') !== false;
+            $archive->close();
+            if (! $isSpreadsheet) {
+                throw ValidationException::withMessages(['file' => 'The XLSX file is not a readable spreadsheet.']);
+            }
+        }
         $disk = 'local';
         $path = 'warehouse/originals/'.Str::uuid();
         if (! Storage::disk($disk)->put($path, $payload)) {
@@ -264,6 +279,9 @@ class WarehouseCollectionService
 
         return WarehouseDatasetVersion::query()->with('edition.series.dataSource', 'grant')
             ->where('country_code', $actor->country_code)
+            ->when($manager, fn ($query) => $query->where(fn ($access) => $access
+                ->whereNotNull('source_authorization_grant_id')
+                ->orWhere('collected_by_user_id', $actor->id)))
             ->when(! $manager, fn ($query) => $query->where(fn ($access) => $access->where(fn ($own) => $own->whereNull('source_authorization_grant_id')->where('collected_by_user_id', $actor->id))->orWhereHas('grant', fn ($grant) => $grant->where('status', 'ACTIVE')->whereJsonContains('operations', 'access')
                 ->where('effective_from', '<=', now())->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
                 ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id)))))

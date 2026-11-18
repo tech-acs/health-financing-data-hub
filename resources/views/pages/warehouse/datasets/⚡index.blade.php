@@ -13,7 +13,6 @@ new class extends Component
     use WithFileUploads;
 
     public $file = null;
-    public string $sourceName = '';
     public ?int $grantId = null;
     public string $seriesName = '';
     public string $coverage = '';
@@ -74,17 +73,6 @@ new class extends Component
         $this->reset('file');
         $this->versionId = $version->id;
         $this->message = 'Source collected. Current selection has not changed.';
-    }
-
-    public function collectOriginal(): void
-    {
-        $version = $this->warehouse->collectOriginal(auth()->user(), [
-            'source_name' => $this->sourceName, 'series_name' => $this->seriesName,
-            'coverage' => $this->coverage, 'provenance_uri' => $this->provenanceUri ?: null,
-        ], $this->file);
-        $this->reset('file');
-        $this->versionId = $version->id;
-        $this->message = 'Original source collected.';
     }
 
     public function chooseCurrent(int $versionId): void
@@ -161,16 +149,7 @@ new class extends Component
             @endif
         </x-ui.panel>
     @endif
-    <x-ui.panel title="Collect a source file" description="Preserve an original CSV, JSON or XLSX file without preparing its contents. Only you can inspect this collection.">
-        <form wire:submit="collectOriginal" class="space-y-4">
-            <x-ui.input id="lake-source-name" label="Source name" wire:model="sourceName" required />
-            <div class="grid gap-4 sm:grid-cols-2"><x-ui.input id="lake-series" label="Dataset name" wire:model="seriesName" required /><x-ui.input id="lake-coverage" label="Coverage" wire:model="coverage" required /></div>
-            <x-ui.input id="lake-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
-            <x-ui.input id="lake-file" label="Source file" type="file" wire:model="file" required />
-            <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
-            <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="file,collectOriginal">Collect source</x-ui.button>
-        </form>
-    </x-ui.panel>
+    <x-ui.button :href="route('warehouse.datasets.create')">Collect a source file</x-ui.button>
     <x-ui.panel title="Collect from an assigned source" description="Select your authorization grant. The assigned pipeline determines whether to upload a file or acquire one from a connector.">
         @if ($this->grants->isEmpty())
             <x-ui.empty-state title="No assigned sources" description="Ask a source manager for an active grant and collection pipeline." icon="sources" />

@@ -41,7 +41,9 @@ test('a configured acquisition pipeline collects original data without a grant o
     $version = WarehouseDatasetVersion::query()->sole();
     expect(Storage::disk('local')->get($version->file_path))->toBe($contents)
         ->and($version->source_authorization_grant_id)->toBeNull()
-        ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
+        ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull')
+        ->and($version->pipeline_manifest)->toHaveKey('parser_version')
+        ->and($version->preview[0]['name'])->toBe('Clinic A');
     $this->get(route('warehouse.datasets.show', $version))->assertSuccessful()->assertSee('Provider register');
 
     Livewire::test('pages::warehouse.datasets.create')
@@ -92,6 +94,82 @@ test('a pipeline rejects a source format excluded by its configuration', functio
         ->set('file', UploadedFile::fake()->createWithContent('register.csv', "a\n1\n"))
         ->call('save')->assertHasErrors(['file']);
     expect(WarehouseDatasetVersion::query()->count())->toBe(0);
+});
+
+test('a file pipeline applies its parser configuration while preserving original bytes', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => [
+            'header_row' => 2, 'field_mapping' => ['facility' => 'name'],
+        ]]],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+    $contents = "Register export\nid,name\n1,Clinic A\n";
+
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', $contents))
+        ->call('save')->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect(Storage::disk('local')->get($version->file_path))->toBe($contents)
+        ->and($version->preview[0]['facility'])->toBe('Clinic A')
+        ->and($version->pipeline_manifest)->toHaveKey('parser_version');
+    $this->get(route('warehouse.datasets.show', $version))->assertSee('Clinic A')->assertSee('facility');
+});
+
+test('parser findings are visible without losing the collected original', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+    $contents = "id,name\n1\n";
+
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', $contents))
+        ->call('save')->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect(Storage::disk('local')->get($version->file_path))->toBe($contents);
+    $this->get(route('warehouse.datasets.show', $version))->assertSee('Row 2 has a different column count.');
+});
+
+test('a parser preview that cannot be encoded does not prevent preserving original source bytes', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+    $contents = "name\nCaf\xe9\n";
+
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', $contents))
+        ->call('save')->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect(Storage::disk('local')->get($version->file_path))->toBe($contents);
+    $this->get(route('warehouse.datasets.show', $version))->assertSee('The parser preview contains text that is not UTF-8.');
 });
 
 test('a user cannot execute a managed pipeline without permission', function () {

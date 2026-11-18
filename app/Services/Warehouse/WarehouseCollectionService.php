@@ -37,7 +37,7 @@ class WarehouseCollectionService
     ) {}
 
     /** @param array<string, mixed> $attributes */
-    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file, ?SourceIngestionPipeline $pipeline = null, array $manifest = []): WarehouseDatasetVersion
+    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file, ?SourceIngestionPipeline $pipeline = null, ?IngestionPipelineContext $context = null): WarehouseDatasetVersion
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
         if ($pipeline !== null) {
@@ -92,7 +92,7 @@ class WarehouseCollectionService
         }
 
         try {
-            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path, $pipeline, $manifest): WarehouseDatasetVersion {
+            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path, $pipeline, $context): WarehouseDatasetVersion {
                 if ($pipeline !== null) {
                     $source = $pipeline->dataSource;
                 } else {
@@ -115,8 +115,9 @@ class WarehouseCollectionService
                     'version_number' => ($edition->versions()->max('version_number') ?? 0) + 1, 'status' => 'PRESERVED', 'format' => $format,
                     'original_filename' => basename(str_replace('\\', '/', $file->getClientOriginalName())),
                     'provenance_uri' => $input['provenance_uri'] ?? null, 'file_path' => $path,
-                    'checksum' => hash('sha256', $payload), 'preview' => [], 'findings' => [],
-                    'pipeline_manifest' => ['collection' => 'original', ...$manifest],
+                    'checksum' => hash('sha256', $payload), 'preview' => $context === null ? [] : $context->records,
+                    'findings' => $context?->manifest['structural_findings'] ?? [],
+                    'pipeline_manifest' => ['collection' => 'original', ...($context === null ? [] : $context->manifest)],
                 ]);
             });
         } catch (Throwable $exception) {
@@ -139,18 +140,23 @@ class WarehouseCollectionService
         if ($pipeline->getRawOriginal('status') !== SourceIngestionPipelineStatus::Active->value) {
             throw ValidationException::withMessages(['pipelineId' => 'Select an active collection pipeline.']);
         }
+        $parserConfiguration = $pipeline->steps->firstWhere('adapter_key', 'file_parser')?->getAttribute('configuration') ?? [];
         $acquisition = in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true);
         if ($acquisition === ($file !== null)) {
             throw ValidationException::withMessages(['file' => $acquisition ? 'This pipeline retrieves its own source; remove the uploaded file.' : 'Upload a source file for this pipeline.']);
         }
         if ($file !== null) {
             Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
-            $context = $this->runner->acquireOriginal($pipeline, new IngestionPipelineContext($actor, $file->get(), []));
+            $context = $this->runner->collect($pipeline, new IngestionPipelineContext(
+                $actor, $file->get(), ['format' => strtoupper($file->getClientOriginalExtension())], warehousePreview: $this->lakePreview(...),
+            ));
+            $context->manifest['parser_configuration'] = $parserConfiguration;
 
-            return $this->collectOriginal($actor, $attributes, $file, $pipeline, $context->manifest);
+            return $this->collectOriginal($actor, $attributes, $file, $pipeline, $context);
         }
 
-        $context = $this->runner->acquireOriginal($pipeline, new IngestionPipelineContext($actor, '', []));
+        $context = $this->runner->collect($pipeline, new IngestionPipelineContext($actor, '', [], warehousePreview: $this->lakePreview(...)));
+        $context->manifest['parser_configuration'] = $parserConfiguration;
         $format = strtolower((string) ($context->metadata['format'] ?? ''));
         $temporary = tmpfile();
         if ($temporary === false || fwrite($temporary, $context->payload) !== strlen($context->payload)) {
@@ -159,7 +165,7 @@ class WarehouseCollectionService
         try {
             $upload = new UploadedFile(stream_get_meta_data($temporary)['uri'], 'collected.'.$format, null, null, true);
 
-            return $this->collectOriginal($actor, $attributes, $upload, $pipeline, $context->manifest);
+            return $this->collectOriginal($actor, $attributes, $upload, $pipeline, $context);
         } finally {
             fclose($temporary);
         }
@@ -450,8 +456,23 @@ class WarehouseCollectionService
         $this->grants->authorize($actor, [...$condition['scope'], 'grant_id' => $condition['grant_id'], 'operation' => 'reuse']);
     }
 
+    /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>} */
+    private function lakePreview(string $payload, string $format, array $configuration): array
+    {
+        if (strlen($payload) > 5 * 1024 * 1024) {
+            return [[], ['The source is too large for a collection preview. Download the original to inspect it.']];
+        }
+
+        [$records, $findings] = $this->preview($payload, $format, $configuration, bounded: true);
+        if (json_encode($records) === false || json_encode($findings) === false) {
+            return [[], ['The parser preview contains text that is not UTF-8. Download the original to inspect it.']];
+        }
+
+        return [$records, $findings];
+    }
+
     /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>, array<int, string>} */
-    private function preview(string $payload, string $format, array $configuration, ?int $limit = 10): array
+    private function preview(string $payload, string $format, array $configuration, ?int $limit = 10, bool $bounded = false): array
     {
         $locators = [];
         if ($format === 'JSON') {
@@ -485,6 +506,9 @@ class WarehouseCollectionService
                 }
                 $row = $headerRow;
                 while (true) {
+                    if ($bounded && (count($records) >= 10 || count($findings) >= 10)) {
+                        break;
+                    }
                     $offset = ftell($stream);
                     $values = fgetcsv($stream);
                     if ($values === false) {
@@ -518,7 +542,10 @@ class WarehouseCollectionService
             file_put_contents($xlsx, $payload);
             @unlink($path);
             try {
-                $reader = SimpleExcelReader::create($xlsx)->trimHeaderRow()->trimValues();
+                $reader = SimpleExcelReader::create($xlsx);
+                if (! $bounded) {
+                    $reader = $reader->trimHeaderRow()->trimValues();
+                }
                 if (filled($configuration['sheet_name'] ?? null)) {
                     $reader = $reader->fromSheetName($configuration['sheet_name']);
                 }
@@ -529,6 +556,9 @@ class WarehouseCollectionService
                 $findings = [];
                 $headers = [];
                 foreach ($reader->getRows() as $index => $row) {
+                    if ($bounded && (count($records) >= 10 || count($findings) >= 10)) {
+                        break;
+                    }
                     if ($headers === []) {
                         $headers = array_keys($row);
                     } elseif (array_keys($row) !== $headers) {

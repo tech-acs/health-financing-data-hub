@@ -62,7 +62,7 @@ new class extends Component
                         <option value="{{ $pipeline->id }}">{{ $pipeline->name }} — {{ $pipeline->dataSource->name }}</option>
                     @endforeach
                 </x-ui.select>
-                <p class="text-sm text-muted">Configure collection pipelines in <a class="text-primary underline" href="{{ route('administration.ingestion-pipelines') }}">ingestion pipeline administration</a>. Acquisition pipelines retrieve their own source; file pipelines require an upload. Collection checks allowed formats but does not apply parser mappings to the original data.</p>
+                <p class="text-sm text-muted">Configure collection pipelines in <a class="text-primary underline" href="{{ route('administration.ingestion-pipelines') }}">ingestion pipeline administration</a>. Acquisition pipelines retrieve their own source; file pipelines require an upload. Parser settings affect the preview, not the preserved original.</p>
             @endcan
             @if ($pipelineId === null)
                 <x-ui.input id="lake-source-name" label="Source name" wire:model="sourceName" required />

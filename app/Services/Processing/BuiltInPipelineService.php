@@ -6,15 +6,19 @@ use App\Models\BuiltInPipelineRun;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 class BuiltInPipelineService
 {
+    private const EXECUTION_DEADLINE_MINUTES = 15;
+
     public function __construct(private readonly WarehouseCollectionService $lake) {}
 
     /** @return Collection<int, WarehouseDatasetVersion> */
@@ -22,17 +26,28 @@ class BuiltInPipelineService
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
 
-        return WarehouseDatasetVersion::query()->with('edition.series')
+        return WarehouseDatasetVersion::query()->with('edition.series', 'grant')
             ->where('country_code', $actor->country_code)
-            ->where('collected_by_user_id', $actor->id)
-            ->whereNull('source_authorization_grant_id')->where('format', 'CSV')
-            ->latest('id')->get();
+            ->where('format', 'CSV')
+            ->where(fn ($query) => $query
+                ->where(fn ($own) => $own->whereNull('source_authorization_grant_id')->where('collected_by_user_id', $actor->id))
+                ->orWhereHas('grant.authorizedUsers', fn ($users) => $users->whereKey($actor->id)))
+            ->latest('id')->get()->filter(function (WarehouseDatasetVersion $version) use ($actor): bool {
+                try {
+                    $this->authorizeInput($actor, $version);
+
+                    return true;
+                } catch (AuthorizationException|HttpException|ValidationException) {
+                    return false;
+                }
+            })->values();
     }
 
     /** @return Collection<int, BuiltInPipelineRun> */
     public function runs(User $actor): Collection
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+        $this->expireRuns($actor);
 
         return BuiltInPipelineRun::query()->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
     }
@@ -40,9 +55,14 @@ class BuiltInPipelineService
     public function view(User $actor, BuiltInPipelineRun $run): BuiltInPipelineRun
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $run->country_code === $actor->country_code && $run->executed_by_user_id === $actor->id, 403);
-        $this->lake->view($actor, $run->input);
+        if ($run->input->source_authorization_grant_id === null) {
+            $this->lake->view($actor, $run->input);
+        } else {
+            $this->lake->authorizeResultDisclosure($actor, $run->input);
+        }
+        $this->expireRuns($actor);
 
-        return $run;
+        return $run->refresh();
     }
 
     /** @param array<string, mixed> $configuration */
@@ -53,8 +73,8 @@ class BuiltInPipelineService
             'configuration.id_column' => ['required', 'string', 'max:255'],
             'configuration.name_column' => ['required', 'string', 'max:255', 'different:configuration.id_column'],
         ])->validate();
-        $version = $this->lake->view($actor, WarehouseDatasetVersion::findOrFail($versionId));
-        abort_unless($version->source_authorization_grant_id === null, 403);
+        $version = WarehouseDatasetVersion::findOrFail($versionId);
+        $this->authorizeInput($actor, $version);
         $settings = $data['configuration'];
         $run = BuiltInPipelineRun::create([
             'country_code' => $actor->country_code, 'executed_by_user_id' => $actor->id,
@@ -68,7 +88,8 @@ class BuiltInPipelineService
             if ($version->format !== 'CSV') {
                 throw ValidationException::withMessages(['input' => 'Provider register preparation requires a CSV input.']);
             }
-            $disk = Storage::disk('local');
+            $this->authorizeInput($actor, $version);
+            $disk = Storage::disk($version->source_authorization_grant_id === null ? 'local' : config('filesystems.default'));
             if (! $disk->exists($version->file_path) || $disk->size($version->file_path) > 10 * 1024 * 1024) {
                 throw ValidationException::withMessages(['input' => 'The original file is missing or exceeds the 10 MB processing limit.']);
             }
@@ -106,14 +127,44 @@ class BuiltInPipelineService
             if ($rows === []) {
                 throw ValidationException::withMessages(['input' => 'The CSV contains no provider records.']);
             }
-            $run->update(['status' => 'SUCCEEDED', 'output' => $rows, 'findings' => ['Prepared '.count($rows).' provider records.']]);
+            $this->authorizeInput($actor, $version);
+            $this->finish($run, 'SUCCEEDED', $rows, ['Prepared '.count($rows).' provider records.']);
         } catch (ValidationException $exception) {
-            $run->update(['status' => 'FAILED', 'findings' => collect($exception->errors())->flatten()->all()]);
+            $this->finish($run, 'FAILED', [], collect($exception->errors())->flatten()->all());
+        } catch (AuthorizationException|HttpException) {
+            $this->finish($run, 'FAILED', [], ['Source authorization changed during processing. Request access before retrying.']);
         } catch (Throwable $exception) {
             report($exception);
-            $run->update(['status' => 'FAILED', 'findings' => ['Processing could not finish. Check the input and contact support with the run number.']]);
+            $this->finish($run, 'FAILED', [], ['Processing could not finish. Check the input and contact support with the run number.']);
         }
 
+        $this->expireRuns($actor);
+
         return $run->refresh();
+    }
+
+    private function authorizeInput(User $actor, WarehouseDatasetVersion $version): void
+    {
+        if ($version->source_authorization_grant_id === null) {
+            $this->lake->view($actor, $version);
+        } else {
+            $this->lake->authorizeProcessing($actor, $version);
+            $this->lake->authorizeResultDisclosure($actor, $version);
+        }
+    }
+
+    /** @param array<int, array<string, mixed>> $output @param list<string> $findings */
+    private function finish(BuiltInPipelineRun $run, string $status, array $output, array $findings): void
+    {
+        BuiltInPipelineRun::query()->whereKey($run->id)->where('status', 'RUNNING')
+            ->where('created_at', '>', now()->subMinutes(self::EXECUTION_DEADLINE_MINUTES))
+            ->update(['status' => $status, 'output' => json_encode($output, JSON_THROW_ON_ERROR), 'findings' => json_encode($findings, JSON_THROW_ON_ERROR)]);
+    }
+
+    private function expireRuns(User $actor): void
+    {
+        BuiltInPipelineRun::query()->where('country_code', $actor->country_code)->where('executed_by_user_id', $actor->id)
+            ->where('status', 'RUNNING')->where('created_at', '<=', now()->subMinutes(self::EXECUTION_DEADLINE_MINUTES))
+            ->update(['status' => 'FAILED', 'output' => '[]', 'findings' => json_encode(['The run exceeded its execution deadline or was interrupted. Start a new run to retry.'], JSON_THROW_ON_ERROR)]);
     }
 }

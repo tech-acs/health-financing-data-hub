@@ -1,12 +1,16 @@
 <?php
 
+use App\Models\BuiltInPipelineRun;
+use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 test('a user explicitly prepares a pinned provider register and inspects the run', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
@@ -101,4 +105,107 @@ test('multiline fields retain logical source record numbers', function () {
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->output[1]['lineage']['record'])->toBe(2)
         ->and($run->output[1]['data']['provider_name'])->toBe('Clinic B');
+});
+
+test('authorized users can process grant-backed lake inputs and lose access when authorization changes', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Provider register', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $service = app(BuiltInPipelineService::class);
+    expect($service->inputs($user)->pluck('id'))->toContain($version->id)
+        ->and($service->inputs($other)->pluck('id'))->not->toContain($version->id);
+    $this->actingAs($user)->get(route('processing.pipelines.index'))->assertSee('Provider register');
+    expect(fn () => $service->execute($other, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']))->toThrow(HttpException::class);
+    $run = $service->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($service->view($user, $run)->output[0]['data']['provider_name'])->toBe('Clinic');
+    $grant->update(['operations' => ['staging', 'access']]);
+    expect($service->inputs($user)->pluck('id'))->not->toContain($version->id);
+    expect(fn () => $service->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']))->toThrow(AuthorizationException::class);
+    $grant->update(['status' => 'REVOKED']);
+    expect(fn () => $service->view($user, $run->fresh()))->toThrow(HttpException::class);
+});
+
+test('an interrupted run is failed when its owner inspects the history after the execution deadline', function () {
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $this->travelTo(now()->subMinutes(20));
+    $run = BuiltInPipelineRun::create([
+        'country_code' => $user->country_code, 'executed_by_user_id' => $user->id, 'warehouse_dataset_version_id' => $version->id,
+        'pipeline' => 'provider-register', 'pipeline_version' => '1.0.0', 'configuration_version' => str_repeat('a', 64),
+        'input_checksum' => $version->checksum, 'status' => 'RUNNING', 'configuration' => ['id_column' => 'id', 'name_column' => 'name'],
+        'output' => [], 'findings' => [],
+    ]);
+    $this->travelBack();
+
+    $this->actingAs($user)->get(route('processing.pipelines.runs.show', $run->id))
+        ->assertSuccessful()->assertSee('FAILED')->assertSee('execution deadline');
+    expect($run->fresh()->status)->toBe('FAILED');
+});
+
+test('reconciliation preserves recent running and old completed runs', function () {
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $service = app(BuiltInPipelineService::class);
+    $this->travelTo(now()->subMinutes(20));
+    $completed = $service->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->travelBack();
+    $running = BuiltInPipelineRun::create([
+        'country_code' => $user->country_code, 'executed_by_user_id' => $user->id, 'warehouse_dataset_version_id' => $version->id,
+        'pipeline' => 'provider-register', 'pipeline_version' => '1.0.0', 'configuration_version' => str_repeat('a', 64),
+        'input_checksum' => $version->checksum, 'status' => 'RUNNING', 'configuration' => ['id_column' => 'id', 'name_column' => 'name'],
+        'output' => [], 'findings' => [],
+    ]);
+    $service->runs($user);
+
+    expect($running->fresh()->status)->toBe('RUNNING')
+        ->and($completed->fresh()->status)->toBe('SUCCEEDED')
+        ->and($completed->fresh()->output[0]['data']['provider_name'])->toBe('Clinic');
+});
+
+test('a late worker cannot overwrite a run already marked interrupted', function () {
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $service = app(BuiltInPipelineService::class);
+    $disk = Storage::disk('local');
+    $interruptedDisk = Mockery::mock($disk)->makePartial();
+    $interruptedDisk->shouldReceive('get')->once()->andReturnUsing(function (string $path) use ($disk, $service, $user): string {
+        $this->travel(16)->minutes();
+        $service->runs($user);
+
+        return $disk->get($path);
+    });
+    Storage::shouldReceive('disk')->with('local')->andReturn($interruptedDisk);
+
+    $run = $service->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    expect($run->status)->toBe('FAILED')
+        ->and($run->output)->toBeEmpty()
+        ->and($run->findings[0])->toContain('execution deadline');
+});
+
+test('a grant changed during execution prevents storing derived output', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $disk = Storage::disk(config('filesystems.default'));
+    $changedDisk = Mockery::mock($disk)->makePartial();
+    $changedDisk->shouldReceive('get')->once()->andReturnUsing(function (string $path) use ($disk, $grant): string {
+        $grant->update(['operations' => ['staging', 'access']]);
+
+        return $disk->get($path);
+    });
+    Storage::shouldReceive('disk')->with(config('filesystems.default'))->andReturn($changedDisk);
+
+    $run = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    expect($run->status)->toBe('FAILED')
+        ->and($run->output)->toBeEmpty()
+        ->and($run->findings[0])->toContain('authorization changed');
 });

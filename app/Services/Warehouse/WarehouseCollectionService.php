@@ -3,8 +3,11 @@
 namespace App\Services\Warehouse;
 
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
+use App\Models\SourceOwner;
+use App\Models\SourceSubmission;
 use App\Models\User;
 use App\Models\WarehouseDatasetEdition;
 use App\Models\WarehouseDatasetSeries;
@@ -16,6 +19,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -31,6 +35,59 @@ class WarehouseCollectionService
         private readonly SourceAuthorizationGrantService $grants,
         private readonly SourceIngestionPipelineRunner $runner,
     ) {}
+
+    /** @param array<string, mixed> $attributes */
+    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file): WarehouseDatasetVersion
+    {
+        Gate::forUser($actor)->authorize('create', SourceSubmission::class);
+        $input = Validator::make([...$attributes, 'file' => $file], [
+            'source_name' => ['required', 'string', 'max:255'],
+            'series_name' => ['required', 'string', 'max:255'],
+            'coverage' => ['required', 'string', 'max:100'],
+            'provenance_uri' => ['nullable', 'url', 'max:2048'],
+            'file' => ['required', 'file', 'max:102400'],
+        ])->validate();
+        $format = strtoupper($file->getClientOriginalExtension());
+        $mimes = match ($format) {
+            'CSV' => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
+            'JSON' => ['application/json', 'text/plain'],
+            'XLSX' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+            default => [],
+        };
+        if (! $file->isValid() || ! $file->getSize() || ! in_array($file->getMimeType(), $mimes, true)) {
+            throw ValidationException::withMessages(['file' => 'Upload a non-empty CSV, JSON, or XLSX file with a supported file type.']);
+        }
+        $payload = $file->get();
+        $disk = 'local';
+        $path = 'warehouse/originals/'.Str::uuid();
+        if (! Storage::disk($disk)->put($path, $payload)) {
+            throw ValidationException::withMessages(['file' => 'The source file could not be stored. Please try again.']);
+        }
+
+        try {
+            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path): WarehouseDatasetVersion {
+                $owner = SourceOwner::create(['country_code' => $actor->country_code, 'name' => $input['source_name']]);
+                $source = DataSource::create([
+                    'data_source_id' => (string) Str::uuid(), 'source_owner_id' => $owner->id,
+                    'country_code' => $actor->country_code, 'name' => $input['source_name'], 'status' => 'ACTIVE',
+                ]);
+                $series = WarehouseDatasetSeries::create(['data_source_id' => $source->id, 'country_code' => $actor->country_code, 'name' => $input['series_name']]);
+                $edition = WarehouseDatasetEdition::query()->create(['warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage']]);
+
+                return $edition->versions()->create([
+                    'collected_by_user_id' => $actor->id, 'country_code' => $actor->country_code,
+                    'version_number' => 1, 'status' => 'PRESERVED', 'format' => $format,
+                    'original_filename' => basename(str_replace('\\', '/', $file->getClientOriginalName())),
+                    'provenance_uri' => $input['provenance_uri'] ?? null, 'file_path' => $path,
+                    'checksum' => hash('sha256', $payload), 'preview' => [], 'findings' => [],
+                    'pipeline_manifest' => ['collection' => 'original'],
+                ]);
+            });
+        } catch (Throwable $exception) {
+            Storage::disk($disk)->delete($path);
+            throw $exception;
+        }
+    }
 
     /** @param array<string, mixed> $attributes */
     public function collect(User $actor, array $attributes, ?UploadedFile $file = null): WarehouseDatasetVersion
@@ -164,6 +221,11 @@ class WarehouseCollectionService
     public function view(User $actor, WarehouseDatasetVersion $version): WarehouseDatasetVersion
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $version->country_code === $actor->country_code, 403);
+        if ($version->source_authorization_grant_id === null) {
+            abort_unless($version->collected_by_user_id === $actor->id, 403);
+
+            return $version->load('edition.series.dataSource');
+        }
         $grant = $version->grant;
         $available = $grant !== null && SourceAuthorizationGrant::query()->whereKey($grant->id)->where('status', 'ACTIVE')
             ->where('effective_from', '<=', now())
@@ -202,12 +264,12 @@ class WarehouseCollectionService
 
         return WarehouseDatasetVersion::query()->with('edition.series.dataSource', 'grant')
             ->where('country_code', $actor->country_code)
-            ->when(! $manager, fn ($query) => $query->whereHas('grant', fn ($grant) => $grant->where('status', 'ACTIVE')->whereJsonContains('operations', 'access')
+            ->when(! $manager, fn ($query) => $query->where(fn ($access) => $access->where(fn ($own) => $own->whereNull('source_authorization_grant_id')->where('collected_by_user_id', $actor->id))->orWhereHas('grant', fn ($grant) => $grant->where('status', 'ACTIVE')->whereJsonContains('operations', 'access')
                 ->where('effective_from', '<=', now())->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))
-                ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id))))
+                ->whereHas('authorizedUsers', fn ($users) => $users->whereKey($actor->id)))))
             ->latest('id')->limit(100)->get()
-            ->filter(fn (WarehouseDatasetVersion $version): bool => $manager
-                || ! $this->grants->isUseWithdrawn((int) $version->source_authorization_grant_id, $version->authorized_scope ?? [], 'access'))
+            ->filter(fn (WarehouseDatasetVersion $version): bool => $version->source_authorization_grant_id === null ? $version->collected_by_user_id === $actor->id : ($manager
+                || ! $this->grants->isUseWithdrawn((int) $version->source_authorization_grant_id, $version->authorized_scope ?? [], 'access')))
             ->map(fn (WarehouseDatasetVersion $version): WarehouseDatasetVersion => $manager ? $this->view($actor, $version) : $version)->values();
     }
 
@@ -216,7 +278,9 @@ class WarehouseCollectionService
         $this->view($actor, $version);
         abort_if($version->getAttribute('audit_redacted') === true, 403);
 
-        return Storage::disk(config('filesystems.default'))->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
+        $disk = $version->source_authorization_grant_id === null ? 'local' : config('filesystems.default');
+
+        return Storage::disk($disk)->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
 
     /** @return array<int, array{record: array<string, mixed>, locator: string}> */

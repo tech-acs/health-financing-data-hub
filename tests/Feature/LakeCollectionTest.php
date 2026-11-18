@@ -1,11 +1,107 @@
 <?php
 
+use App\Models\DataSource;
+use App\Models\SourceIngestionPipeline;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\Warehouse\SourceIngestionPipelineService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+
+test('a configured acquisition pipeline collects original data without a grant or accounting round', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    Http::preventStrayRequests();
+    $contents = "provider,name\r\n1,Clinic A\r\n";
+    Http::fake(['source.example.test/register' => Http::response($contents)]);
+    config(['services.ingestion_api_connections.register' => ['base_url' => 'https://source.example.test']]);
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Register collection', 'description' => null, 'version' => 'v1',
+        'steps' => [
+            ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'register', 'path' => '/register', 'format' => 'CSV']],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ],
+    ]);
+    $service->activate($user, $pipeline);
+
+    $this->actingAs($user);
+    Livewire::test('pages::warehouse.datasets.create')
+        ->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Provider register')
+        ->set('coverage', '2026')
+        ->call('save')
+        ->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect(Storage::disk('local')->get($version->file_path))->toBe($contents)
+        ->and($version->source_authorization_grant_id)->toBeNull()
+        ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
+    $this->get(route('warehouse.datasets.show', $version))->assertSuccessful()->assertSee('Provider register');
+
+    Livewire::test('pages::warehouse.datasets.create')
+        ->set('pipelineId', $pipeline->id)->set('seriesName', 'Provider register')
+        ->set('coverage', '2026')->call('save')->assertHasNoErrors();
+    expect(WarehouseDatasetVersion::query()->orderBy('version_number')->pluck('version_number')->all())->toBe([1, 2]);
+});
+
+test('pipeline retrieval failures are reported without creating a lake dataset', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    Http::preventStrayRequests();
+    Http::fake(['source.example.test/*' => Http::response('Unavailable', 503)]);
+    config(['services.ingestion_api_connections.register' => ['base_url' => 'https://source.example.test']]);
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Unavailable register', 'description' => null, 'version' => 'v1',
+        'steps' => [
+            ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'register', 'path' => '/register', 'format' => 'CSV']],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')->call('save')
+        ->assertHasErrors(['payload'])->assertSee('The API source could not be retrieved.');
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0);
+});
+
+test('a pipeline rejects a source format excluded by its configuration', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'JSON only', 'description' => null, 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['JSON']]]],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "a\n1\n"))
+        ->call('save')->assertHasErrors(['file']);
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0);
+});
+
+test('a user cannot execute a managed pipeline without permission', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    $manager = User::factory()->administrator()->create();
+    $pipeline = SourceIngestionPipeline::factory()->create(['created_by_user_id' => $manager->id]);
+    $this->actingAs(User::factory()->create(['country_code' => config('health_financing.instance.country_code')]));
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2026')->call('save')->assertForbidden();
+});
 
 test('a user collects and inspects original source material without a round or grant', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);

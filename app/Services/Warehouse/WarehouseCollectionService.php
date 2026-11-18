@@ -37,9 +37,13 @@ class WarehouseCollectionService
     ) {}
 
     /** @param array<string, mixed> $attributes */
-    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file): WarehouseDatasetVersion
+    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file, ?SourceIngestionPipeline $pipeline = null, array $manifest = []): WarehouseDatasetVersion
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
+        if ($pipeline !== null) {
+            Gate::forUser($actor)->authorize('view', $pipeline);
+            $attributes['source_name'] = $pipeline->dataSource->name;
+        }
         $input = Validator::make([...$attributes, 'file' => $file], [
             'source_name' => ['required', 'string', 'max:255'],
             'series_name' => ['required', 'string', 'max:255'],
@@ -48,6 +52,14 @@ class WarehouseCollectionService
             'file' => ['required', 'file', 'max:102400'],
         ])->validate();
         $format = strtoupper($file->getClientOriginalExtension());
+        if ($pipeline !== null) {
+            $parser = $pipeline->steps->firstWhere('adapter_key', 'file_parser');
+            $configuration = $parser?->getAttribute('configuration');
+            $allowedFormats = is_array($configuration) ? ($configuration['allowed_formats'] ?? ['CSV', 'JSON', 'XLSX']) : ['CSV', 'JSON', 'XLSX'];
+            if (! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true)) {
+                throw ValidationException::withMessages(['file' => 'This source format is not allowed by the selected pipeline.']);
+            }
+        }
         $mimes = match ($format) {
             'CSV' => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
             'JSON' => ['application/json', 'text/plain'],
@@ -80,27 +92,76 @@ class WarehouseCollectionService
         }
 
         try {
-            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path): WarehouseDatasetVersion {
-                $owner = SourceOwner::create(['country_code' => $actor->country_code, 'name' => $input['source_name']]);
-                $source = DataSource::create([
-                    'data_source_id' => (string) Str::uuid(), 'source_owner_id' => $owner->id,
-                    'country_code' => $actor->country_code, 'name' => $input['source_name'], 'status' => 'ACTIVE',
-                ]);
-                $series = WarehouseDatasetSeries::create(['data_source_id' => $source->id, 'country_code' => $actor->country_code, 'name' => $input['series_name']]);
-                $edition = WarehouseDatasetEdition::query()->create(['warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage']]);
+            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path, $pipeline, $manifest): WarehouseDatasetVersion {
+                if ($pipeline !== null) {
+                    $source = $pipeline->dataSource;
+                } else {
+                    $owner = SourceOwner::create(['country_code' => $actor->country_code, 'name' => $input['source_name']]);
+                    $source = DataSource::create([
+                        'data_source_id' => (string) Str::uuid(), 'source_owner_id' => $owner->id,
+                        'country_code' => $actor->country_code, 'name' => $input['source_name'], 'status' => 'ACTIVE',
+                    ]);
+                }
+                $series = WarehouseDatasetSeries::query()->firstOrCreate(
+                    ['data_source_id' => $source->id, 'name' => $input['series_name']],
+                    ['country_code' => $actor->country_code],
+                );
+                $edition = WarehouseDatasetEdition::query()->firstOrCreate(['warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage']]);
+                $edition = WarehouseDatasetEdition::query()->whereKey($edition->id)->lockForUpdate()->firstOrFail();
 
                 return $edition->versions()->create([
                     'collected_by_user_id' => $actor->id, 'country_code' => $actor->country_code,
-                    'version_number' => 1, 'status' => 'PRESERVED', 'format' => $format,
+                    'source_ingestion_pipeline_id' => $pipeline?->id,
+                    'version_number' => ($edition->versions()->max('version_number') ?? 0) + 1, 'status' => 'PRESERVED', 'format' => $format,
                     'original_filename' => basename(str_replace('\\', '/', $file->getClientOriginalName())),
                     'provenance_uri' => $input['provenance_uri'] ?? null, 'file_path' => $path,
                     'checksum' => hash('sha256', $payload), 'preview' => [], 'findings' => [],
-                    'pipeline_manifest' => ['collection' => 'original'],
+                    'pipeline_manifest' => ['collection' => 'original', ...$manifest],
                 ]);
             });
         } catch (Throwable $exception) {
             Storage::disk($disk)->delete($path);
             throw $exception;
+        }
+    }
+
+    /** @param array<string, mixed> $attributes */
+    public function collectWithPipeline(User $actor, SourceIngestionPipeline $pipeline, array $attributes, ?UploadedFile $file): WarehouseDatasetVersion
+    {
+        Gate::forUser($actor)->authorize('create', SourceSubmission::class);
+        Gate::forUser($actor)->authorize('view', $pipeline);
+        Validator::make($attributes, [
+            'series_name' => ['required', 'string', 'max:255'],
+            'coverage' => ['required', 'string', 'max:100'],
+            'provenance_uri' => ['nullable', 'url', 'max:2048'],
+        ])->validate();
+        $pipeline->loadMissing('steps', 'dataSource');
+        if ($pipeline->getRawOriginal('status') !== SourceIngestionPipelineStatus::Active->value) {
+            throw ValidationException::withMessages(['pipelineId' => 'Select an active collection pipeline.']);
+        }
+        $acquisition = in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true);
+        if ($acquisition === ($file !== null)) {
+            throw ValidationException::withMessages(['file' => $acquisition ? 'This pipeline retrieves its own source; remove the uploaded file.' : 'Upload a source file for this pipeline.']);
+        }
+        if ($file !== null) {
+            Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
+            $context = $this->runner->acquireOriginal($pipeline, new IngestionPipelineContext($actor, $file->get(), []));
+
+            return $this->collectOriginal($actor, $attributes, $file, $pipeline, $context->manifest);
+        }
+
+        $context = $this->runner->acquireOriginal($pipeline, new IngestionPipelineContext($actor, '', []));
+        $format = strtolower((string) ($context->metadata['format'] ?? ''));
+        $temporary = tmpfile();
+        if ($temporary === false || fwrite($temporary, $context->payload) !== strlen($context->payload)) {
+            throw ValidationException::withMessages(['payload' => 'The collected source could not be prepared for storage.']);
+        }
+        try {
+            $upload = new UploadedFile(stream_get_meta_data($temporary)['uri'], 'collected.'.$format, null, null, true);
+
+            return $this->collectOriginal($actor, $attributes, $upload, $pipeline, $context->manifest);
+        } finally {
+            fclose($temporary);
         }
     }
 

@@ -17,6 +17,21 @@ class SourceIngestionPipelineRunner
         return $this->collect($pipeline, $context);
     }
 
+    public function acquireOriginal(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
+    {
+        $pipeline->loadMissing('steps');
+        $this->registry->validateExecutableSequence($pipeline->steps, $context->payload !== '');
+        $descriptors = $this->registry->descriptors();
+        $pipes = $pipeline->steps
+            ->filter(fn ($step): bool => $descriptors[$step->adapter_key]['stage'] === SourceIngestionAdapterStage::Acquisition->value)
+            ->map(fn ($step): object => $this->registry->resolve($step))->all();
+
+        $context->manifest['pipeline_id'] = $pipeline->pipeline_id;
+        $context->manifest['pipeline_version'] = $pipeline->version;
+
+        return Pipeline::send($context)->through($pipes)->thenReturn();
+    }
+
     public function collect(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
     {
         $pipeline->loadMissing('steps');

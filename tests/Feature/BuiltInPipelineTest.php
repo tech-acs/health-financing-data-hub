@@ -50,11 +50,13 @@ test('unavailable lake inputs are not preselected or disclosed by processing lin
     $owner = User::factory()->create();
     $other = User::factory()->create();
     $version = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Private providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $available = app(WarehouseCollectionService::class)->collectOriginal($other, ['source_name' => 'Source', 'series_name' => 'Available providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n2,Clinic\n"));
     $this->actingAs($other);
 
     Livewire::withQueryParams(['version' => $version->id])
         ->test('pages::processing.pipelines.index')
-        ->assertSet('versionId', null)->assertSee('Lake version unavailable')->assertDontSee('Private providers');
+        ->assertSet('versionId', null)->assertSee('Lake version unavailable')->assertDontSee('Private providers')
+        ->set('versionId', $available->id)->assertDontSee('Lake version unavailable');
     $this->get(route('warehouse.datasets.show', $version))->assertForbidden();
 });
 

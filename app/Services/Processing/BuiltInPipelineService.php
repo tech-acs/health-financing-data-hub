@@ -43,6 +43,21 @@ class BuiltInPipelineService
             })->values();
     }
 
+    public function canUseInput(User $actor, WarehouseDatasetVersion $version): bool
+    {
+        if ($actor->country_code !== config('health_financing.instance.country_code') || $version->country_code !== $actor->country_code || $version->format !== 'CSV') {
+            return false;
+        }
+
+        try {
+            $this->authorizeInput($actor, $version);
+
+            return true;
+        } catch (AuthorizationException|HttpException|ValidationException) {
+            return false;
+        }
+    }
+
     /** @return Collection<int, BuiltInPipelineRun> */
     public function runs(User $actor): Collection
     {

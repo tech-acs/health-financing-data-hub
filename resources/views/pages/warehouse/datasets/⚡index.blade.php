@@ -95,6 +95,12 @@ new class extends Component
         return $this->selectedVersion ? app(BuiltInPipelineService::class)->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
     }
 
+    #[Computed]
+    public function canPrepareVersion(): bool
+    {
+        return $this->selectedVersion !== null && app(BuiltInPipelineService::class)->canUseInput(auth()->user(), $this->selectedVersion);
+    }
+
     public function render(): mixed
     {
         $this->authorize('viewAny', SourceSubmission::class);
@@ -137,7 +143,7 @@ new class extends Component
             @endforeach
             <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
                 <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
-                @if (app(BuiltInPipelineService::class)->inputs(auth()->user())->contains('id', $version->id))
+                @if ($this->canPrepareVersion)
                     <p class="text-sm text-muted">Prepare this exact CSV version using the built-in provider register pipeline in Data processing.</p>
                     <x-ui.button variant="secondary" :href="route('processing.pipelines.index', ['version' => $version->id])">Prepare this version</x-ui.button>
                 @else

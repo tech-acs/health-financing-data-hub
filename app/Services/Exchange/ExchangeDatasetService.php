@@ -342,6 +342,16 @@ class ExchangeDatasetService
             ->filter(fn (ExchangeDataset $dataset): bool => $this->canAccess($actor, $dataset))->values();
     }
 
+    public function admittedBuiltInDataset(User $actor, BuiltInPipelineRun $run): ?ExchangeDataset
+    {
+        $this->authorizeCapability($actor, 'view:exchange-datasets');
+        $this->builtInPipelines->view($actor, $run);
+        $dataset = ExchangeDataset::query()->where('country_code', $actor->country_code)
+            ->where('built_in_pipeline_run_id', $run->id)->first();
+
+        return $dataset !== null && $this->canAccess($actor, $dataset) ? $dataset : null;
+    }
+
     public function detail(User $actor, ExchangeDataset $dataset): ExchangeDataset
     {
         $this->authorizeCapability($actor, 'view:exchange-datasets');

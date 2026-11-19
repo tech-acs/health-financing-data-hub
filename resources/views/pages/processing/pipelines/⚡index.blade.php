@@ -56,7 +56,12 @@ new class extends Component
             return null;
         }
 
-        return app(ExchangeDatasetService::class)->catalogue(auth()->user())->firstWhere('built_in_pipeline_run_id', $this->selectedRun->id);
+        return app(ExchangeDatasetService::class)->admittedBuiltInDataset(auth()->user(), $this->selectedRun);
+    }
+
+    public function updatedVersionId(): void
+    {
+        $this->unavailableInput = false;
     }
 
     public function execute(BuiltInPipelineService $service): void
@@ -110,7 +115,7 @@ new class extends Component
         @else
             <form wire:submit="execute" class="space-y-4">
                 <x-ui.select id="pipeline" label="Pipeline" wire:model="pipeline"><option value="provider-register">Provider register preparation (v1.0.0)</option></x-ui.select>
-                <x-ui.select id="input-version" label="Pinned lake version" wire:model="versionId" required>
+                <x-ui.select id="input-version" label="Pinned lake version" wire:model.live="versionId" required>
                     <option value="">Select a version</option>
                     @foreach ($this->inputs as $input)
                         <option value="{{ $input->id }}">{{ $input->edition->series->name }} — {{ $input->edition->coverage }} — v{{ $input->version_number }} (#{{ $input->id }})</option>

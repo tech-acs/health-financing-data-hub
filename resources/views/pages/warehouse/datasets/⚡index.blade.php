@@ -137,6 +137,12 @@ new class extends Component
             @endforeach
             <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
                 <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
+                @if (app(BuiltInPipelineService::class)->inputs(auth()->user())->contains('id', $version->id))
+                    <p class="text-sm text-muted">Prepare this exact CSV version using the built-in provider register pipeline in Data processing.</p>
+                    <x-ui.button variant="secondary" :href="route('processing.pipelines.index', ['version' => $version->id])">Prepare this version</x-ui.button>
+                @else
+                    <p class="text-sm text-muted">This version is not currently available for built-in processing. A compatible CSV and appropriate source access are required.</p>
+                @endif
                 @if ($this->dependentRuns->isEmpty() && $this->builtInRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
                 @else
                     <p class="text-sm text-muted">These runs used this exact version. Corrections do not alter their outputs or start new runs.</p>

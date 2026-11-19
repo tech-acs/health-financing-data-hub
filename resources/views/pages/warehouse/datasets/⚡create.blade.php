@@ -99,6 +99,7 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data lake', 'url' => route('warehouse.datasets.index')], ['label' => 'Collect source']]" />
     <x-layout.page-header eyebrow="Data lake" :title="$this->correction ? 'Collect a correction' : 'Collect a source'" description="Preserve original CSV, JSON or XLSX data without preparing its contents. Access follows the source authorization." />
+    <p class="text-sm text-muted">Runtime-assembled ingestion pipelines collect source material. Built-in processing pipelines are separate and run explicitly on a collected lake version.</p>
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Collection needs attention">
             <ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>

@@ -16,10 +16,19 @@ new class extends Component
     public ?int $runId = null;
     public int $outputPage = 1;
     public ?int $admittedDatasetId = null;
+    public bool $unavailableInput = false;
 
     public function mount(?int $run = null): void
     {
         $this->runId = $run;
+        $requestedVersion = request()->integer('version');
+        if ($requestedVersion > 0) {
+            if ($this->inputs->contains('id', $requestedVersion)) {
+                $this->versionId = $requestedVersion;
+            } else {
+                $this->unavailableInput = true;
+            }
+        }
     }
 
     #[Computed]
@@ -38,6 +47,16 @@ new class extends Component
     public function selectedRun(): ?BuiltInPipelineRun
     {
         return $this->runId === null ? null : app(BuiltInPipelineService::class)->view(auth()->user(), BuiltInPipelineRun::findOrFail($this->runId));
+    }
+
+    #[Computed]
+    public function admittedDataset(): ?\App\Models\ExchangeDataset
+    {
+        if ($this->selectedRun === null || ! auth()->user()->can('view:exchange-datasets')) {
+            return null;
+        }
+
+        return app(ExchangeDatasetService::class)->catalogue(auth()->user())->firstWhere('built_in_pipeline_run_id', $this->selectedRun->id);
     }
 
     public function execute(BuiltInPipelineService $service): void
@@ -63,6 +82,7 @@ new class extends Component
             throw \Illuminate\Validation\ValidationException::withMessages(['admission' => 'Select a run before submitting an output.']);
         }
         $this->admittedDatasetId = $exchange->admitBuiltIn(auth()->user(), $run)->id;
+        unset($this->admittedDataset);
     }
 };
 ?>
@@ -70,6 +90,10 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data processing'], ['label' => 'Built-in pipelines']]" />
     <x-layout.page-header eyebrow="Data processing" title="Built-in pipelines" description="Explicitly prepare a pinned Data lake version. Collection never starts processing automatically." />
+    <p class="text-sm text-muted">Data lake uses runtime-assembled ingestion pipelines to collect and preserve sources. Data processing uses built-in pipelines to prepare selected lake versions for warehouse admission.</p>
+    @if ($unavailableInput)
+        <x-ui.alert variant="warning" title="Lake version unavailable">This version is not an available input. It may be incompatible or your source access may have changed. Select an available CSV version or ask a source manager for access.</x-ui.alert>
+    @endif
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Run needs attention">
             <ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
@@ -111,8 +135,10 @@ new class extends Component
     @if ($this->selectedRun)
         @php($run = $this->selectedRun)
         <x-ui.panel :title="'Run #'.$run->id" :description="'Status: '.$run->status">
-            @if ($admittedDatasetId)
-                <x-ui.alert variant="success" title="Admitted to the Data warehouse">The output passed its dataset checks. <a class="underline" href="{{ route('exchange.datasets.show', $admittedDatasetId) }}">Inspect the dataset</a>.</x-ui.alert>
+            @if ($admittedDatasetId && $this->admittedDataset)
+                <x-ui.alert variant="success" title="Admitted to the Data warehouse">The output passed its dataset checks. <a class="underline" href="{{ route('exchange.datasets.show', $this->admittedDataset) }}">Inspect the dataset</a>.</x-ui.alert>
+            @elseif ($this->admittedDataset)
+                <x-ui.button variant="secondary" :href="route('exchange.datasets.show', $this->admittedDataset)">Inspect admitted dataset in the Data warehouse</x-ui.button>
             @endif
             <dl class="space-y-1 text-sm text-muted">
                 <div><dt class="inline font-semibold text-foreground">Pipeline:</dt> <dd class="inline">{{ $run->pipeline }} v{{ $run->pipeline_version }}</dd></div>

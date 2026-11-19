@@ -19,6 +19,45 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
+test('a collected version links to its eligible built-in processing input and warehouse result', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $this->actingAs($user);
+
+    $this->get(route('warehouse.datasets.show', $version))
+        ->assertSee('Prepare this version')
+        ->assertSee(route('processing.pipelines.index', ['version' => $version->id]));
+    $this->get(route('processing.pipelines.index', ['version' => $version->id]))
+        ->assertSuccessful()->assertSee('runtime-assembled')->assertSee('built-in');
+    Livewire::withQueryParams(['version' => $version->id])
+        ->test('pages::processing.pipelines.index')
+        ->assertSet('versionId', $version->id)
+        ->set('idColumn', 'id')->set('nameColumn', 'name')
+        ->call('execute')->assertSee('Clinic')
+        ->call('admit')->assertHasNoErrors()->assertSee('Inspect the dataset');
+    $run = BuiltInPipelineRun::query()->sole();
+    $dataset = ExchangeDataset::query()->sole();
+    $this->get(route('processing.pipelines.runs.show', $run))
+        ->assertSee(route('exchange.datasets.show', $dataset));
+});
+
+test('unavailable lake inputs are not preselected or disclosed by processing links', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $version = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Private providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $this->actingAs($other);
+
+    Livewire::withQueryParams(['version' => $version->id])
+        ->test('pages::processing.pipelines.index')
+        ->assertSet('versionId', null)->assertSee('Lake version unavailable')->assertDontSee('Private providers');
+    $this->get(route('warehouse.datasets.show', $version))->assertForbidden();
+});
+
 test('a user admits and discovers a prepared provider register without an accounting round', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     Storage::fake('local');

@@ -29,6 +29,7 @@ test('a collected version links to its eligible built-in processing input and wa
 
     $this->get(route('warehouse.datasets.show', $version))
         ->assertSee('Prepare this version')
+        ->assertSeeHtml('<span class="min-w-0 break-all">SHA-256:')
         ->assertSee(route('processing.pipelines.index', ['version' => $version->id]));
     $this->get(route('processing.pipelines.index', ['version' => $version->id]))
         ->assertSuccessful()->assertSee('runtime-assembled')->assertSee('built-in');

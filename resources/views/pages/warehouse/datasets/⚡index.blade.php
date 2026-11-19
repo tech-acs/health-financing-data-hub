@@ -125,7 +125,7 @@ new class extends Component
             <div class="flex flex-wrap items-center gap-3 text-sm text-muted">
                 <x-ui.badge :variant="$version->status === 'READY' ? 'success' : 'warning'">{{ str($version->status)->lower()->headline() }}</x-ui.badge>
                 <span>{{ $version->edition->series->dataSource->name }} · {{ $version->format }}</span>
-                <span>SHA-256: {{ $version->checksum }}</span>
+                <span class="min-w-0 break-all">SHA-256: {{ $version->checksum }}</span>
                 <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)">Download original</x-ui.button>
                 @if ($this->warehouse->canCollectCorrection(auth()->user(), $version))
                     <x-ui.button variant="secondary" :href="route('warehouse.datasets.create', ['corrects' => $version->id])">Collect a correction</x-ui.button>

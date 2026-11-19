@@ -2,11 +2,14 @@
 
 use App\Models\BuiltInPipelineRun;
 use App\Models\ExchangeDataset;
+use App\Models\ProcessingRun;
+use App\Models\ProcessingWorkflow;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\BuiltInPipelineService;
+use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -141,6 +144,34 @@ test('admission is idempotent and private source access is enforced', function (
     $this->get(route('exchange.datasets.export', $dataset))->assertForbidden();
     $this->get(route('processing.pipelines.runs.show', $run->id))->assertForbidden();
     expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($other, $run))->toThrow(HttpException::class);
+});
+
+test('historical warehouse input runs remain inspectable only while source access is permitted', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $owner = User::factory()->create();
+    $owner->assignRole('exchange-analyst');
+    $other = User::factory()->create();
+    $other->assignRole('exchange-analyst');
+    $lakeVersion = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Private providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $builtInRun = app(BuiltInPipelineService::class)->execute($owner, 'provider-register', $lakeVersion->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($owner, $builtInRun);
+    $workflow = ProcessingWorkflow::create([
+        'country_code' => $owner->country_code, 'created_by_user_id' => $owner->id, 'name' => 'Historical workflow', 'version' => 1,
+        'inputs' => [['name' => 'providers', 'source' => 'exchange', 'default_version_id' => $dataset->id]],
+        'steps' => [], 'outputs' => [], 'exchange' => [],
+    ]);
+    $run = ProcessingRun::create([
+        'processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $owner->id, 'country_code' => $owner->country_code,
+        'status' => 'SUCCEEDED', 'configuration' => ['name' => $workflow->name, 'version' => 1, 'steps' => [], 'outputs' => []],
+        'inputs' => ['providers' => ['source' => 'exchange', 'version_id' => $dataset->id, 'checksum' => 'historical']],
+        'parameters' => [], 'processor_versions' => [], 'results' => ['providers' => $dataset->records], 'findings' => [],
+    ]);
+
+    $this->actingAs($owner)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Clinic');
+    $this->actingAs($other)->get(route('processing.runs.show', $run))->assertForbidden();
+    expect(fn () => app(ProcessingWorkflowService::class)->execute($owner, $workflow, []))
+        ->toThrow(ValidationException::class, 'Data lake');
 });
 
 test('grant backed admission requires reuse and respects later revocation', function () {

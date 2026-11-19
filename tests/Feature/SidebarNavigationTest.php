@@ -46,5 +46,5 @@ test('data foundation pages use the canonical layer names', function () {
         ->assertSuccessful()->assertSee('Data warehouse')->assertSee('Dataset catalogue');
 
     $this->actingAs($administrator)->get(route('processing.workflows.index'))
-        ->assertSuccessful()->assertSee('pinned data lake and data warehouse versions');
+        ->assertSuccessful()->assertSee('grant-backed data lake versions');
 });

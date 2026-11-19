@@ -2,6 +2,7 @@
 
 use App\Models\Geography;
 use App\Models\ProcessingRun;
+use App\Models\ProcessingWorkflow;
 use App\Models\Role;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
@@ -75,6 +76,44 @@ test('unimplemented external processing cannot be configured as a supported work
 
     expect($processing->workflows($manager))->toBeEmpty()
         ->and(ProcessingRun::count())->toBe(0);
+});
+
+test('processing workflow configuration rejects admitted warehouse inputs', function () {
+    $manager = User::factory()->administrator()->create();
+
+    expect(fn () => app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Reprocess warehouse dataset',
+        'inputs' => [['name' => 'source', 'source' => 'exchange']],
+        'steps' => [['type' => 'aggregate', 'input' => 'source', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
+        'outputs' => ['totals'],
+    ]))->toThrow(ValidationException::class);
+});
+
+test('the workflow screen only offers lake dataset inputs', function () {
+    $manager = User::factory()->administrator()->create();
+
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->assertSee('Data lake')
+        ->assertSee('grant-backed')
+        ->assertSee('Built-in pipelines')
+        ->assertDontSee('value="exchange"', false);
+});
+
+test('existing workflows cannot execute admitted warehouse inputs', function () {
+    $user = User::factory()->create();
+    $workflow = ProcessingWorkflow::create([
+        'country_code' => $user->country_code,
+        'created_by_user_id' => $user->id,
+        'name' => 'Existing warehouse workflow',
+        'version' => 1,
+        'inputs' => [['name' => 'source', 'source' => 'exchange']],
+        'steps' => [['type' => 'aggregate', 'input' => 'source', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
+        'outputs' => ['totals'],
+        'exchange' => [],
+    ]);
+
+    expect(fn () => app(ProcessingWorkflowService::class)->execute($user, $workflow, []))
+        ->toThrow(ValidationException::class, 'Data lake');
 });
 
 test('multiple exact inputs are pinned, failed runs retain findings and revoked access prevents inspection', function () {

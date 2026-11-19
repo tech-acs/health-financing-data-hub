@@ -82,7 +82,7 @@ test('a correction flags versioned downstream results without starting a run or 
         ->and($exchange->current($user, $old)->id)->toBe($new->id);
     $exchange->selectCurrent($manager, $approved);
     expect($exchange->current($user, $old)->id)->toBe($approved->id);
-    $joinDefinition = ['name' => 'Compare budgets', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $old->id], ['name' => 'reference', 'source' => 'exchange', 'default_version_id' => $old->id]],
+    $joinDefinition = ['name' => 'Compare budgets', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id], ['name' => 'reference', 'default_version_id' => $first->id]],
         'steps' => [['type' => 'join', 'input' => 'budget', 'with' => 'reference', 'left_field' => 'department', 'right_field' => 'department', 'key_meaning' => 'Department', 'select' => [['field' => 'amount', 'as' => 'reference_amount']], 'output' => 'joined']], 'outputs' => ['joined'],
         'exchange' => ['joined' => ['dataset_key' => 'budget-comparison', 'name' => 'Budget comparison', 'coverage' => 'March 2024', 'requires_review' => false,
             'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB'], ['name' => 'reference_amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'USD']]]]];
@@ -158,7 +158,7 @@ test('impact ignores versions already consumed alongside an earlier edition vers
     $upstreamNew = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $second->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
     $processing->execute($user, $upstreamNew, []);
     $newExchange = $exchange->catalogue($user)->first();
-    $downstream = $processing->configure($manager, ['name' => 'Combined Exchange versions', 'inputs' => [['name' => 'old', 'source' => 'exchange', 'default_version_id' => $oldExchange->id], ['name' => 'new', 'source' => 'exchange', 'default_version_id' => $newExchange->id]],
+    $downstream = $processing->configure($manager, ['name' => 'Combined source versions', 'inputs' => [['name' => 'old', 'default_version_id' => $first->id], ['name' => 'new', 'default_version_id' => $second->id]],
         'steps' => $steps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-combined')]);
     expect($processing->execute($user, $downstream, [])->status)->toBe('SUCCEEDED');
     $exchangeResult = $exchange->catalogue($user)->first();
@@ -168,7 +168,8 @@ test('impact ignores versions already consumed alongside an earlier edition vers
     $upstreamThird = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $third->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
     $processing->execute($user, $upstreamThird, []);
     $thirdExchange = $exchange->catalogue($user)->first();
-    expect($exchange->impact($user, $exchangeResult)['newer_versions'])->toContain(['source' => 'exchange', 'version_id' => $thirdExchange->id]);
+    expect($thirdExchange->version_number)->toBe(3)
+        ->and($exchange->impact($user, $exchangeResult)['newer_versions'])->toContain(['source' => 'warehouse', 'version_id' => $third->id]);
 });
 
 test('renamed columns block a rerun until a manager versions the mapping and contract', function () {
@@ -436,7 +437,7 @@ test('each correction checks type drift against the latest preceding ready versi
     expect($processing->execute($user, $verified, [])->status)->toBe('SUCCEEDED');
 });
 
-test('an Exchange input requirement explicitly declaring no currency rejects a currency-bearing version', function () {
+test('a lake input requirement explicitly declaring no currency rejects a currency-bearing version', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
@@ -453,15 +454,14 @@ test('an Exchange input requirement explicitly declaring no currency rejects a c
         'exchange' => ['mapped' => ['dataset_key' => 'usd-budget', 'name' => 'USD budget', 'coverage' => 'March', 'requires_review' => false,
             'fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'currency' => 'USD']]]]]);
     expect($processing->execute($user, $upstream, [])->status)->toBe('SUCCEEDED');
-    $exchangeVersion = app(ExchangeDatasetService::class)->catalogue($user)->sole();
-    $downstream = $processing->configure($manager, ['name' => 'Currency-free budget', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $exchangeVersion->id,
+    $downstream = $processing->configure($manager, ['name' => 'Currency-free budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id,
         'required_fields' => [['name' => 'amount', 'type' => 'decimal', 'currency' => null]]]],
         'steps' => [['type' => 'map', 'input' => 'budget', 'mapping_id' => $mapping->id, 'output' => 'mapped']], 'outputs' => ['mapped']]);
     expect($processing->resolveInputs($user, $downstream)['budget']['status'])->toBe('incompatible')
         ->and($processing->resolveInputs($user, $downstream)['budget']['message'])->toContain('currency');
 });
 
-test('version dependencies can trace outputs through further Exchange processing', function () {
+test('version dependencies trace independently prepared outputs back to lake versions', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
@@ -476,7 +476,7 @@ test('version dependencies can trace outputs through further Exchange processing
     $prepare = $processing->configure($manager, ['name' => 'Prepare budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget')]);
     $processing->execute($user, $prepare, []);
     $upstream = app(ExchangeDatasetService::class)->catalogue($user)->sole();
-    $followup = $processing->configure($manager, ['name' => 'Further totals', 'inputs' => [['name' => 'budget', 'source' => 'exchange', 'default_version_id' => $upstream->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget-further')]);
+    $followup = $processing->configure($manager, ['name' => 'Further totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget-further')]);
     $processing->execute($user, $followup, []);
     $downstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
     $corrected = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Disbursed budget', 'unit' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,12"));
@@ -490,15 +490,15 @@ test('version dependencies can trace outputs through further Exchange processing
     expect($newRun->findings)->toBe([]);
     expect($newRun->status)->toBe('SUCCEEDED');
     $newUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
-    expect($processing->resolveInputs($user, $followup, ['budget' => $newUpstream->id])['budget']['message'])->toContain('meaning')
+    expect($processing->resolveInputs($user, $followup, ['budget' => $corrected->id])['budget']['message'])->toContain('meaning')
         ->and($downstream->records[0]['data']['amount'])->toBe('10');
-    $unbound = $processing->configure($manager, ['name' => 'Unbound downstream', 'inputs' => [['name' => 'budget', 'source' => 'exchange']], 'steps' => [$step], 'outputs' => ['totals']]);
-    expect($processing->resolveInputs($user, $unbound, ['budget' => $newUpstream->id])['budget']['message'])->toContain('meaning');
+    $unbound = $processing->configure($manager, ['name' => 'Unbound downstream', 'inputs' => [['name' => 'budget']], 'steps' => [$step], 'outputs' => ['totals']]);
+    expect($processing->resolveInputs($user, $unbound, ['budget' => $corrected->id])['budget']['message'])->toContain('meaning');
     $processing->execute($user, $reconfigured, []);
     $thirdUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
     expect($thirdUpstream->version_number)->toBe(3)
-        ->and($processing->resolveInputs($user, $unbound, ['budget' => $thirdUpstream->id])['budget']['status'])->toBe('incompatible');
-    expect(fn () => $processing->execute($user, $followup, ['budget' => $newUpstream->id]))->toThrow(ValidationException::class);
+        ->and($processing->resolveInputs($user, $unbound, ['budget' => $corrected->id])['budget']['status'])->toBe('incompatible');
+    expect(fn () => $processing->execute($user, $followup, ['budget' => $corrected->id]))->toThrow(ValidationException::class);
 });
 
 test('an incompatible correction remains preserved with actionable findings and cannot enter processing', function () {

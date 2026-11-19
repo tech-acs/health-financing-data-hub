@@ -2,6 +2,7 @@
 
 namespace App\Services\Exchange;
 
+use App\Models\BuiltInPipelineRun;
 use App\Models\ExchangeAdmissionPolicy;
 use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
@@ -10,6 +11,7 @@ use App\Models\ExchangeDatasetRelationship;
 use App\Models\ProcessingRun;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Processing\DatasetDependencyService;
 use App\Services\Processing\ProcessingFieldSemantics;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -24,7 +26,60 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ExchangeDatasetService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics, private readonly BuiltInPipelineService $builtInPipelines) {}
+
+    public function admitBuiltIn(User $actor, BuiltInPipelineRun $run): ExchangeDataset
+    {
+        $this->authorizeCapability($actor, 'view:exchange-datasets');
+        $run = $this->builtInPipelines->view($actor, $run);
+        if ($run->status !== 'SUCCEEDED' || $run->pipeline !== 'provider-register' || $run->pipeline_version !== '1.0.0') {
+            throw ValidationException::withMessages(['admission' => 'Only a successful supported provider register output can be submitted for admission.']);
+        }
+
+        $fields = [
+            ['name' => 'provider_id', 'type' => 'string', 'meaning' => 'Provider identifier'],
+            ['name' => 'provider_name', 'type' => 'string', 'meaning' => 'Provider name'],
+        ];
+        $this->validateRows($run->output, $fields);
+        foreach ($run->output as $index => $row) {
+            if (trim($row['data']['provider_id']) === '' || trim($row['data']['provider_name']) === '') {
+                throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' requires a provider ID and name.']);
+            }
+        }
+        $input = $run->input->load('edition.series');
+        $conditions = $input->source_authorization_grant_id === null ? [] : [$this->warehouse->exchangeConditions($actor, $input->id)];
+        $key = 'provider-register-'.$input->edition->warehouse_dataset_series_id;
+        if (ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)->where('dataset_key', $key)->where('requires_review', true)->exists()) {
+            throw ValidationException::withMessages(['admission' => 'This dataset requires a separate review, which is not available for built-in pipeline outputs.']);
+        }
+
+        return DB::transaction(function () use ($run, $input, $conditions, $fields, $key): ExchangeDataset {
+            BuiltInPipelineRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail();
+            $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+            ExchangeDatasetEdition::query()->insertOrIgnore(['country_code' => $run->country_code, 'dataset_key' => $key, 'coverage' => $input->edition->coverage, 'last_version' => 0]);
+            $edition = ExchangeDatasetEdition::query()->where('country_code', $run->country_code)->where('dataset_key', $key)->where('coverage', $input->edition->coverage)->lockForUpdate()->firstOrFail();
+            $edition->increment('last_version');
+            $dataset = ExchangeDataset::create([
+                'country_code' => $run->country_code, 'built_in_pipeline_run_id' => $run->id, 'exchange_dataset_edition_id' => $edition->id,
+                'output_name' => 'provider-register', 'version_number' => $edition->last_version, 'records' => $run->output,
+                'metadata' => [
+                    'dataset_key' => $key, 'name' => $input->edition->series->name, 'coverage' => $input->edition->coverage, 'fields' => $fields,
+                    'quality' => ['status' => 'PASSED', 'findings' => $run->findings],
+                    'provenance' => ['run_id' => $run->id, 'workflow' => $run->pipeline, 'workflow_version' => $run->pipeline_version,
+                        'configuration' => $run->configuration, 'configuration_version' => $run->configuration_version,
+                        'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
+                    'access_conditions' => $conditions, 'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id : null,
+                    'availability' => 'EXCHANGE_ONLY',
+                ],
+            ]);
+            $this->dependencies->record($run->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
+
+            return $dataset;
+        });
+    }
 
     public function admit(User $actor, ProcessingRun $run): void
     {
@@ -178,22 +233,17 @@ class ExchangeDatasetService
         $warehouseVersions = WarehouseDatasetVersion::query()->whereIn('id', $ancestors->get('warehouse', collect())->pluck('id'))->get();
         $warehouseEditions = $warehouseVersions->groupBy('warehouse_dataset_edition_id')->map(fn ($versions): int => $versions->max('version_number'));
         if ($warehouseEditions->isNotEmpty()) {
-            $authorizedGrants = [];
             foreach (WarehouseDatasetVersion::query()->whereIn('warehouse_dataset_edition_id', $warehouseEditions->keys())
                 ->where('country_code', $actor->country_code)->lazyByIdDesc(200) as $candidate) {
                 if ($candidate->version_number <= $warehouseEditions->get($candidate->warehouse_dataset_edition_id)) {
                     continue;
                 }
-                $grantId = $candidate->source_authorization_grant_id;
-                if (! array_key_exists($grantId, $authorizedGrants)) {
-                    try {
-                        $this->warehouse->view($actor, $candidate);
-                        $authorizedGrants[$grantId] = true;
-                    } catch (AuthorizationException|HttpException) {
-                        $authorizedGrants[$grantId] = false;
+                try {
+                    $this->warehouse->view($actor, $candidate);
+                    if ($candidate->getAttribute('audit_redacted') === true) {
+                        continue;
                     }
-                }
-                if (! $authorizedGrants[$grantId]) {
+                } catch (AuthorizationException|HttpException) {
                     continue;
                 }
                 $newer['warehouse:'.$candidate->id] = ['source' => 'warehouse', 'version_id' => $candidate->id];
@@ -213,7 +263,7 @@ class ExchangeDatasetService
                 if (count($newer) >= 25) {
                     break;
                 }
-                $key = hash('sha256', json_encode($candidate->metadata['access_conditions'] ?? [], JSON_THROW_ON_ERROR));
+                $key = hash('sha256', json_encode([$candidate->metadata['access_conditions'] ?? [], $candidate->metadata['private_owner_id'] ?? null], JSON_THROW_ON_ERROR));
                 $conditionAccess[$key] ??= $this->canAccess($actor, $candidate);
                 if ($candidate->version_number > $exchangeEditions->get($candidate->exchange_dataset_edition_id) && $conditionAccess[$key]) {
                     $newer['exchange:'.$candidate->id] = ['source' => 'exchange', 'version_id' => $candidate->id];
@@ -309,15 +359,18 @@ class ExchangeDatasetService
     }
 
     /** @return array<int, array<string, mixed>> */
-    public function preview(User $actor, ExchangeDataset $dataset): array
+    public function preview(User $actor, ExchangeDataset $dataset, int $page = 1): array
     {
-        return array_slice($this->detail($actor, $dataset)->records, 0, 25);
+        return array_slice($this->detail($actor, $dataset)->records, (max(1, $page) - 1) * 25, 25);
     }
 
     public function processingInput(User $actor, int $id): ExchangeDataset
     {
         $dataset = ExchangeDataset::query()->findOrFail($id);
         $this->detail($actor, $dataset);
+        if ($dataset->built_in_pipeline_run_id !== null) {
+            throw ValidationException::withMessages(['inputs' => 'Prepared warehouse datasets cannot be used as processing inputs. Select a Data lake version instead.']);
+        }
         foreach ($dataset->metadata['access_conditions'] as $condition) {
             $this->warehouse->authorizeExchangeAccess($actor, $condition);
             $this->warehouse->authorizeExchangeTransformation($actor, $condition);
@@ -507,6 +560,10 @@ class ExchangeDatasetService
     private function canAccess(User $actor, ExchangeDataset $dataset, bool $export = false): bool
     {
         if ($dataset->country_code !== $actor->country_code) {
+            return false;
+        }
+
+        if (isset($dataset->metadata['private_owner_id']) && $dataset->metadata['private_owner_id'] !== $actor->id) {
             return false;
         }
 

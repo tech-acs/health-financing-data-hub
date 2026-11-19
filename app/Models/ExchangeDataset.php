@@ -15,7 +15,7 @@ class ExchangeDataset extends Model
 
     protected $attributes = ['is_current' => false];
 
-    protected $fillable = ['country_code', 'processing_run_id', 'exchange_dataset_edition_id', 'output_name', 'metadata', 'records', 'version_number', 'is_current'];
+    protected $fillable = ['country_code', 'processing_run_id', 'built_in_pipeline_run_id', 'exchange_dataset_edition_id', 'output_name', 'metadata', 'records', 'version_number', 'is_current'];
 
     protected function casts(): array
     {

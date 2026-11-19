@@ -1,16 +1,165 @@
 <?php
 
 use App\Models\BuiltInPipelineRun;
+use App\Models\ExchangeDataset;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Database\Seeders\ApplicationRolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+
+test('a user admits and discovers a prepared provider register without an accounting round', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create(['country_code' => config('health_financing.instance.country_code')]);
+    $user->assignRole('exchange-analyst');
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n001,Clinic A\n"));
+    $run = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+
+    $this->actingAs($user);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])
+        ->call('admit')
+        ->assertHasNoErrors()
+        ->assertSee('Admitted to the Data warehouse');
+
+    $this->get(route('exchange.datasets.index'))->assertSuccessful()->assertSee('Providers');
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->firstOrFail();
+    $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()
+        ->assertSee('Clinic A')->assertSee('provider_id')->assertSee($version->checksum)
+        ->assertSee('not publicly published')->assertSee('fitness');
+});
+
+test('failed and malformed outputs cannot be admitted', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $failed = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $version->id, ['id_column' => 'missing', 'name_column' => 'name']);
+    $malformed = BuiltInPipelineRun::create([
+        'country_code' => $user->country_code, 'executed_by_user_id' => $user->id, 'warehouse_dataset_version_id' => $version->id,
+        'pipeline' => 'provider-register', 'pipeline_version' => '1.0.0', 'configuration_version' => str_repeat('a', 64),
+        'input_checksum' => $version->checksum, 'status' => 'SUCCEEDED', 'configuration' => ['id_column' => 'id', 'name_column' => 'name'], 'output' => [['data' => ['provider_id' => '', 'provider_name' => 'Clinic'], 'lineage' => ['record' => 1]]], 'findings' => [],
+    ]);
+    $this->actingAs($user);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $failed->id])->call('admit')->assertHasErrors('admission');
+    Livewire::test('pages::processing.pipelines.index', ['run' => $malformed->id])->call('admit')->assertHasErrors('admission');
+    $this->get(route('exchange.datasets.index'))->assertDontSee('Providers');
+});
+
+test('admission is idempotent and private source access is enforced', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $owner = User::factory()->create();
+    $owner->assignRole('exchange-analyst');
+    $other = User::factory()->create(['country_code' => $owner->country_code]);
+    $other->assignRole('exchange-analyst');
+    $version = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Private providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $run = app(BuiltInPipelineService::class)->execute($owner, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->actingAs($owner);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->call('admit')->call('admit')->assertHasNoErrors();
+    expect(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->count())->toBe(1);
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->firstOrFail();
+    expect(fn () => app(ExchangeDatasetService::class)->processingInput($owner, $dataset->id))->toThrow(ValidationException::class);
+    $this->actingAs($other)->get(route('exchange.datasets.index'))->assertDontSee('Private providers');
+    $this->get(route('exchange.datasets.show', $dataset))->assertForbidden();
+    $this->get(route('exchange.datasets.export', $dataset))->assertForbidden();
+    $this->get(route('processing.pipelines.runs.show', $run->id))->assertForbidden();
+    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($other, $run))->toThrow(HttpException::class);
+});
+
+test('grant backed admission requires reuse and respects later revocation', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Grant providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $run = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->actingAs($user);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->call('admit')->assertForbidden();
+    $grant->update(['operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->call('admit')->assertHasNoErrors();
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->firstOrFail();
+    $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()->assertSee('Clinic');
+    $grant->update(['status' => 'REVOKED']);
+    $this->get(route('exchange.datasets.index'))->assertDontSee('Grant providers');
+    $this->get(route('exchange.datasets.show', $dataset))->assertForbidden();
+});
+
+test('admitted corrections retain their prior contents and pinned provenance', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $lake = app(WarehouseCollectionService::class);
+    $pipeline = app(BuiltInPipelineService::class);
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach($user);
+    $attributes = ['grant_id' => $grant->id, 'series_name' => 'Providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'id', 'meaning' => 'Identifier'], ['name' => 'name', 'meaning' => 'Name']]];
+    $first = $lake->collect($user, $attributes, UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old clinic\n"));
+    $firstRun = $pipeline->execute($user, 'provider-register', $first->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->actingAs($user);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $firstRun->id])->call('admit')->assertHasNoErrors();
+    $firstDataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $firstRun->id)->firstOrFail();
+
+    $second = $lake->collect($user, $attributes, UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New clinic\n"));
+    $secondRun = $pipeline->execute($user, 'provider-register', $second->id, ['id_column' => 'id', 'name_column' => 'name']);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $secondRun->id])->call('admit')->assertHasNoErrors();
+    $secondDataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $secondRun->id)->firstOrFail();
+
+    $this->get(route('exchange.datasets.show', $firstDataset))->assertSuccessful()->assertSee('Old clinic')->assertDontSee('New clinic')->assertSee($first->checksum)->assertSee('Prepared 1 provider records.');
+    $this->get(route('exchange.datasets.show', $secondDataset))->assertSuccessful()->assertSee('New clinic')->assertSee($second->checksum);
+    expect($secondDataset->version_number)->toBe($firstDataset->version_number + 1);
+});
+
+test('catalogue permission is required and all admitted rows can be browsed without export permission', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $csv = "id,name\n".implode("\n", array_map(fn (int $number): string => "$number,Clinic $number", range(1, 26)))."\n";
+    $version = app(WarehouseCollectionService::class)->collectOriginal($user, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', $csv));
+    $run = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->actingAs($user);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->assertSee('requires dataset catalogue permission')->call('admit')->assertForbidden();
+    $this->get(route('exchange.datasets.index'))->assertForbidden();
+
+    $user->assignRole('exchange-analyst');
+    $user->roles->firstWhere('name', 'exchange-analyst')->revokePermissionTo('export:exchange-datasets');
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->call('admit')->assertHasNoErrors();
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->firstOrFail();
+    Livewire::test('pages::exchange.datasets.index', ['dataset' => $dataset->id])
+        ->assertSee('Clinic 1')->assertDontSee('Clinic 26')->assertSee('Export is not permitted')
+        ->call('changePreviewPage', 2)->assertSee('Clinic 26');
+    $this->get(route('exchange.datasets.export', $dataset))->assertForbidden();
+});
+
+test('updated input notices do not expose another collectors private versions', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $owner = User::factory()->create();
+    $owner->assignRole('exchange-analyst');
+    $other = User::factory()->create();
+    $first = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $run = app(BuiltInPipelineService::class)->execute($owner, 'provider-register', $first->id, ['id_column' => 'id', 'name_column' => 'name']);
+    $this->actingAs($owner);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $run->id])->call('admit')->assertHasNoErrors();
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->firstOrFail();
+    $attributes = $first->only(['country_code', 'status', 'format', 'original_filename', 'file_path', 'checksum', 'preview', 'findings', 'pipeline_manifest']);
+    $private = $first->edition->versions()->create([...$attributes, 'collected_by_user_id' => $other->id, 'version_number' => 2]);
+    $accessible = $first->edition->versions()->create([...$attributes, 'collected_by_user_id' => $owner->id, 'version_number' => 3]);
+
+    $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()
+        ->assertSee('Warehouse #'.$accessible->id)->assertDontSee('Warehouse #'.$private->id);
+});
 
 test('a user explicitly prepares a pinned provider register and inspects the run', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);

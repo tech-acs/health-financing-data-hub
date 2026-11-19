@@ -102,7 +102,16 @@ new class extends Component
     #[Computed]
     public function preview(): array
     {
-        return $this->selected ? $this->exchange->preview(auth()->user(), $this->selected) : [];
+        return $this->selected ? $this->exchange->preview(auth()->user(), $this->selected, $this->previewPage) : [];
+    }
+
+    public int $previewPage = 1;
+
+    public function changePreviewPage(int $page): void
+    {
+        $pages = max(1, (int) ceil(count($this->selected?->records ?? []) / 25));
+        $this->previewPage = max(1, min($page, $pages));
+        unset($this->preview);
     }
 
     #[Computed]
@@ -140,7 +149,8 @@ new class extends Component
         @php($metadata = $dataset->metadata)
         <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Edition version '.($dataset->version_number ?? '#'.$dataset->id).' · ID #'.$dataset->id">
             @if ($selectionMessage)<x-ui.alert variant="success" title="Current selection">{{ $selectionMessage }}</x-ui.alert>@endif
-            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · Not publicly published</span></div>
+            <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · not publicly published</span></div>
+            <p class="mt-3 text-sm text-muted">Admission does not establish fitness for a particular application.</p>
             @if ($this->impact['updated_inputs'])
                 <x-ui.alert variant="warning" title="Updated inputs">Newer source versions are available (up to 25 shown): @foreach ($this->impact['newer_versions'] as $input){{ str($input['source'])->headline() }} #{{ $input['version_id'] }}@if (! $loop->last), @endif @endforeach. This result has not changed. Choose compatible inputs and explicitly rerun its workflow; admission and current selection remain separate.</x-ui.alert>
             @else
@@ -150,13 +160,15 @@ new class extends Component
             @if (auth()->user()->can('manage:ingestion-pipelines') && ! $dataset->is_current)
                 <div class="mt-3"><x-ui.button type="button" wire:click="chooseCurrent" wire:loading.attr="disabled" wire:target="chooseCurrent">Select as current</x-ui.button></div>
             @endif
-            <div class="mt-4 flex flex-wrap gap-3"><x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Back to catalogue</x-ui.button>@if ($this->canExport)<x-ui.button :href="route('exchange.datasets.export', $dataset)">Export CSV</x-ui.button>@else <p class="self-center text-sm text-muted">Export is not permitted by the current source grant.</p>@endif</div>
+            <div class="mt-4 flex flex-wrap gap-3"><x-ui.button variant="secondary" :href="route('exchange.datasets.index')">Back to catalogue</x-ui.button>@if ($this->canExport)<x-ui.button :href="route('exchange.datasets.export', $dataset)">Export CSV</x-ui.button>@else <p class="self-center text-sm text-muted">Export is not permitted by your permissions or current source-use conditions.</p>@endif</div>
             <section class="mt-6" aria-label="Dataset fields"><h2 class="text-sm font-semibold text-foreground">Schema and meaning</h2><dl class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">@foreach ($metadata['fields'] as $field)
                 <div class="rounded border border-border bg-surface-muted p-3"><dt class="font-semibold text-foreground">{{ $field['name'] }} <span class="font-normal text-muted">({{ $field['type'] }})</span></dt><dd class="mt-1 text-sm text-muted">{{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · Unit: {{ $field['unit'] }} @endif</dd></div>
             @endforeach</dl></section>
             <section class="mt-6" aria-label="Provenance and use conditions"><h2 class="text-sm font-semibold text-foreground">Provenance and access</h2><p class="mt-2 text-sm text-muted">Processing run #{{ $metadata['provenance']['run_id'] }} · {{ $metadata['provenance']['workflow'] }} v{{ $metadata['provenance']['workflow_version'] }}</p>
                 @foreach ($metadata['access_conditions'] as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
                 @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: {{ str($input['source'] ?? 'warehouse')->headline() }} version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
+                @if (isset($metadata['provenance']['configuration_version']))<p class="mt-2 break-all text-xs text-muted">Configuration version: {{ $metadata['provenance']['configuration_version'] }} · Mapping: {{ json_encode($metadata['provenance']['configuration']) }}</p>@endif
+                @forelse ($metadata['quality']['findings'] ?? [] as $finding)<p class="mt-2 text-sm text-muted">{{ $finding }}</p>@empty <p class="mt-2 text-sm text-muted">No additional findings recorded.</p>@endforelse
             </section>
         </x-ui.panel>
         <x-ui.panel title="Version-specific field relationships" description="Optional documentation of linked fields. A relationship never runs a join; configure and explicitly execute a processing workflow to combine data.">
@@ -174,11 +186,16 @@ new class extends Component
                 </form>
             @endif
         </x-ui.panel>
-        <x-ui.panel title="Preview" description="First 25 rows; download the CSV for the complete admitted dataset.">
+        <x-ui.panel title="Contents" description="Browse the admitted records, 25 rows per page.">
             <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>
             @foreach ($this->preview as $row)
                 <dl class="mb-3 grid gap-3 rounded border border-border p-3 sm:grid-cols-2 lg:grid-cols-3" wire:key="exchange-row-{{ $dataset->id }}-{{ $loop->index }}">@foreach ($metadata['fields'] as $field)<div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field['name'] }}</dt><dd class="break-words text-sm text-foreground">{{ $row['data'][$field['name']] }}</dd></div>@endforeach<div class="min-w-0 sm:col-span-2 lg:col-span-3"><dt class="text-xs font-semibold text-muted">Source row lineage</dt><dd class="break-all text-xs text-foreground">{{ json_encode($row['lineage']) }}</dd></div></dl>
             @endforeach
+            <div class="mt-4 flex flex-wrap items-center gap-3">
+                <x-ui.button type="button" variant="secondary" wire:click="changePreviewPage({{ $previewPage - 1 }})" :disabled="$previewPage <= 1">Previous</x-ui.button>
+                <span class="text-sm text-muted">Page {{ $previewPage }} of {{ max(1, (int) ceil(count($dataset->records) / 25)) }}</span>
+                <x-ui.button type="button" variant="secondary" wire:click="changePreviewPage({{ $previewPage + 1 }})" :disabled="$previewPage >= ceil(count($dataset->records) / 25)">Next</x-ui.button>
+            </div>
         </x-ui.panel>
     @else
         <x-ui.panel title="Admitted datasets" description="Only datasets allowed by your current permissions and source-use grants appear here.">

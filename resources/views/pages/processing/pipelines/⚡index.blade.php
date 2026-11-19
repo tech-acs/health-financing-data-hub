@@ -3,6 +3,7 @@
 use App\Models\BuiltInPipelineRun;
 use App\Models\SourceSubmission;
 use App\Services\Processing\BuiltInPipelineService;
+use App\Services\Exchange\ExchangeDatasetService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -14,6 +15,7 @@ new class extends Component
     public string $nameColumn = 'provider_name';
     public ?int $runId = null;
     public int $outputPage = 1;
+    public ?int $admittedDatasetId = null;
 
     public function mount(?int $run = null): void
     {
@@ -41,6 +43,7 @@ new class extends Component
     public function execute(BuiltInPipelineService $service): void
     {
         $this->validate(['versionId' => ['required', 'integer']]);
+        $this->admittedDatasetId = null;
         $run = $service->execute(auth()->user(), $this->pipeline, $this->versionId, ['id_column' => $this->idColumn, 'name_column' => $this->nameColumn]);
         $this->runId = $run->id;
         $this->outputPage = 1;
@@ -51,6 +54,15 @@ new class extends Component
     {
         $total = count($this->selectedRun?->output ?? []);
         $this->outputPage = max(1, min($page, (int) max(1, ceil($total / 100))));
+    }
+
+    public function admit(ExchangeDatasetService $exchange): void
+    {
+        $run = $this->selectedRun;
+        if ($run === null) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['admission' => 'Select a run before submitting an output.']);
+        }
+        $this->admittedDatasetId = $exchange->admitBuiltIn(auth()->user(), $run)->id;
     }
 };
 ?>
@@ -99,6 +111,9 @@ new class extends Component
     @if ($this->selectedRun)
         @php($run = $this->selectedRun)
         <x-ui.panel :title="'Run #'.$run->id" :description="'Status: '.$run->status">
+            @if ($admittedDatasetId)
+                <x-ui.alert variant="success" title="Admitted to the Data warehouse">The output passed its dataset checks. <a class="underline" href="{{ route('exchange.datasets.show', $admittedDatasetId) }}">Inspect the dataset</a>.</x-ui.alert>
+            @endif
             <dl class="space-y-1 text-sm text-muted">
                 <div><dt class="inline font-semibold text-foreground">Pipeline:</dt> <dd class="inline">{{ $run->pipeline }} v{{ $run->pipeline_version }}</dd></div>
                 <div><dt class="inline font-semibold text-foreground">Input:</dt> <dd class="inline">Lake version #{{ $run->warehouse_dataset_version_id }} — SHA-256 {{ $run->input_checksum }}</dd></div>
@@ -107,6 +122,12 @@ new class extends Component
             </dl>
             <h3 class="mt-4 font-semibold text-foreground">Findings</h3>
             <ul class="list-disc pl-5 text-sm text-muted">@foreach ($run->findings as $finding)<li>{{ $finding }}</li>@endforeach</ul>
+            @if ($run->status === 'SUCCEEDED' && auth()->user()->can('view:exchange-datasets'))
+                <div class="mt-4"><x-ui.button type="button" wire:click="admit" wire:loading.attr="disabled" wire:target="admit">Submit for warehouse admission</x-ui.button></div>
+                <p wire:loading wire:target="admit" role="status" class="text-sm text-muted">Checking the prepared output...</p>
+            @elseif ($run->status === 'SUCCEEDED')
+                <p class="mt-4 text-sm text-muted">Warehouse admission requires dataset catalogue permission. Ask an administrator for access.</p>
+            @endif
             @if ($run->output)
                 <h3 class="mt-4 font-semibold text-foreground">Prepared output</h3>
                 <x-data.table><table class="min-w-full text-left text-sm"><thead><tr><th class="px-4 py-2">Provider ID</th><th class="px-4 py-2">Provider name</th><th class="px-4 py-2">Source record</th></tr></thead><tbody>

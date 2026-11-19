@@ -6,6 +6,7 @@ use App\Models\Concerns\HasInstanceScope;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/** @property array<int, array<string, mixed>> $output */
 class BuiltInPipelineRun extends Model
 {
     use HasInstanceScope;

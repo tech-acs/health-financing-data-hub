@@ -495,7 +495,7 @@ class ExchangeDatasetService
                 fputcsv($stream, array_map(fn (array $field): string => (string) $row['data'][$field['name']], $dataset->metadata['fields']));
             }
             fclose($stream);
-        }, 'exchange-dataset-'.$dataset->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, 'warehouse-dataset-'.$dataset->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /** @param array<int, array<string, mixed>> $rows @param array<int, array<string, mixed>> $fields */

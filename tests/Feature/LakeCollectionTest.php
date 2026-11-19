@@ -246,6 +246,8 @@ test('a user collects and inspects original source material without a round or g
     $version = WarehouseDatasetVersion::query()->sole();
     $this->get(route('warehouse.datasets.show', $version))->assertSee('Provider register')->assertSee(hash('sha256', $contents));
     $this->get(route('warehouse.datasets.download', $version))->assertSuccessful()->assertDownload('providers.csv');
+    $this->get('/data-lake/datasets/'.$version->id)->assertSuccessful()->assertSee('Provider register');
+    $this->get('/data-lake/datasets/'.$version->id.'/download')->assertSuccessful()->assertDownload('providers.csv');
     expect(Storage::disk('local')->get($version->file_path))->toBe($contents);
 });
 
@@ -266,6 +268,8 @@ test('original collections are private to their collector', function () {
 
     $this->actingAs($other)->get(route('warehouse.datasets.show', $version))->assertForbidden();
     $this->get(route('warehouse.datasets.download', $version))->assertForbidden();
+    $this->get('/data-lake/datasets/'.$version->id)->assertForbidden();
+    $this->get('/data-lake/datasets/'.$version->id.'/download')->assertForbidden();
     $this->get(route('warehouse.datasets.index'))->assertDontSee('Private dataset');
 });
 

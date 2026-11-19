@@ -37,6 +37,8 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     expect(ob_get_clean())->toContain('Clinic,7');
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $dataset))->assertSuccessful()->assertSee('Budget by department');
     $this->actingAs($analyst)->get(route('exchange.datasets.export', $dataset))->assertSuccessful();
+    $this->get('/data-warehouse/datasets/'.$dataset->id)->assertSuccessful()->assertSee('Budget by department');
+    $this->get('/data-warehouse/datasets/'.$dataset->id.'/export')->assertSuccessful()->assertDownload('warehouse-dataset-'.$dataset->id.'.csv');
 
     $outsider = User::factory()->create();
     expect(fn () => $exchange->catalogue($outsider))->toThrow(HttpException::class);
@@ -44,6 +46,8 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     expect(fn () => $exchange->preview($outsider, $dataset))->toThrow(HttpException::class);
     $this->actingAs($outsider)->get(route('exchange.datasets.show', $dataset))->assertForbidden();
     $this->actingAs($outsider)->get(route('exchange.datasets.export', $dataset))->assertForbidden();
+    $this->get('/data-warehouse/datasets/'.$dataset->id)->assertForbidden();
+    $this->get('/data-warehouse/datasets/'.$dataset->id.'/export')->assertForbidden();
     $grant->authorizedUsers()->attach($outsider);
     $this->actingAs($outsider)->get(route('exchange.datasets.show', $dataset))->assertForbidden();
     $this->actingAs($outsider)->get(route('exchange.datasets.export', $dataset))->assertForbidden();

@@ -57,6 +57,7 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $this->actingAs($outsider)->get(route('exchange.datasets.export', $dataset))->assertForbidden();
     $this->get('/data-warehouse/datasets/'.$dataset->id)->assertForbidden();
     $this->get('/data-warehouse/datasets/'.$dataset->id.'/export')->assertForbidden();
+    $this->followingRedirects()->get('/exchange/datasets/'.$dataset->id.'/export')->assertForbidden();
     $grant->authorizedUsers()->attach($outsider);
     $this->actingAs($outsider)->get(route('exchange.datasets.show', $dataset))->assertForbidden();
     $this->actingAs($outsider)->get(route('exchange.datasets.export', $dataset))->assertForbidden();

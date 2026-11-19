@@ -38,6 +38,7 @@ use App\Services\PolicyDashboardService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
 use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/setup', [InstallationController::class, 'create'])->name('installation.create');
@@ -95,6 +96,16 @@ Route::middleware([
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
     Route::get('/data-lake/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
+
+    Route::get('/warehouse/datasets', fn () => new RedirectResponse(route('warehouse.datasets.index', request()->query())));
+    Route::get('/warehouse/datasets/create', fn () => new RedirectResponse(route('warehouse.datasets.create', request()->query())));
+    Route::get('/warehouse/datasets/{version}', fn (string $version) => new RedirectResponse(route('warehouse.datasets.show', ['version' => $version] + request()->query())));
+    Route::get('/warehouse/datasets/{version}/download', fn (string $version) => new RedirectResponse(route('warehouse.datasets.download', ['version' => $version] + request()->query())));
+    Route::get('/exchange/datasets', fn () => new RedirectResponse(route('exchange.datasets.index', request()->query())));
+    Route::get('/exchange/datasets/{dataset}', fn (string $dataset) => new RedirectResponse(route('exchange.datasets.show', ['dataset' => $dataset] + request()->query())));
+    Route::get('/exchange/datasets/{dataset}/export', fn (string $dataset) => new RedirectResponse(route('exchange.datasets.export', ['dataset' => $dataset] + request()->query())));
+    Route::get('/exchange/reviews', fn () => new RedirectResponse(route('exchange.reviews.index', request()->query())));
+    Route::get('/exchange/reviews/{review}', fn (string $review) => new RedirectResponse(route('exchange.reviews.show', ['review' => $review] + request()->query())));
 
     Route::view('/help/sha-2011-primer', 'pages.help.sha-2011-primer')
         ->name('help.sha-2011-primer');

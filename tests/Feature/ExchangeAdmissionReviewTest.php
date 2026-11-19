@@ -36,6 +36,7 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $this->get('/data-warehouse/reviews/'.$pending->id)->assertSuccessful()->assertSee('Output preview');
     $this->actingAs($analyst)->get(route('exchange.reviews.show', $pending))->assertForbidden();
     $this->get('/data-warehouse/reviews/'.$pending->id)->assertForbidden();
+    $this->followingRedirects()->get('/exchange/reviews/'.$pending->id)->assertForbidden();
     $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSuccessful()->assertSee('Pending review');
     $steward->assignRole('approver');
     expect(fn () => $exchange->review($steward, $pending))->toThrow(HttpException::class);

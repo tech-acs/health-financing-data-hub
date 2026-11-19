@@ -270,6 +270,7 @@ test('original collections are private to their collector', function () {
     $this->get(route('warehouse.datasets.download', $version))->assertForbidden();
     $this->get('/data-lake/datasets/'.$version->id)->assertForbidden();
     $this->get('/data-lake/datasets/'.$version->id.'/download')->assertForbidden();
+    $this->followingRedirects()->get('/warehouse/datasets/'.$version->id.'/download')->assertForbidden();
     $this->get(route('warehouse.datasets.index'))->assertDontSee('Private dataset');
 });
 

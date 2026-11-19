@@ -62,3 +62,24 @@ test('dataset journeys use paths matching their data layer', function () {
         ->assertSee('href="/data-lake/datasets"', false)
         ->assertSee('href="/data-warehouse/datasets"', false);
 });
+
+test('legacy dataset links redirect to the appropriate layer and retain query parameters', function (string $old, string $new) {
+    $this->actingAs(User::factory()->administrator()->create())
+        ->get($old.'?from=bookmark')
+        ->assertRedirect($new.'?from=bookmark');
+})->with([
+    ['/warehouse/datasets', '/data-lake/datasets'],
+    ['/warehouse/datasets/create', '/data-lake/datasets/create'],
+    ['/warehouse/datasets/7', '/data-lake/datasets/7'],
+    ['/warehouse/datasets/7/download', '/data-lake/datasets/7/download'],
+    ['/exchange/datasets', '/data-warehouse/datasets'],
+    ['/exchange/datasets/7', '/data-warehouse/datasets/7'],
+    ['/exchange/datasets/7/export', '/data-warehouse/datasets/7/export'],
+    ['/exchange/reviews', '/data-warehouse/reviews'],
+    ['/exchange/reviews/7', '/data-warehouse/reviews/7'],
+]);
+
+test('legacy dataset links require authentication', function () {
+    $this->get('/warehouse/datasets/7/download')->assertRedirect(route('login'));
+    $this->get('/exchange/datasets/7/export')->assertRedirect(route('login'));
+});

@@ -52,6 +52,24 @@ class BuiltInPipelineService
         return BuiltInPipelineRun::query()->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
     }
 
+    /** @return Collection<int, BuiltInPipelineRun> */
+    public function dependentRuns(User $actor, WarehouseDatasetVersion $version): Collection
+    {
+        $this->lake->view($actor, $version);
+
+        return BuiltInPipelineRun::query()->where('executed_by_user_id', $actor->id)
+            ->where('warehouse_dataset_version_id', $version->id)->latest('id')->limit(50)->get()
+            ->filter(function (BuiltInPipelineRun $run) use ($actor): bool {
+                try {
+                    $this->view($actor, $run);
+
+                    return true;
+                } catch (AuthorizationException|HttpException) {
+                    return false;
+                }
+            })->values();
+    }
+
     public function view(User $actor, BuiltInPipelineRun $run): BuiltInPipelineRun
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $run->country_code === $actor->country_code && $run->executed_by_user_id === $actor->id, 403);

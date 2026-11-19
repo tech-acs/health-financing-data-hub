@@ -4,6 +4,7 @@ use App\Models\SourceSubmission;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
 use App\Services\Processing\ProcessingWorkflowService;
+use App\Services\Processing\BuiltInPipelineService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -88,6 +89,12 @@ new class extends Component
         return $this->selectedVersion ? $this->processing->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
     }
 
+    #[Computed]
+    public function builtInRuns(): \Illuminate\Support\Collection
+    {
+        return $this->selectedVersion ? app(BuiltInPipelineService::class)->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
+    }
+
     public function render(): mixed
     {
         $this->authorize('viewAny', SourceSubmission::class);
@@ -114,6 +121,9 @@ new class extends Component
                 <span>{{ $version->edition->series->dataSource->name }} · {{ $version->format }}</span>
                 <span>SHA-256: {{ $version->checksum }}</span>
                 <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)">Download original</x-ui.button>
+                @if ($version->source_authorization_grant_id === null && $version->source_ingestion_pipeline_id === null && $version->collected_by_user_id === auth()->id())
+                    <x-ui.button variant="secondary" :href="route('warehouse.datasets.create', ['corrects' => $version->id])">Collect a correction</x-ui.button>
+                @endif
                 @if (auth()->user()->hasRole('administrator') && auth()->user()->hasPermissionTo('manage:ingestion-pipelines') && $version->status === 'READY' && $version->edition->current_version_id !== $version->id)
                     <x-ui.button type="button" wire:click="chooseCurrent({{ $version->id }})">Select as current</x-ui.button>
                 @endif
@@ -127,10 +137,11 @@ new class extends Component
             @endforeach
             <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
                 <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
-                @if ($this->dependentRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
+                @if ($this->dependentRuns->isEmpty() && $this->builtInRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
                 @else
                     <p class="text-sm text-muted">These runs used this exact version. Corrections do not alter their outputs or start new runs.</p>
                     @foreach ($this->dependentRuns as $run)<a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.runs.show', $run) }}" wire:key="warehouse-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
+                    @foreach ($this->builtInRuns as $run)<a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.pipelines.runs.show', $run) }}" wire:key="built-in-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
                 @endif
             </section>
             @if ($version->preview)

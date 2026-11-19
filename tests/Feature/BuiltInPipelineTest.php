@@ -4,6 +4,7 @@ use App\Models\BuiltInPipelineRun;
 use App\Models\ExchangeDataset;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -34,6 +35,51 @@ test('a user admits and discovers a prepared provider register without an accoun
     $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()
         ->assertSee('Clinic A')->assertSee('provider_id')->assertSee($version->checksum)
         ->assertSee('not publicly published')->assertSee('fitness');
+});
+
+test('a user collects and explicitly prepares a correction without changing earlier results', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $this->actingAs($user);
+
+    Livewire::test('pages::warehouse.datasets.create')
+        ->set('sourceName', 'Source')->set('seriesName', 'Providers')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old clinic\n"))
+        ->call('save')->assertHasNoErrors();
+    $first = WarehouseDatasetVersion::query()->sole();
+    $firstRun = app(BuiltInPipelineService::class)->execute($user, 'provider-register', $first->id, ['id_column' => 'id', 'name_column' => 'name']);
+    Livewire::test('pages::processing.pipelines.index', ['run' => $firstRun->id])->call('admit')->assertHasNoErrors();
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $firstRun->id)->firstOrFail();
+
+    $this->get(route('warehouse.datasets.show', $first))->assertSee('Collect a correction')->assertSee('Run #'.$firstRun->id);
+    $this->get(route('warehouse.datasets.create', ['corrects' => $first->id]))->assertSuccessful()->assertSee('New version of Providers');
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New clinic\n"))
+        ->call('save')->assertHasNoErrors();
+    $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
+    expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
+        ->and($second->version_number)->toBe(2)
+        ->and(Storage::disk('local')->get($first->file_path))->toBe("id,name\n1,Old clinic\n")
+        ->and(BuiltInPipelineRun::query()->count())->toBe(1)
+        ->and(ExchangeDataset::query()->count())->toBe(1);
+    $this->get(route('exchange.datasets.show', $dataset))->assertSee('Old clinic')->assertDontSee('New clinic');
+
+    Livewire::test('pages::processing.pipelines.index')->set('versionId', $second->id)
+        ->set('idColumn', 'id')->set('nameColumn', 'name')->call('execute')->assertHasNoErrors()->assertSee('New clinic');
+    $this->get(route('processing.pipelines.runs.show', $firstRun))->assertSee('Old clinic')->assertDontSee('New clinic');
+    $this->get(route('warehouse.datasets.show', $second))->assertSee('v1')->assertSee('v2');
+});
+
+test('a private correction cannot be collected by another user', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $first = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
+    $this->actingAs($other)->get(route('warehouse.datasets.create', ['corrects' => $first->id]))->assertForbidden();
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])->assertForbidden();
 });
 
 test('failed and malformed outputs cannot be admitted', function () {

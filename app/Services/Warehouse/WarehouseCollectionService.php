@@ -37,9 +37,16 @@ class WarehouseCollectionService
     ) {}
 
     /** @param array<string, mixed> $attributes */
-    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file, ?SourceIngestionPipeline $pipeline = null, ?IngestionPipelineContext $context = null): WarehouseDatasetVersion
+    public function collectOriginal(User $actor, array $attributes, ?UploadedFile $file, ?SourceIngestionPipeline $pipeline = null, ?IngestionPipelineContext $context = null, ?WarehouseDatasetVersion $correction = null): WarehouseDatasetVersion
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
+        if ($correction !== null) {
+            $correction = $this->view($actor, $correction);
+            abort_unless($correction->source_authorization_grant_id === null && $correction->source_ingestion_pipeline_id === null && $correction->collected_by_user_id === $actor->id && $pipeline === null, 403);
+            $attributes['source_name'] = $correction->edition->series->dataSource->name;
+            $attributes['series_name'] = $correction->edition->series->name;
+            $attributes['coverage'] = $correction->edition->coverage;
+        }
         if ($pipeline !== null) {
             Gate::forUser($actor)->authorize('view', $pipeline);
             $attributes['source_name'] = $pipeline->dataSource->name;
@@ -92,8 +99,10 @@ class WarehouseCollectionService
         }
 
         try {
-            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path, $pipeline, $context): WarehouseDatasetVersion {
-                if ($pipeline !== null) {
+            return DB::transaction(function () use ($actor, $input, $file, $format, $payload, $path, $pipeline, $context, $correction): WarehouseDatasetVersion {
+                if ($correction !== null) {
+                    $source = $correction->edition->series->dataSource;
+                } elseif ($pipeline !== null) {
                     $source = $pipeline->dataSource;
                 } else {
                     $owner = SourceOwner::create(['country_code' => $actor->country_code, 'name' => $input['source_name']]);

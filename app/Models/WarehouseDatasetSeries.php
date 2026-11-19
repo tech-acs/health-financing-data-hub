@@ -15,6 +15,7 @@ class WarehouseDatasetSeries extends Model
 
     protected $fillable = ['data_source_id', 'country_code', 'name'];
 
+    /** @return BelongsTo<DataSource, $this> */
     public function dataSource(): BelongsTo
     {
         return $this->belongsTo(DataSource::class);

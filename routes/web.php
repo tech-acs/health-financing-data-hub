@@ -98,9 +98,9 @@ Route::middleware([
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
 
     $legacyRedirect = static function (string $name, array $parameters = []): RedirectResponse {
-        $query = request()->getQueryString();
+        $query = request()->server('QUERY_STRING');
 
-        return new RedirectResponse(route($name, $parameters).($query === null ? '' : '?'.$query));
+        return new RedirectResponse(route($name, array_map(rawurlencode(...), $parameters)).(filled($query) ? '?'.$query : ''));
     };
     Route::get('/warehouse/datasets', fn () => $legacyRedirect('warehouse.datasets.index'));
     Route::get('/warehouse/datasets/create', fn () => $legacyRedirect('warehouse.datasets.create'));

@@ -93,3 +93,9 @@ test('legacy detail links retain query parameters that share the path parameter 
     ['/exchange/datasets/7/export?dataset=2', '/data-warehouse/datasets/7/export?dataset=2'],
     ['/exchange/reviews/7?review=2', '/data-warehouse/reviews/7?review=2'],
 ]);
+
+test('legacy links retain encoded path segments and repeated query parameters', function () {
+    $this->actingAs(User::factory()->administrator()->create())
+        ->get('/exchange/datasets/7%3Fx%3D1?tag=a&tag=b')
+        ->assertRedirect('/data-warehouse/datasets/7%3Fx%3D1?tag=a&tag=b');
+});

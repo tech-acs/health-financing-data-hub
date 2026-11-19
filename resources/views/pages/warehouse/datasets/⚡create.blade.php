@@ -39,7 +39,7 @@ new class extends Component
             return null;
         }
         $version = app(WarehouseCollectionService::class)->view(auth()->user(), WarehouseDatasetVersion::findOrFail($this->corrects));
-        abort_if($version->getAttribute('audit_redacted') === true, 403);
+        abort_unless(app(WarehouseCollectionService::class)->canCollectCorrection(auth()->user(), $version), 403);
 
         return $version;
     }
@@ -51,10 +51,6 @@ new class extends Component
         if ($correction === null || $correction->source_ingestion_pipeline_id === null) {
             return null;
         }
-        if ($correction->source_authorization_grant_id === null) {
-            return SourceIngestionPipeline::query()->with('steps')->findOrFail($correction->source_ingestion_pipeline_id);
-        }
-
         return SourceIngestionPipeline::query()->with('steps')
             ->where('data_source_id', $correction->edition->series->data_source_id)
             ->where('status', 'ACTIVE')->latest('id')->first();
@@ -89,7 +85,7 @@ new class extends Component
             $version = $correction !== null
                 ? ($correction->source_ingestion_pipeline_id === null
                     ? $warehouse->collectOriginal(auth()->user(), $attributes, $this->file, correction: $correction)
-                    : $warehouse->collectWithPipeline(auth()->user(), SourceIngestionPipeline::findOrFail($correction->source_ingestion_pipeline_id), $attributes, $this->file, $correction))
+                    : $warehouse->collectWithPipeline(auth()->user(), $this->correctionPipeline ?? throw \Illuminate\Validation\ValidationException::withMessages(['pipelineId' => 'This source has no active collection pipeline.']), $attributes, $this->file, $correction))
                 : ($this->pipelineId === null
                     ? $warehouse->collectOriginal(auth()->user(), $attributes, $this->file)
                     : $warehouse->collectWithPipeline(auth()->user(), SourceIngestionPipeline::findOrFail($this->pipelineId), $attributes, $this->file));

@@ -42,7 +42,9 @@ class WarehouseCollectionService
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
         if ($correction !== null) {
             $correction = $this->view($actor, $correction);
-            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id && $correction->source_ingestion_pipeline_id === $pipeline?->id, 403);
+            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id
+                && (($correction->source_ingestion_pipeline_id === null && $pipeline === null)
+                    || ($correction->source_ingestion_pipeline_id !== null && $pipeline !== null && $pipeline->data_source_id === $correction->edition->series->data_source_id)), 403);
             $attributes['source_name'] = $correction->edition->series->dataSource->name;
             $attributes['series_name'] = $correction->edition->series->name;
             $attributes['coverage'] = $correction->edition->coverage;
@@ -142,7 +144,8 @@ class WarehouseCollectionService
         Gate::forUser($actor)->authorize('view', $pipeline);
         if ($correction !== null) {
             $correction = $this->view($actor, $correction);
-            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id && $correction->source_ingestion_pipeline_id === $pipeline->id, 403);
+            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id
+                && $correction->source_ingestion_pipeline_id !== null && $pipeline->data_source_id === $correction->edition->series->data_source_id, 403);
             $attributes['series_name'] = $correction->edition->series->name;
             $attributes['coverage'] = $correction->edition->coverage;
         }
@@ -323,6 +326,29 @@ class WarehouseCollectionService
             'provenance_uri' => $provenanceUri,
             'field_descriptions' => $fieldDescriptions,
         ], $file);
+    }
+
+    public function canCollectCorrection(User $actor, WarehouseDatasetVersion $version): bool
+    {
+        if (Gate::forUser($actor)->denies('create', SourceSubmission::class) || $version->getAttribute('audit_redacted') === true) {
+            return false;
+        }
+        if ($version->source_authorization_grant_id === null) {
+            return $version->collected_by_user_id === $actor->id;
+        }
+        $scope = $version->authorized_scope ?? [];
+        try {
+            $this->grants->authorizeForStaging($actor, [
+                'grant_id' => $version->source_authorization_grant_id,
+                'concept' => $scope['concept'] ?? '',
+                'period' => $scope['period'] ?? '',
+                'geography' => $scope['geography'] ?? '',
+            ]);
+
+            return true;
+        } catch (AuthorizationException|ValidationException) {
+            return false;
+        }
     }
 
     public function selectCurrent(User $actor, WarehouseDatasetEdition $edition, WarehouseDatasetVersion $version): void

@@ -121,7 +121,7 @@ new class extends Component
                 <span>{{ $version->edition->series->dataSource->name }} · {{ $version->format }}</span>
                 <span>SHA-256: {{ $version->checksum }}</span>
                 <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)">Download original</x-ui.button>
-                @if ($version->getAttribute('audit_redacted') !== true && ($version->source_authorization_grant_id !== null || $version->collected_by_user_id === auth()->id()))
+                @if ($this->warehouse->canCollectCorrection(auth()->user(), $version))
                     <x-ui.button variant="secondary" :href="route('warehouse.datasets.create', ['corrects' => $version->id])">Collect a correction</x-ui.button>
                 @endif
                 @if (auth()->user()->hasRole('administrator') && auth()->user()->hasPermissionTo('manage:ingestion-pipelines') && $version->status === 'READY' && $version->edition->current_version_id !== $version->id)

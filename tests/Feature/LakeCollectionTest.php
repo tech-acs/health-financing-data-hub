@@ -148,6 +148,28 @@ test('a pipeline collected source can be corrected using the same collection pip
         ->and(Storage::disk('local')->get($first->file_path))->toBe("id,name\n1,Old\n");
 });
 
+test('a correction uses the current pipeline when the original pipeline is retired', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $definition = ['data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1', 'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]]];
+    $originalPipeline = $service->create($user, $definition);
+    $service->activate($user, $originalPipeline);
+    $this->actingAs($user);
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $originalPipeline->id)->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old\n"))->call('save')->assertHasNoErrors();
+    $first = WarehouseDatasetVersion::query()->sole();
+    $newPipeline = $service->create($user, [...$definition, 'version' => 'v2']);
+    $service->activate($user, $newPipeline);
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New\n"))->call('save')->assertHasNoErrors();
+    $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
+    expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
+        ->and($second->source_ingestion_pipeline_id)->toBe($newPipeline->id);
+});
+
 test('parser findings are visible without losing the collected original', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     Storage::fake('local');

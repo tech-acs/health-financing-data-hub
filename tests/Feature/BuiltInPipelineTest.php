@@ -88,6 +88,8 @@ test('an authorized user collects a grant backed correction with the original sc
     expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
         ->and($second->version_number)->toBe(2)->and($second->authorized_scope)->toBe($first->authorized_scope)
         ->and($second->source_authorization_grant_id)->toBe($grant->id);
+    $grant->update(['operations' => ['access']]);
+    $this->get(route('warehouse.datasets.show', $first))->assertDontSee('Collect a correction');
     $grant->update(['status' => 'REVOKED']);
     Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])->assertForbidden();
 });

@@ -49,7 +49,8 @@ test('a correction flags versioned downstream results without starting a run or 
         ->and(ProcessingRun::count())->toBe(1)
         ->and($exchange->impact($user, $old)['updated_inputs'])->toBeTrue()
         ->and($exchange->preview($user, $old)[0]['data']['amount'])->toBe('10');
-    $this->actingAs($user)->get(route('exchange.datasets.show', $old))->assertSuccessful()->assertSee('Updated inputs');
+    $this->actingAs($user)->get(route('exchange.datasets.show', $old))->assertSuccessful()
+        ->assertSee('Updated inputs')->assertSee('Data lake #'.$corrected->id);
     $this->actingAs($user)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Processing impact and history')->assertSee('Run #'.$run->id);
     $this->actingAs($manager)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Run #'.$run->id);
     $rerun = $processing->execute($user, $workflow, ['budget' => $corrected->id]);

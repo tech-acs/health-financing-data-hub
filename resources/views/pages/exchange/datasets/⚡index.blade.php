@@ -152,7 +152,7 @@ new class extends Component
             <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · not publicly published</span></div>
             <p class="mt-3 text-sm text-muted">Admission does not establish fitness for a particular application.</p>
             @if ($this->impact['updated_inputs'])
-                <x-ui.alert variant="warning" title="Updated inputs">Newer source versions are available (up to 25 shown): @foreach ($this->impact['newer_versions'] as $input){{ str($input['source'])->headline() }} #{{ $input['version_id'] }}@if (! $loop->last), @endif @endforeach. This result has not changed. Choose compatible inputs and explicitly rerun its workflow; admission and current selection remain separate.</x-ui.alert>
+                <x-ui.alert variant="warning" title="Updated inputs">Newer source versions are available (up to 25 shown): @foreach ($this->impact['newer_versions'] as $input){{ $input['source'] === 'exchange' ? 'Data warehouse' : 'Data lake' }} #{{ $input['version_id'] }}@if (! $loop->last), @endif @endforeach. This result has not changed. Choose compatible inputs and explicitly rerun its workflow; admission and current selection remain separate.</x-ui.alert>
             @else
                 <p class="mt-3 text-sm text-muted">No newer accessible inputs are recorded for this result.</p>
             @endif
@@ -166,7 +166,7 @@ new class extends Component
             @endforeach</dl></section>
             <section class="mt-6" aria-label="Provenance and use conditions"><h2 class="text-sm font-semibold text-foreground">Provenance and access</h2><p class="mt-2 text-sm text-muted">Processing run #{{ $metadata['provenance']['run_id'] }} · {{ $metadata['provenance']['workflow'] }} v{{ $metadata['provenance']['workflow_version'] }}</p>
                 @foreach ($metadata['access_conditions'] as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
-                @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: {{ str($input['source'] ?? 'warehouse')->headline() }} version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
+                @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 break-all text-xs text-muted">{{ $name }}: {{ ($input['source'] ?? 'warehouse') === 'exchange' ? 'Data warehouse' : 'Data lake' }} version #{{ $input['version_id'] }} · SHA-256 {{ $input['checksum'] }}</p>@endforeach
                 @if (isset($metadata['provenance']['configuration_version']))<p class="mt-2 break-all text-xs text-muted">Configuration version: {{ $metadata['provenance']['configuration_version'] }} · Mapping: {{ json_encode($metadata['provenance']['configuration']) }}</p>@endif
                 @forelse ($metadata['quality']['findings'] ?? [] as $finding)<p class="mt-2 text-sm text-muted">{{ $finding }}</p>@empty <p class="mt-2 text-sm text-muted">No additional findings recorded.</p>@endforelse
             </section>

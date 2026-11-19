@@ -299,7 +299,7 @@ test('updated input notices do not expose another collectors private versions', 
     $accessible = $first->edition->versions()->create([...$attributes, 'collected_by_user_id' => $owner->id, 'version_number' => 3]);
 
     $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()
-        ->assertSee('Warehouse #'.$accessible->id)->assertDontSee('Warehouse #'.$private->id);
+        ->assertSee('Data lake #'.$accessible->id)->assertDontSee('Data lake #'.$private->id);
 });
 
 test('a user explicitly prepares a pinned provider register and inspects the run', function () {

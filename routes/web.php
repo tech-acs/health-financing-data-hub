@@ -78,22 +78,22 @@ Route::middleware([
 
     Route::view('/design-system', 'design-system')->name('design-system');
 
-    Route::livewire('/warehouse/datasets', 'pages::warehouse.datasets.index')
+    Route::livewire('/data-lake/datasets', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');
-    Route::livewire('/warehouse/datasets/create', 'pages::warehouse.datasets.create')
+    Route::livewire('/data-lake/datasets/create', 'pages::warehouse.datasets.create')
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
     Route::livewire('/processing/pipelines/runs/{run}', 'pages::processing.pipelines.index')->name('processing.pipelines.runs.show');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
-    Route::livewire('/exchange/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
-    Route::livewire('/exchange/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');
-    Route::livewire('/exchange/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
-    Route::livewire('/exchange/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
-    Route::get('/exchange/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
-    Route::livewire('/warehouse/datasets/{version}', 'pages::warehouse.datasets.index')
+    Route::livewire('/data-warehouse/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
+    Route::livewire('/data-warehouse/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');
+    Route::livewire('/data-warehouse/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
+    Route::livewire('/data-warehouse/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
+    Route::get('/data-warehouse/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
+    Route::livewire('/data-lake/datasets/{version}', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
-    Route::get('/warehouse/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
+    Route::get('/data-lake/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
 
     Route::view('/help/sha-2011-primer', 'pages.help.sha-2011-primer')

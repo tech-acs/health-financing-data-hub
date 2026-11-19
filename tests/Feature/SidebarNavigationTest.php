@@ -48,3 +48,17 @@ test('data foundation pages use the canonical layer names', function () {
     $this->actingAs($administrator)->get(route('processing.workflows.index'))
         ->assertSuccessful()->assertSee('grant-backed data lake versions');
 });
+
+test('dataset journeys use paths matching their data layer', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)->get('/data-lake/datasets')
+        ->assertSuccessful()->assertSee('Collected datasets');
+    $this->get('/data-lake/datasets/create')->assertSuccessful()->assertSee('Collect');
+    $this->get('/data-warehouse/datasets')->assertSuccessful()->assertSee('Dataset catalogue');
+    $this->get('/data-warehouse/reviews')->assertSuccessful()->assertSee('Admission reviews');
+
+    $this->get(route('dashboard'))
+        ->assertSee('href="/data-lake/datasets"', false)
+        ->assertSee('href="/data-warehouse/datasets"', false);
+});

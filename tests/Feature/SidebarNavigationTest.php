@@ -83,3 +83,13 @@ test('legacy dataset links require authentication', function () {
     $this->get('/warehouse/datasets/7/download')->assertRedirect(route('login'));
     $this->get('/exchange/datasets/7/export')->assertRedirect(route('login'));
 });
+
+test('legacy detail links retain query parameters that share the path parameter name', function (string $old, string $new) {
+    $this->actingAs(User::factory()->administrator()->create())
+        ->get($old)
+        ->assertRedirect($new);
+})->with([
+    ['/warehouse/datasets/7?version=2', '/data-lake/datasets/7?version=2'],
+    ['/exchange/datasets/7/export?dataset=2', '/data-warehouse/datasets/7/export?dataset=2'],
+    ['/exchange/reviews/7?review=2', '/data-warehouse/reviews/7?review=2'],
+]);

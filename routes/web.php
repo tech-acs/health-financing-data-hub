@@ -97,15 +97,20 @@ Route::middleware([
     Route::get('/data-lake/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
 
-    Route::get('/warehouse/datasets', fn () => new RedirectResponse(route('warehouse.datasets.index', request()->query())));
-    Route::get('/warehouse/datasets/create', fn () => new RedirectResponse(route('warehouse.datasets.create', request()->query())));
-    Route::get('/warehouse/datasets/{version}', fn (string $version) => new RedirectResponse(route('warehouse.datasets.show', ['version' => $version] + request()->query())));
-    Route::get('/warehouse/datasets/{version}/download', fn (string $version) => new RedirectResponse(route('warehouse.datasets.download', ['version' => $version] + request()->query())));
-    Route::get('/exchange/datasets', fn () => new RedirectResponse(route('exchange.datasets.index', request()->query())));
-    Route::get('/exchange/datasets/{dataset}', fn (string $dataset) => new RedirectResponse(route('exchange.datasets.show', ['dataset' => $dataset] + request()->query())));
-    Route::get('/exchange/datasets/{dataset}/export', fn (string $dataset) => new RedirectResponse(route('exchange.datasets.export', ['dataset' => $dataset] + request()->query())));
-    Route::get('/exchange/reviews', fn () => new RedirectResponse(route('exchange.reviews.index', request()->query())));
-    Route::get('/exchange/reviews/{review}', fn (string $review) => new RedirectResponse(route('exchange.reviews.show', ['review' => $review] + request()->query())));
+    $legacyRedirect = static function (string $name, array $parameters = []): RedirectResponse {
+        $query = request()->getQueryString();
+
+        return new RedirectResponse(route($name, $parameters).($query === null ? '' : '?'.$query));
+    };
+    Route::get('/warehouse/datasets', fn () => $legacyRedirect('warehouse.datasets.index'));
+    Route::get('/warehouse/datasets/create', fn () => $legacyRedirect('warehouse.datasets.create'));
+    Route::get('/warehouse/datasets/{version}', fn (string $version) => $legacyRedirect('warehouse.datasets.show', ['version' => $version]));
+    Route::get('/warehouse/datasets/{version}/download', fn (string $version) => $legacyRedirect('warehouse.datasets.download', ['version' => $version]));
+    Route::get('/exchange/datasets', fn () => $legacyRedirect('exchange.datasets.index'));
+    Route::get('/exchange/datasets/{dataset}', fn (string $dataset) => $legacyRedirect('exchange.datasets.show', ['dataset' => $dataset]));
+    Route::get('/exchange/datasets/{dataset}/export', fn (string $dataset) => $legacyRedirect('exchange.datasets.export', ['dataset' => $dataset]));
+    Route::get('/exchange/reviews', fn () => $legacyRedirect('exchange.reviews.index'));
+    Route::get('/exchange/reviews/{review}', fn (string $review) => $legacyRedirect('exchange.reviews.show', ['review' => $review]));
 
     Route::view('/help/sha-2011-primer', 'pages.help.sha-2011-primer')
         ->name('help.sha-2011-primer');

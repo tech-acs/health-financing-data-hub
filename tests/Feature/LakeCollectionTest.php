@@ -124,6 +124,30 @@ test('a file pipeline applies its parser configuration while preserving original
     $this->get(route('warehouse.datasets.show', $version))->assertSee('Clinic A')->assertSee('facility');
 });
 
+test('a pipeline collected source can be corrected using the same collection pipeline', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake('local');
+    $user = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create(['country_code' => $user->country_code]);
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($user, [
+        'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['field_mapping' => ['facility' => 'name']]]],
+    ]);
+    $service->activate($user, $pipeline);
+    $this->actingAs($user);
+    Livewire::test('pages::warehouse.datasets.create')->set('pipelineId', $pipeline->id)->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old\n"))->call('save')->assertHasNoErrors();
+    $first = WarehouseDatasetVersion::query()->sole();
+    $this->get(route('warehouse.datasets.show', $first))->assertSee('Collect a correction');
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New\n"))->call('save')->assertHasNoErrors();
+    $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
+    expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
+        ->and($second->version_number)->toBe(2)->and($second->preview[0]['facility'])->toBe('New')
+        ->and(Storage::disk('local')->get($first->file_path))->toBe("id,name\n1,Old\n");
+});
+
 test('parser findings are visible without losing the collected original', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     Storage::fake('local');

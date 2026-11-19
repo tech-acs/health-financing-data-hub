@@ -68,8 +68,28 @@ test('a user collects and explicitly prepares a correction without changing earl
 
     Livewire::test('pages::processing.pipelines.index')->set('versionId', $second->id)
         ->set('idColumn', 'id')->set('nameColumn', 'name')->call('execute')->assertHasNoErrors()->assertSee('New clinic');
+    $secondRun = BuiltInPipelineRun::query()->latest('id')->firstOrFail();
     $this->get(route('processing.pipelines.runs.show', $firstRun))->assertSee('Old clinic')->assertDontSee('New clinic');
-    $this->get(route('warehouse.datasets.show', $second))->assertSee('v1')->assertSee('v2');
+    $this->get(route('exchange.datasets.show', $dataset))->assertSee('Old clinic')->assertDontSee('New clinic');
+    $this->get(route('warehouse.datasets.show', $second))->assertSee('v1')->assertSee('v2')->assertSee('Run #'.$secondRun->id);
+});
+
+test('an authorized user collects a grant backed correction with the original scope', function () {
+    $this->seed(ApplicationRolesAndPermissionsSeeder::class);
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation']]);
+    $grant->authorizedUsers()->attach($user);
+    $first = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'id', 'meaning' => 'Identifier'], ['name' => 'name', 'meaning' => 'Name']]], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old\n"));
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $first))->assertSee('Collect a correction');
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New\n"))->call('save')->assertHasNoErrors();
+    $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
+    expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
+        ->and($second->version_number)->toBe(2)->and($second->authorized_scope)->toBe($first->authorized_scope)
+        ->and($second->source_authorization_grant_id)->toBe($grant->id);
+    $grant->update(['status' => 'REVOKED']);
+    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])->assertForbidden();
 });
 
 test('a private correction cannot be collected by another user', function () {

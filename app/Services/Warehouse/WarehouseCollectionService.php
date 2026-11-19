@@ -42,7 +42,7 @@ class WarehouseCollectionService
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
         if ($correction !== null) {
             $correction = $this->view($actor, $correction);
-            abort_unless($correction->source_authorization_grant_id === null && $correction->source_ingestion_pipeline_id === null && $correction->collected_by_user_id === $actor->id && $pipeline === null, 403);
+            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id && $correction->source_ingestion_pipeline_id === $pipeline?->id, 403);
             $attributes['source_name'] = $correction->edition->series->dataSource->name;
             $attributes['series_name'] = $correction->edition->series->name;
             $attributes['coverage'] = $correction->edition->coverage;
@@ -136,10 +136,16 @@ class WarehouseCollectionService
     }
 
     /** @param array<string, mixed> $attributes */
-    public function collectWithPipeline(User $actor, SourceIngestionPipeline $pipeline, array $attributes, ?UploadedFile $file): WarehouseDatasetVersion
+    public function collectWithPipeline(User $actor, SourceIngestionPipeline $pipeline, array $attributes, ?UploadedFile $file, ?WarehouseDatasetVersion $correction = null): WarehouseDatasetVersion
     {
         Gate::forUser($actor)->authorize('create', SourceSubmission::class);
         Gate::forUser($actor)->authorize('view', $pipeline);
+        if ($correction !== null) {
+            $correction = $this->view($actor, $correction);
+            abort_unless($correction->source_authorization_grant_id === null && $correction->collected_by_user_id === $actor->id && $correction->source_ingestion_pipeline_id === $pipeline->id, 403);
+            $attributes['series_name'] = $correction->edition->series->name;
+            $attributes['coverage'] = $correction->edition->coverage;
+        }
         Validator::make($attributes, [
             'series_name' => ['required', 'string', 'max:255'],
             'coverage' => ['required', 'string', 'max:100'],
@@ -161,7 +167,7 @@ class WarehouseCollectionService
             ));
             $context->manifest['parser_configuration'] = $parserConfiguration;
 
-            return $this->collectOriginal($actor, $attributes, $file, $pipeline, $context);
+            return $this->collectOriginal($actor, $attributes, $file, $pipeline, $context, $correction);
         }
 
         $context = $this->runner->collect($pipeline, new IngestionPipelineContext($actor, '', [], warehousePreview: $this->lakePreview(...)));
@@ -174,7 +180,7 @@ class WarehouseCollectionService
         try {
             $upload = new UploadedFile(stream_get_meta_data($temporary)['uri'], 'collected.'.$format, null, null, true);
 
-            return $this->collectOriginal($actor, $attributes, $upload, $pipeline, $context);
+            return $this->collectOriginal($actor, $attributes, $upload, $pipeline, $context, $correction);
         } finally {
             fclose($temporary);
         }
@@ -297,6 +303,26 @@ class WarehouseCollectionService
 
             throw $exception;
         }
+    }
+
+    /** @param array<int, array<string, mixed>> $fieldDescriptions */
+    public function collectGrantCorrection(User $actor, WarehouseDatasetVersion $original, ?UploadedFile $file, ?string $provenanceUri, array $fieldDescriptions): WarehouseDatasetVersion
+    {
+        Gate::forUser($actor)->authorize('create', SourceSubmission::class);
+        $original = $this->view($actor, $original);
+        abort_if($original->source_authorization_grant_id === null || $original->getAttribute('audit_redacted') === true, 403);
+        $scope = $original->authorized_scope ?? [];
+
+        return $this->collect($actor, [
+            'grant_id' => $original->source_authorization_grant_id,
+            'series_name' => $original->edition->series->name,
+            'coverage' => $original->edition->coverage,
+            'concept' => $scope['concept'] ?? null,
+            'period' => $scope['period'] ?? null,
+            'geography' => $scope['geography'] ?? null,
+            'provenance_uri' => $provenanceUri,
+            'field_descriptions' => $fieldDescriptions,
+        ], $file);
     }
 
     public function selectCurrent(User $actor, WarehouseDatasetEdition $edition, WarehouseDatasetVersion $version): void

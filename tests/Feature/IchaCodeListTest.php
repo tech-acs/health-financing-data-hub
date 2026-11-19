@@ -1,9 +1,12 @@
 <?php
 
+use App\Models\BuiltInPipelineRun;
 use App\Models\DataSource;
+use App\Models\ExchangeDataset;
 use App\Models\IchaClassification;
 use App\Models\IchaCode;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
 use App\Services\CrossWalkService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +31,10 @@ test('the ICHA seed is idempotent and preserves provenance metadata', function (
 });
 
 test('verified FS codes can be used in a mapping rule', function () {
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0)
+        ->and(BuiltInPipelineRun::query()->count())->toBe(0)
+        ->and(ExchangeDataset::query()->count())->toBe(0);
+
     $reviewer = User::factory()->administrator()->create();
     $dataSource = DataSource::factory()->create(['code' => 'IFMIS']);
 
@@ -41,7 +48,8 @@ test('verified FS codes can be used in a mapping rule', function () {
         'split_ratio' => 1,
     ]);
 
-    expect($rule->icha_dimensions)->toBe(['FS' => 'FS.1']);
+    expect($rule->icha_dimensions)->toBe(['FS' => 'FS.1'])
+        ->and($rule->icha_classification_versions)->toBe(['FS' => 'SHA-2011']);
 });
 
 test('disease mappings explicitly target either adapted GBD or ICD-10 classifications', function (string $sourceLabel, string $targetCode, string $targetVersion) {

@@ -1,6 +1,6 @@
 # Shared Data Foundation Restructuring
 
-Status: Consolidated design for user review; implementation has not been authorized.
+Status: Historical design. The current direction in issue #41 and ADRs 0003–0005 supersedes conflicting proposals below.
 
 Terminology update: in this historical specification, “Warehouse” refers to the **data lake** and “Exchange” refers to the **data warehouse**. See `CONTEXT.md` for the canonical terminology.
 
@@ -12,7 +12,7 @@ The agreed product flow is:
 
 **Data Warehouse → user-triggered Data Processing → Data Exchange → Applications**
 
-Processing may also consume existing Exchange datasets. Applications do not return their analytical results to the Exchange.
+Superseded: processing must use lake inputs, not existing Exchange datasets. Applications do not return their analytical results to the Exchange.
 
 Retain one country per instance and the separation of observed and modeled evidence. There are no continuity or backward-compatibility requirements for this restructuring. This does not authorize deleting existing data or unrelated work.
 
@@ -43,7 +43,7 @@ Collection fetches, parses and preserves source data. Move existing semantic ope
 
 Accept spreadsheets and structured extracts that are readable but messy. Preserve original data, expose parsing previews, and identify structural problems. Reshaping belongs to processing. Unsupported or unreadable files cannot become ready datasets; PDFs and other documents requiring content extraction are outside scope.
 
-Processing workflows have named input requirements and manager-configured default bindings. They can combine multiple Warehouse and Exchange dataset versions with reference data. Users select or execute configured workflows; pipeline construction is an advanced management task.
+The earlier proposal allowed processing workflows to combine Warehouse and Exchange dataset versions with reference data. The current target permits lake dataset inputs, not Exchange inputs; built-in standards are application capabilities outside the dataset lifecycle. Source-assigned ingestion pipelines are assembled from configured steps, whereas built-in processing pipelines are application-provided and explicitly executed.
 
 Intermediate outputs remain associated with processing runs. Only deliberately selected outputs are submitted to the Exchange. A completed run can admit passing outputs directly where governance does not require separate review. Failed outputs remain available in the run with actionable findings.
 
@@ -70,7 +70,7 @@ Each processing pipeline declares its output structure. Dataset-specific contrac
 
 Relationships between specific dataset versions and fields are optional and explicit. Universal identifiers and automatic joins are not required. Processing workflows perform joins when needed.
 
-Reference datasets follow the same Warehouse/Exchange lifecycle as other data. Data Processing owns reusable mapping and transformation definitions. Applications own purpose-specific rules.
+Superseded: built-in supporting codes and standards do not follow the Warehouse/Exchange dataset lifecycle. Data Processing owns reusable mapping and transformation definitions. Applications own purpose-specific rules.
 
 ## Access and evidence governance
 

@@ -99,6 +99,35 @@ test('the workflow screen only offers lake dataset inputs', function () {
         ->assertDontSee('value="exchange"', false);
 });
 
+test('a missing processing input directs the user to a data lake version', function () {
+    $manager = User::factory()->administrator()->create();
+    $processing = app(ProcessingWorkflowService::class);
+    $workflow = $processing->configure($manager, [
+        'name' => 'Prepare budget',
+        'inputs' => [['name' => 'budget']],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
+        'outputs' => ['totals'],
+    ]);
+
+    expect(fn () => $processing->execute($manager, $workflow, []))
+        ->toThrow(ValidationException::class, 'Bind a Data lake version before execution.');
+});
+
+test('invalid admission contracts identify the data warehouse', function () {
+    $manager = User::factory()->administrator()->create();
+
+    expect(fn () => app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Prepare budget',
+        'inputs' => [['name' => 'budget']],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']],
+        'outputs' => ['totals'],
+        'exchange' => ['other' => [
+            'dataset_key' => 'budget', 'name' => 'Budget', 'coverage' => '2024', 'requires_review' => false,
+            'fields' => [['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget']],
+        ]],
+    ]))->toThrow(ValidationException::class, 'Every Data warehouse contract');
+});
+
 test('existing workflows cannot execute admitted warehouse inputs', function () {
     $user = User::factory()->create();
     $workflow = ProcessingWorkflow::create([

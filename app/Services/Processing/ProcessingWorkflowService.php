@@ -118,7 +118,7 @@ class ProcessingWorkflowService
         foreach ($data['exchange'] ?? [] as $output => $contract) {
             $data['exchange'][$output]['dataset_key'] = mb_strtolower($contract['dataset_key']);
             if (! in_array($output, $data['outputs'], true) || count(array_unique(array_column($contract['fields'], 'name'))) !== count($contract['fields'])) {
-                throw ValidationException::withMessages(['exchange' => 'Every Exchange contract must describe one selected output with distinct fields.']);
+                throw ValidationException::withMessages(['exchange' => 'Every Data warehouse contract must describe one selected output with distinct fields.']);
             }
         }
 
@@ -294,7 +294,7 @@ class ProcessingWorkflowService
             $name = $input['name'];
             $source = $input['source'] ?? 'warehouse';
             $id = $bindings[$name] ?? $input['default_version_id'] ?? null;
-            $entry = ['source' => $source, 'version_id' => $id, 'status' => 'missing', 'message' => 'Bind a '.$source.' version before execution.'];
+            $entry = ['source' => $source, 'version_id' => $id, 'status' => 'missing', 'message' => 'Bind a Data lake version before execution.'];
             if ($source !== 'warehouse') {
                 $resolved[$name] = [...$entry, 'status' => 'incompatible', 'message' => 'Warehouse datasets cannot be used as processing inputs. Ask a manager to configure a new workflow using a Data lake version.'];
 

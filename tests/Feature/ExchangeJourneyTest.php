@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
@@ -40,6 +41,13 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $this->get('/data-warehouse/datasets/'.$dataset->id)->assertSuccessful()
         ->assertSee('Budget by department')->assertSee('budget: Data lake version #'.$version->id);
     $this->get('/data-warehouse/datasets/'.$dataset->id.'/export')->assertSuccessful()->assertDownload('warehouse-dataset-'.$dataset->id.'.csv');
+    $historicalRun = ProcessingRun::create([
+        'processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $analyst->id,
+        'country_code' => $analyst->country_code, 'status' => 'SUCCEEDED', 'configuration' => $run->configuration,
+        'inputs' => ['previous' => ['source' => 'exchange', 'version_id' => $dataset->id, 'checksum' => 'historical']],
+        'parameters' => [], 'processor_versions' => [], 'results' => $run->results, 'findings' => [],
+    ]);
+    expect($processing->viewRun($analyst, $historicalRun)->getAttribute('audit_redacted'))->toBeFalse();
 
     $outsider = User::factory()->create();
     expect(fn () => $exchange->catalogue($outsider))->toThrow(HttpException::class);
@@ -61,6 +69,7 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $this->actingAs($analyst)->get(route('exchange.datasets.export', $dataset))->assertForbidden();
     $grant->update(['status' => 'REVOKED']);
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $dataset))->assertForbidden();
+    expect($processing->viewRun($analyst, $historicalRun)->getAttribute('audit_redacted'))->toBeTrue();
 });
 
 test('an organization register and a budget extract share the lifecycle but keep independent contracts and reusable mapping history', function () {

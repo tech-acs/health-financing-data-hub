@@ -79,11 +79,7 @@ class ProcessingWorkflowService
             }
             $available[$input['name']] = true;
             if (isset($input['default_version_id'])) {
-                if (($input['source'] ?? 'warehouse') === 'exchange') {
-                    $this->exchange->processingInput($actor, $input['default_version_id']);
-                } else {
-                    $this->warehouse->processingVersion($actor, $input['default_version_id']);
-                }
+                $this->warehouse->processingVersion($actor, $input['default_version_id']);
             }
             if (count(array_unique(array_column($input['required_fields'] ?? [], 'name'))) !== count($input['required_fields'] ?? [])) {
                 throw ValidationException::withMessages(['inputs' => 'Required field names must be distinct.']);
@@ -152,16 +148,10 @@ class ProcessingWorkflowService
         $pinned = [];
         $records = [];
         foreach ($resolved as $name => $input) {
-            $source = $input['source'];
             $versionId = $input['version_id'];
-            if ($source === 'warehouse') {
-                $version = $this->warehouse->processingVersion($actor, $versionId);
-                $this->warehouse->authorizeProcessing($actor, $version);
-                $pinned[$name] = ['source' => $source, 'version_id' => $versionId, 'checksum' => $version->checksum];
-            } else {
-                $dataset = $this->exchange->processingInput($actor, $versionId);
-                $pinned[$name] = ['source' => $source, 'version_id' => $versionId, 'checksum' => $input['checksum']];
-            }
+            $version = $this->warehouse->processingVersion($actor, $versionId);
+            $this->warehouse->authorizeProcessing($actor, $version);
+            $pinned[$name] = ['source' => 'warehouse', 'version_id' => $versionId, 'checksum' => $version->checksum];
         }
         $run = ProcessingRun::create(['processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id,
             'country_code' => $actor->country_code, 'status' => 'RUNNING', 'configuration' => $workflow->only(['name', 'version', 'inputs', 'steps', 'outputs', 'exchange']),
@@ -172,27 +162,18 @@ class ProcessingWorkflowService
         try {
             $fieldsByNode = [];
             foreach ($pinned as $name => $input) {
-                if ($input['source'] === 'warehouse') {
-                    $version = $this->warehouse->processingVersion($actor, $input['version_id']);
-                    $sourceRows = $this->warehouse->processingRecords($actor, $version);
-                    $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
-                        'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
-                    $manifest = $version->getAttribute('pipeline_manifest');
-                    $fieldsByNode[$name] = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
-                } else {
-                    $records[$name] = $this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']);
-                    $fieldsByNode[$name] = $this->exchange->processingInput($actor, $input['version_id'])->metadata['fields'] ?? [];
-                }
+                $version = $this->warehouse->processingVersion($actor, $input['version_id']);
+                $sourceRows = $this->warehouse->processingRecords($actor, $version);
+                $records[$name] = array_map(fn (array $source, int $index): array => ['data' => $source['record'],
+                    'lineage' => [['version_id' => $version->id, 'row' => $index + 1, 'payload_locator' => $source['locator']]]], $sourceRows, array_keys($sourceRows));
+                $manifest = $version->getAttribute('pipeline_manifest');
+                $fieldsByNode[$name] = is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [];
                 $this->validateInputFields($records[$name], collect($workflow->inputs)->firstWhere('name', $name)['required_fields'] ?? [], $name);
             }
             $run->update(['results' => $records]);
             foreach ($workflow->steps as $step) {
                 foreach ($pinned as $input) {
-                    if ($input['source'] === 'warehouse') {
-                        $this->warehouse->authorizeProcessing($actor, $this->warehouse->processingVersion($actor, $input['version_id']));
-                    } else {
-                        $this->exchange->processingInput($actor, $input['version_id']);
-                    }
+                    $this->warehouse->authorizeProcessing($actor, $this->warehouse->processingVersion($actor, $input['version_id']));
                 }
                 $fieldsByNode[$step['output']] = $this->fieldSemantics->advance($fieldsByNode, $step);
                 $records[$step['output']] = match ($step['type']) {
@@ -413,9 +394,7 @@ class ProcessingWorkflowService
         $directRows = [];
         foreach ($resolved as $name => $input) {
             try {
-                $directRows[$name] = $input['source'] === 'warehouse'
-                    ? array_column($this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])), 'record')
-                    : array_column($this->exchange->processingRecords($actor, $input['version_id'], $input['checksum']), 'data');
+                $directRows[$name] = array_column($this->warehouse->processingRecords($actor, $this->warehouse->processingVersion($actor, $input['version_id'])), 'record');
                 $fields[$name] = array_values(array_unique(array_merge(...array_map('array_keys', $directRows[$name]))));
             } catch (AuthorizationException|HttpException) {
                 $resolved[$name]['status'] = 'restricted';
@@ -439,21 +418,7 @@ class ProcessingWorkflowService
                 $fields[$step['output']] = $sourceFields;
             } elseif ($step['type'] === 'join') {
                 foreach ([$step['input'] => $step['left_field'], $step['with'] => $step['right_field']] as $name => $field) {
-                    if (isset($resolved[$name]) && $resolved[$name]['source'] === 'exchange') {
-                        try {
-                            $this->exchange->validateJoinKeyMeaning($actor, $resolved[$name]['version_id'], $field, $step['key_meaning']);
-                        } catch (AuthorizationException|HttpException) {
-                            $resolved[$name]['status'] = 'restricted';
-                            $resolved[$name]['message'] = 'Input access changed during inspection.';
-
-                            return $resolved;
-                        } catch (ValidationException $exception) {
-                            $resolved[$name]['status'] = 'incompatible';
-                            $resolved[$name]['message'] = implode(' ', array_merge(...array_values($exception->errors())));
-
-                            return $resolved;
-                        }
-                    } elseif (isset($resolved[$name]) && $resolved[$name]['source'] === 'warehouse') {
+                    if (isset($resolved[$name])) {
                         $version = $this->warehouse->processingVersion($actor, $resolved[$name]['version_id']);
                         $manifest = $version->getAttribute('pipeline_manifest');
                         $description = collect(is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [])->firstWhere('name', $field);

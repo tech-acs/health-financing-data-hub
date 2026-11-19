@@ -143,6 +143,9 @@ test('existing workflows cannot execute admitted warehouse inputs', function () 
 
     expect(fn () => app(ProcessingWorkflowService::class)->execute($user, $workflow, []))
         ->toThrow(ValidationException::class, 'Data lake');
+    expect(fn () => app(ProcessingWorkflowService::class)->execute($user, $workflow, ['source' => 1]))
+        ->toThrow(ValidationException::class, 'Data lake')
+        ->and(ProcessingRun::count())->toBe(0);
 });
 
 test('multiple exact inputs are pinned, failed runs retain findings and revoked access prevents inspection', function () {

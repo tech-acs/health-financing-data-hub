@@ -15,9 +15,12 @@ final class SourceIngestionPipelineSequenceValidator
      */
     public function validate(iterable $steps, array $descriptors, bool $payloadSupplied = true): void
     {
-        $artifact = $payloadSupplied
-            ? SourceIngestionArtifactType::PreservedPayload
-            : SourceIngestionArtifactType::ExternalSource;
+        $steps = collect($steps);
+        $first = $steps->first();
+        $firstAdapter = $first instanceof SourceIngestionPipelineStep ? $first->adapter_key : ($first['adapter_key'] ?? null);
+        $artifact = ! $payloadSupplied
+            ? SourceIngestionArtifactType::ExternalSource
+            : ($firstAdapter === 'file_upload' ? SourceIngestionArtifactType::UploadedFile : SourceIngestionArtifactType::PreservedPayload);
         $acquisitionCount = 0;
         $position = 0;
 

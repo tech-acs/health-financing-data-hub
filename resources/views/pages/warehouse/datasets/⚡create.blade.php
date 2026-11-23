@@ -1,11 +1,10 @@
 <?php
 
+use App\Enums\SourceIngestionPipelineStatus;
 use App\Models\SourceSubmission;
-use App\Models\SourceIngestionPipeline;
-use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
-use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -14,82 +13,68 @@ new class extends Component
     use WithFileUploads;
 
     public $file = null;
-    public string $sourceName = '';
+    public ?int $grantId = null;
+    public ?int $pipelineId = null;
     public string $seriesName = '';
     public string $coverage = '';
+    public string $concept = '';
+    public string $period = '';
+    public string $geography = '';
     public string $provenanceUri = '';
     public string $fieldDescriptions = '';
-    public ?int $pipelineId = null;
-    #[Locked]
-    public ?int $corrects = null;
 
-    public function mount(?int $corrects = null): void
+    public function mount(): void
     {
-        $this->corrects = $corrects ?? (request()->integer('corrects') ?: null);
-        if ($this->corrects !== null) {
-            $correction = $this->correction();
-            $this->fieldDescriptions = json_encode($correction->pipeline_manifest['field_descriptions'] ?? [], JSON_THROW_ON_ERROR);
+        $corrects = request()->integer('corrects');
+        if ($corrects > 0) {
+            $this->redirectRoute('warehouse.datasets.correction', ['corrects' => $corrects]);
         }
     }
 
     #[Computed]
-    public function correction(): ?WarehouseDatasetVersion
+    public function grants(): \Illuminate\Support\Collection
     {
-        if ($this->corrects === null) {
-            return null;
-        }
-        $version = app(WarehouseCollectionService::class)->view(auth()->user(), WarehouseDatasetVersion::findOrFail($this->corrects));
-        abort_unless(app(WarehouseCollectionService::class)->canCollectCorrection(auth()->user(), $version), 403);
-
-        return $version;
+        return app(WarehouseCollectionService::class)->availableGrants(auth()->user());
     }
 
     #[Computed]
-    public function correctionPipeline(): ?SourceIngestionPipeline
+    public function selectedGrant(): ?\App\Models\SourceAuthorizationGrant
     {
-        $correction = $this->correction;
-        if ($correction === null || $correction->source_ingestion_pipeline_id === null) {
-            return null;
-        }
-        return SourceIngestionPipeline::query()->with('steps')
-            ->where('data_source_id', $correction->edition->series->data_source_id)
-            ->where('status', 'ACTIVE')->latest('id')->first();
+        return $this->grants->firstWhere('id', $this->grantId);
     }
 
     #[Computed]
     public function pipelines(): \Illuminate\Support\Collection
     {
-        if (! auth()->user()->can('viewAny', SourceIngestionPipeline::class)) {
-            return collect();
-        }
+        return $this->selectedGrant?->dataSource?->ingestionPipelines
+            ->where('status', SourceIngestionPipelineStatus::Active)->values() ?? collect();
+    }
 
-        return SourceIngestionPipeline::query()->where('country_code', auth()->user()->country_code)
-            ->where('status', 'ACTIVE')->with('dataSource')->orderBy('name')->get();
+    public function updatedGrantId(): void
+    {
+        $this->reset('pipelineId', 'concept', 'period', 'geography', 'file');
+    }
+
+    public function updatedPipelineId(): void
+    {
+        $this->reset('file');
     }
 
     public function save(WarehouseCollectionService $warehouse): void
     {
         $this->authorize('create', SourceSubmission::class);
-        $attributes = [
-            'source_name' => $this->sourceName, 'series_name' => $this->seriesName,
-            'coverage' => $this->coverage, 'provenance_uri' => $this->provenanceUri ?: null,
-        ];
-        $correction = $this->correction;
-        if ($correction?->source_authorization_grant_id !== null) {
-            $descriptions = json_decode($this->fieldDescriptions, true);
-            if (! is_array($descriptions) || ! array_is_list($descriptions)) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['fieldDescriptions' => 'Enter a JSON list of field descriptions.']);
-            }
-            $version = $warehouse->collectGrantCorrection(auth()->user(), $correction, $this->file, $this->provenanceUri ?: null, $descriptions);
-        } else {
-            $version = $correction !== null
-                ? ($correction->source_ingestion_pipeline_id === null
-                    ? $warehouse->collectOriginal(auth()->user(), $attributes, $this->file, correction: $correction)
-                    : $warehouse->collectWithPipeline(auth()->user(), $this->correctionPipeline ?? throw \Illuminate\Validation\ValidationException::withMessages(['pipelineId' => 'This source has no active collection pipeline.']), $attributes, $this->file, $correction))
-                : ($this->pipelineId === null
-                    ? $warehouse->collectOriginal(auth()->user(), $attributes, $this->file)
-                    : $warehouse->collectWithPipeline(auth()->user(), SourceIngestionPipeline::findOrFail($this->pipelineId), $attributes, $this->file));
+        $this->validate(['grantId' => ['required', 'integer'], 'pipelineId' => ['required', 'integer']]);
+        $descriptions = $this->fieldDescriptions === '' ? [] : json_decode($this->fieldDescriptions, true);
+        if (! is_array($descriptions) || ! array_is_list($descriptions)) {
+            throw ValidationException::withMessages(['fieldDescriptions' => 'Enter a JSON list of field descriptions.']);
         }
+
+        $version = $warehouse->collect(auth()->user(), [
+            'grant_id' => $this->grantId, 'pipeline_id' => $this->pipelineId,
+            'series_name' => $this->seriesName, 'coverage' => $this->coverage,
+            'concept' => $this->concept, 'period' => $this->period, 'geography' => $this->geography,
+            'provenance_uri' => $this->provenanceUri ?: null, 'field_descriptions' => $descriptions,
+        ], $this->file);
 
         $this->redirectRoute('warehouse.datasets.show', $version);
     }
@@ -98,45 +83,46 @@ new class extends Component
 
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data lake', 'url' => route('warehouse.datasets.index')], ['label' => 'Collect source']]" />
-    <x-layout.page-header eyebrow="Data lake" :title="$this->correction ? 'Collect a correction' : 'Collect a source'" description="Preserve original CSV, JSON or XLSX data without preparing its contents. Access follows the source authorization." />
-    <p class="text-sm text-muted">Runtime-assembled ingestion pipelines collect source material. Built-in processing pipelines are separate and run explicitly on a collected lake version.</p>
+    <x-layout.page-header eyebrow="Data lake" title="Collect a source" description="Select an authorized source and its collection pipeline." />
     @if ($errors->any())
-        <x-ui.alert variant="danger" title="Collection needs attention">
-            <ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
-        </x-ui.alert>
+        <x-ui.alert variant="danger" title="Collection needs attention"><ul class="list-disc space-y-1 pl-5">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></x-ui.alert>
     @endif
-    <x-ui.panel title="Source details">
-        <form wire:submit="save" class="space-y-4">
-            @if ($this->correction)
-                <p class="text-sm text-muted">New version of {{ $this->correction->edition->series->name }} · {{ $this->correction->edition->coverage }}. Earlier versions and processing results remain unchanged. Preparation must be run explicitly.</p>
-                @if ($this->correction->source_ingestion_pipeline_id)
-                    <p class="text-sm text-muted">Collection uses the assigned pipeline; connector pipelines retrieve their own source.</p>
-                @endif
-                @if ($this->correction->source_authorization_grant_id)
-                    <x-ui.textarea id="correction-fields" label="Field descriptions (JSON list)" wire:model="fieldDescriptions" hint="Update descriptions if the corrected source columns have changed." />
-                @endif
-            @else
-            @can('viewAny', SourceIngestionPipeline::class)
-                <x-ui.select id="lake-pipeline" label="Collection pipeline (optional)" wire:model.live="pipelineId">
-                    <option value="">Upload an original file</option>
-                    @foreach ($this->pipelines as $pipeline)
-                        <option value="{{ $pipeline->id }}">{{ $pipeline->name }} — {{ $pipeline->dataSource->name }}</option>
-                    @endforeach
+    <x-ui.panel title="Collection details">
+        @if ($this->grants->isEmpty())
+            <x-ui.empty-state title="No assigned sources" description="Ask a source manager for an active grant and collection pipeline." icon="sources" />
+        @else
+            <form wire:submit="save" class="space-y-4">
+                <x-ui.select id="lake-source" label="Source" wire:model.live="grantId" required>
+                    <option value="">Select a source</option>
+                    @foreach ($this->grants as $grant)<option value="{{ $grant->id }}">{{ $grant->dataSource?->name }} · {{ $grant->name }}</option>@endforeach
                 </x-ui.select>
-                <p class="text-sm text-muted">Configure collection pipelines in <a class="text-primary underline" href="{{ route('administration.ingestion-pipelines') }}">ingestion pipeline administration</a>. Acquisition pipelines retrieve their own source; file pipelines require an upload. Parser settings affect the preview, not the preserved original.</p>
-            @endcan
-            @if ($pipelineId === null)
-                <x-ui.input id="lake-source-name" label="Source name" wire:model="sourceName" required />
-            @endif
-            <div class="grid gap-4 sm:grid-cols-2"><x-ui.input id="lake-series" label="Dataset name" wire:model="seriesName" required /><x-ui.input id="lake-coverage" label="Coverage" wire:model="coverage" required /></div>
-            @endif
-            <x-ui.input id="lake-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
-            @if (! in_array($this->correctionPipeline?->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
-                <x-ui.input id="lake-file" label="Source file (for upload pipelines)" type="file" wire:model="file" />
-            @endif
-            <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
-            <p wire:loading wire:target="save" class="text-sm text-muted" role="status">Collecting source data...</p>
-            <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="file,save">Collect source</x-ui.button>
-        </form>
+                @if ($this->selectedGrant)
+                    <x-ui.select id="lake-pipeline" label="Collection pipeline" wire:model.live="pipelineId" required>
+                        <option value="">Select a pipeline</option>
+                        @foreach ($this->pipelines as $pipeline)<option value="{{ $pipeline->id }}">{{ $pipeline->name }} · {{ $pipeline->version }}</option>@endforeach
+                    </x-ui.select>
+                    @if ($this->pipelines->isEmpty())<p class="text-sm text-muted">This source has no active collection pipeline. Ask a source manager to configure one.</p>@endif
+                @endif
+                @if ($this->pipelines->firstWhere('id', $pipelineId))
+                    @php($pipeline = $this->pipelines->firstWhere('id', $pipelineId))
+                    <div class="grid gap-4 sm:grid-cols-2"><x-ui.input id="lake-series" label="Dataset name" wire:model="seriesName" required /><x-ui.input id="lake-coverage" label="Coverage" wire:model="coverage" required /></div>
+                    @if (! $this->selectedGrant->source_wide)
+                    <div class="grid gap-4 sm:grid-cols-3">
+                        <x-ui.select id="lake-concept" label="Authorized concept" wire:model="concept" required><option value="">Select concept</option>@foreach ($this->selectedGrant->concepts as $item)<option value="{{ $item }}">{{ $item }}</option>@endforeach</x-ui.select>
+                        <x-ui.select id="lake-period" label="Authorized period" wire:model="period" required><option value="">Select period</option>@foreach ($this->selectedGrant->periods as $item)<option value="{{ $item }}">{{ $item }}</option>@endforeach</x-ui.select>
+                        <x-ui.select id="lake-geography" label="Authorized geography" wire:model="geography" required><option value="">Select geography</option>@foreach ($this->selectedGrant->geographies as $item)<option value="{{ $item }}">{{ $item }}</option>@endforeach</x-ui.select>
+                    </div>
+                    @endif
+                    <x-ui.input id="lake-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
+                    <x-ui.textarea id="lake-fields" label="Field descriptions (optional JSON list)" wire:model="fieldDescriptions" />
+                    @if (! in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
+                        <x-ui.input id="lake-file" label="Source file" type="file" wire:model="file" required />
+                        <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
+                    @endif
+                    <p wire:loading wire:target="save" role="status" class="text-sm text-muted">Collecting source data...</p>
+                    <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="file,save">Collect source</x-ui.button>
+                @endif
+            </form>
+        @endif
     </x-ui.panel>
 </div>

@@ -218,7 +218,7 @@ new class extends Component
             ->where('country_code', config('health_financing.instance.country_code'))
             ->findOrFail($pipelineId);
         $pipelineService->activate(auth()->user(), $pipeline);
-        $this->message = 'Pipeline activated. New submissions for its source system will use this version.';
+        $this->message = 'Pipeline activated. Authorized collectors can select it for this source.';
     }
 
     public function openRetireModal(int $pipelineId): void
@@ -350,7 +350,7 @@ new class extends Component
 
 <div class="space-y-6">
         <x-layout.breadcrumbs :items="[['label' => 'System'], ['label' => 'Sources & ingestion'], ['label' => 'Ingestion pipelines', 'url' => route('administration.ingestion-pipelines')], ...($view === 'create' ? [['label' => 'Create pipeline']] : []), ...($view === 'show' && $this->viewingPipeline ? [['label' => $this->viewingPipeline->name]] : [])]" />
-    <x-layout.page-header eyebrow="System" title="Ingestion pipelines" description="Configure versioned ingestion pipelines for source systems. Creating a new version retires the previous active version automatically.">
+    <x-layout.page-header eyebrow="System" title="Ingestion pipelines" description="Configure versioned collection pipelines for source systems. Activating a version retires the active version with the same name.">
         <x-slot name="actions">@if ($view === 'index')<x-ui.button :href="route('administration.ingestion-pipelines.create')"><x-ui.icon name="plus" size="4" /> Add pipeline</x-ui.button>@elseif ($view === 'show')<x-ui.button :href="route('administration.ingestion-pipelines')" variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to pipelines</x-ui.button>@else<x-ui.button :href="route('administration.ingestion-pipelines')" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to pipelines</x-ui.button>@endif</x-slot>
     </x-layout.page-header>
 
@@ -373,7 +373,7 @@ new class extends Component
                 </div>
             </x-ui.panel>
             <x-ui.panel title="Lifecycle" description="Pipeline versions are retained for provenance and audit.">
-                <div class="space-y-3 text-sm"><div class="flex items-center justify-between gap-3"><span class="text-muted">Execution</span><span class="font-medium text-foreground">{{ $pipelineStatus === 'ACTIVE' ? 'Available for new staging' : ($pipelineStatus === 'DRAFT' ? 'Not active' : 'Retained, not executable') }}</span></div><div class="flex items-center justify-between gap-3"><span class="text-muted">Steps</span><span class="font-medium text-foreground">{{ $pipeline->steps->count() }}</span></div><div class="flex items-center justify-between gap-3"><span class="text-muted">Version policy</span><span class="text-right font-medium text-foreground">New version supersedes active</span></div></div>
+                <div class="space-y-3 text-sm"><div class="flex items-center justify-between gap-3"><span class="text-muted">Execution</span><span class="font-medium text-foreground">{{ $pipelineStatus === 'ACTIVE' ? 'Available for new staging' : ($pipelineStatus === 'DRAFT' ? 'Not active' : 'Retained, not executable') }}</span></div><div class="flex items-center justify-between gap-3"><span class="text-muted">Steps</span><span class="font-medium text-foreground">{{ $pipeline->steps->count() }}</span></div><div class="flex items-center justify-between gap-3"><span class="text-muted">Version policy</span><span class="text-right font-medium text-foreground">Activation replaces the active version with the same name</span></div></div>
                 @if ($pipelineStatus === 'ACTIVE')<x-ui.button class="mt-5 w-full" type="button" variant="danger" wire:click="openRetireModal({{ $pipeline->id }})">Retire pipeline</x-ui.button>@endif
             </x-ui.panel>
         </div>
@@ -406,7 +406,7 @@ new class extends Component
                             <option value="{{ $dataSource->getKey() }}">{{ $dataSource->name }} ({{ $dataSource->code }})</option>
                         @endforeach
                     </x-ui.select>
-                    <x-ui.input id="pipeline-version" label="Version" wire:model="version" hint="Generated automatically per source system (for example, v1 or v2). New versions retire the previous active version." placeholder="Select a source system" readonly required />
+                    <x-ui.input id="pipeline-version" label="Version" wire:model="version" hint="Generated automatically per source system (for example, v1 or v2). Activation replaces an active pipeline with the same name." placeholder="Select a source system" readonly required />
                 </div>
                 <x-ui.input id="pipeline-name" label="Pipeline name" wire:model="name" required />
                 <x-ui.textarea id="pipeline-description" label="Description" wire:model="description" rows="2" />
@@ -496,7 +496,7 @@ new class extends Component
     @endif
     @else
 
-        <x-ui.panel title="Pipeline register" description="The active pipeline version controls ingestion for each source system. Creating a new version retires the previous active version automatically.">
+        <x-ui.panel title="Pipeline register" description="A source can have multiple active pipelines. Activating a version replaces the active version with the same name.">
             <x-data.table class="hidden md:block"><table class="min-w-full text-left text-sm"><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Pipeline</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source system</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Steps</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th><th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-muted">Actions</th></tr></thead><tbody class="divide-y divide-border">@forelse ($this->pipelines as $pipeline)<tr wire:key="pipeline-{{ $pipeline->id }}"><td class="px-5 py-4"><p class="font-medium text-foreground">{{ $pipeline->name }}</p><p class="mt-1 text-xs text-muted">v{{ $pipeline->version }}</p></td><td class="px-5 py-4 text-muted">{{ $pipeline->dataSource?->name }}</td><td class="px-5 py-4 text-muted">{{ $pipeline->steps->pluck('adapter_key')->join(' → ') }}</td><td class="px-5 py-4"><x-ui.badge :variant="$pipeline->status->value === 'ACTIVE' ? 'success' : ($pipeline->status->value === 'DRAFT' ? 'warning' : 'neutral')">{{ str($pipeline->status->value)->lower()->headline() }}</x-ui.badge></td><td class="whitespace-nowrap px-5 py-4 text-right"><div class="inline-flex items-center justify-end gap-2"><x-ui.button :href="route('administration.ingestion-pipelines.show', $pipeline)" size="compact" variant="secondary">View</x-ui.button>@if ($pipeline->status->value === 'DRAFT')<x-ui.button type="button" size="compact" wire:click="activatePipeline({{ $pipeline->id }})">Activate</x-ui.button>@elseif ($pipeline->status->value === 'ACTIVE')<x-ui.button type="button" size="compact" variant="danger" wire:click="openRetireModal({{ $pipeline->id }})">Retire</x-ui.button>@endif</div></td></tr>@empty<x-data.empty-row :colspan="5" title="No ingestion pipelines configured" description="Create a pipeline for a source system before new submissions can be processed." icon="sources" />@endforelse</tbody></table></x-data.table>
             <div class="divide-y divide-border md:hidden">@forelse ($this->pipelines as $pipeline)<article wire:key="mobile-pipeline-{{ $pipeline->id }}" class="space-y-3 p-5"><div class="flex items-start justify-between gap-3"><div><h2 class="font-medium text-foreground">{{ $pipeline->name }}</h2><p class="mt-1 text-xs text-muted">v{{ $pipeline->version }} · {{ $pipeline->dataSource?->name }}</p></div><x-ui.badge :variant="$pipeline->status->value === 'ACTIVE' ? 'success' : ($pipeline->status->value === 'DRAFT' ? 'warning' : 'neutral')">{{ str($pipeline->status->value)->lower()->headline() }}</x-ui.badge></div><p class="text-xs text-muted">{{ $pipeline->steps->pluck('adapter_key')->join(' → ') }}</p><div class="flex flex-wrap gap-2"><x-ui.button :href="route('administration.ingestion-pipelines.show', $pipeline)" size="sm" variant="secondary">View details</x-ui.button>@if ($pipeline->status->value === 'DRAFT')<x-ui.button type="button" size="sm" wire:click="activatePipeline({{ $pipeline->id }})">Activate</x-ui.button>@elseif ($pipeline->status->value === 'ACTIVE')<x-ui.button type="button" size="sm" variant="danger" wire:click="openRetireModal({{ $pipeline->id }})">Retire</x-ui.button>@endif</div></article>@empty<x-ui.empty-state title="No ingestion pipelines configured" description="Create a pipeline for a source system before new submissions can be processed." icon="sources" />@endforelse</div>
         </x-ui.panel>

@@ -36,17 +36,26 @@ test('an administrator can create a draft file pipeline for a source system', fu
         'name' => 'IFMIS file pipeline',
         'description' => 'Parse the governed IFMIS export.',
         'version' => 'v1',
-        'steps' => [[
-            'adapter_key' => 'file_parser',
-            'adapter_version' => '1.0.0',
-            'configuration' => [],
-        ]],
+        'steps' => [
+            ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ],
     ]);
 
     expect($pipeline->dataSource->is($grant->dataSource))->toBeTrue()
         ->and($pipeline->status)->toBe(SourceIngestionPipelineStatus::Draft)
-        ->and($pipeline->steps)->toHaveCount(1)
-        ->and($pipeline->steps->first()->adapter_key)->toBe('file_parser');
+        ->and($pipeline->steps)->toHaveCount(2)
+        ->and($pipeline->steps->first()->adapter_key)->toBe('file_upload');
+});
+
+test('a new file collection pipeline requires an explicit upload adapter', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = pipelineGrant($administrator, 'DRAFT');
+
+    expect(fn () => app(SourceIngestionPipelineService::class)->create($administrator, [
+        'data_source_id' => $grant->data_source_id, 'name' => 'Incomplete', 'version' => 'v1',
+        'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
+    ]))->toThrow(ValidationException::class, 'acquisition');
 });
 
 test('an active pipeline can parse a CSV through Laravel Pipeline', function () {
@@ -84,6 +93,27 @@ test('a pipeline can be activated independently of authorization grants', functi
 
     expect(app(SourceIngestionPipelineService::class)->activate($administrator, $pipeline)->status)
         ->toBe(SourceIngestionPipelineStatus::Active);
+});
+
+test('different pipelines for the same source can be active and uploads are assembled as an adapter', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = pipelineGrant($administrator);
+    $existing = $grant->dataSource->ingestionPipelines()->where('status', 'ACTIVE')->firstOrFail();
+    $service = app(SourceIngestionPipelineService::class);
+    $pipeline = $service->create($administrator, [
+        'data_source_id' => $grant->data_source_id,
+        'name' => 'Uploaded provider register', 'description' => null, 'version' => 'v2',
+        'steps' => [
+            ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ],
+    ]);
+
+    $service->activate($administrator, $pipeline);
+
+    expect($existing->fresh()->status)->toBe(SourceIngestionPipelineStatus::Active)
+        ->and($pipeline->fresh()->status)->toBe(SourceIngestionPipelineStatus::Active)
+        ->and($pipeline->steps->pluck('adapter_key')->all())->toBe(['file_upload', 'file_parser']);
 });
 
 test('API pull acquires a payload before file parser decoding', function () {
@@ -554,11 +584,15 @@ test('the pipeline builder creates a draft from Livewire', function () {
         ->test('pages::administration.ingestion-pipelines.index')
         ->assertSet('steps', [])
         ->set('view', 'create')
+        ->call('addStep', 'file_upload')
         ->call('addStep', 'file_parser')
         ->call('addStep', 'aggregation')
         ->assertHasErrors('steps')
-        ->assertSet('steps', [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['CSV', 'JSON', 'XLSX'], 'header_row' => 1, 'field_mapping' => []]]])
-        ->call('configureStep', 0)
+        ->assertSet('steps', [
+            ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['CSV', 'JSON', 'XLSX'], 'header_row' => 1, 'field_mapping' => []]],
+        ])
+        ->call('configureStep', 1)
         ->set('dataSourceId', $grant->data_source_id)
         ->assertSet('version', 'v1')
         ->set('name', 'IFMIS file pipeline')

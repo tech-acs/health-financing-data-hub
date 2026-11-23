@@ -42,9 +42,6 @@ test('an administrator can create a draft source authorization grant in Livewire
         ->test('pages::administration.authorization-grants.index')
         ->set('dataSourceId', $dataSource->id)
         ->set('sourceName', 'Ethiopia IFMIS health expenditure export')
-        ->set('concepts', ['total_health_expenditure'])
-        ->set('periods', ['FY 2024/25'])
-        ->set('geographies', ['national'])
         ->set('operations', ['access', 'staging', 'review'])
         ->set('authorizedUserIds', [$submitter->id])
         ->set('dataUsageTerms', 'Retain for seven years. Internal Ethiopia analytical reuse. No publication without owner clearance.')
@@ -59,12 +56,25 @@ test('an administrator can create a draft source authorization grant in Livewire
     $grant = SourceAuthorizationGrant::query()->firstOrFail();
 
     expect($grant->status)->toBe(SourceAuthorizationGrantStatus::Draft)
+        ->and($grant->source_wide)->toBeTrue()
+        ->and($grant->concepts)->toBe([])
         ->and($grant->country_code)->toBe('ETH')
         ->and($grant->data_source_id)->toBe($dataSource->id)
         ->and($grant->source_owner_id)->toBe($owner->id)
         ->and($grant->data_usage_terms)->toBe('Retain for seven years. Internal Ethiopia analytical reuse. No publication without owner clearance.')
         ->and($grant->authorizedUsers()->whereKey($submitter->id)->exists())->toBeTrue()
         ->and(SourceAuthorizationGrantEvent::query()->where('event_type', 'grant_created')->exists())->toBeTrue();
+});
+
+test('the grant creation page does not request reporting dimensions', function () {
+    $administrator = User::factory()->administrator()->create();
+
+    $this->actingAs($administrator)->get(route('administration.authorization-grants.create'))
+        ->assertSuccessful()
+        ->assertDontSee('id="grant-periods"', false)
+        ->assertDontSee('id="grant-concepts"', false)
+        ->assertDontSee('id="grant-geographies"', false)
+        ->assertSee('all data from this source');
 });
 
 test('a draft grant can be created before its source system has an active pipeline', function () {
@@ -471,7 +481,7 @@ test('source authorization grant events are immutable', function () {
         ->and($grant->fresh()->status)->toBe(SourceAuthorizationGrantStatus::Draft);
 });
 
-test('the grant form uses controlled selections for scope fields', function () {
+test('the grant form identifies source users operations and terms', function () {
     $administrator = User::factory()->administrator()->create();
 
     $this->actingAs($administrator)
@@ -479,15 +489,12 @@ test('the grant form uses controlled selections for scope fields', function () {
         ->assertSuccessful()
         ->assertSee('Source system')
         ->assertDontSee('Select owner')
-        ->assertSee('Reporting periods')
-        ->assertSee('Authorized domain concepts')
         ->assertSee('Data usage terms')
         ->assertSee('Describe retention requirements, permitted reuse, and conditions for publishing or sharing the data or derived outputs.')
         ->assertDontSee('Revocation contact')
         ->assertSee('Choose the actions this grant allows.')
         ->assertSeeInOrder(['Authorized users', 'Permitted operations'])
         ->assertSeeInOrder(['Permitted operations', '</fieldset>', 'Choose the actions this grant allows.'])
-        ->assertSee('Select active places from the geography catalogue.')
         ->assertDontSee('Source family');
 });
 

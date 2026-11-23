@@ -92,8 +92,10 @@ Route::middleware([
     Route::livewire('/data-warehouse/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
     Route::livewire('/data-warehouse/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
     Route::get('/data-warehouse/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
-    Route::livewire('/data-lake/datasets/{version}', 'pages::warehouse.datasets.index')
+    Route::livewire('/data-lake/datasets/{version}', 'pages::warehouse.datasets.show')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
+    Route::livewire('/data-lake/datasets/{corrects}/correction', 'pages::warehouse.datasets.correction')
+        ->can('create', SourceSubmission::class)->name('warehouse.datasets.correction');
     Route::get('/data-lake/datasets/{version}/download', fn (WarehouseCollectionService $service, WarehouseDatasetVersion $version) => $service->download(request()->user(), $version))
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.download');
 

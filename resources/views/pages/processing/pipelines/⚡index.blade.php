@@ -95,7 +95,7 @@ new class extends Component
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data processing'], ['label' => 'Built-in pipelines']]" />
     <x-layout.page-header eyebrow="Data processing" title="Built-in pipelines" description="Explicitly prepare a pinned Data lake version. Collection never starts processing automatically." />
-    <p class="text-sm text-muted">Data lake uses runtime-assembled ingestion pipelines to collect and preserve sources. Data processing uses built-in pipelines to prepare selected lake versions for warehouse admission.</p>
+    <p class="text-sm text-muted">Data lake uses configured collection pipelines to preserve sources. Data processing uses built-in pipelines to prepare selected lake versions for warehouse admission.</p>
     @if ($unavailableInput)
         <x-ui.alert variant="warning" title="Lake version unavailable">This version is not an available input. It may be incompatible or your source access may have changed. Select an available CSV version or ask a source manager for access.</x-ui.alert>
     @endif

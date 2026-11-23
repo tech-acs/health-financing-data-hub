@@ -10,6 +10,7 @@ use App\Models\SourceIngestionPipelineStep;
 use App\Services\GeographyScopeResolver;
 use App\Services\SourceIngestionPipelines\Pipes\ApiPullPipe;
 use App\Services\SourceIngestionPipelines\Pipes\FileParserPipe;
+use App\Services\SourceIngestionPipelines\Pipes\FileUploadPipe;
 use App\Services\SourceIngestionPipelines\Pipes\SftpPickupPipe;
 use App\Services\SourcePayloadParser;
 use Illuminate\Support\Facades\Validator;
@@ -30,6 +31,16 @@ class SourceIngestionAdapterRegistry
     public function descriptors(): array
     {
         return [
+            SourceIngestionAdapterKey::FileUpload->value => [
+                'label' => 'File upload',
+                'description' => 'Accepts a file supplied by the collector for this source.',
+                'version' => '1.0.0',
+                'executable' => true,
+                'stage' => SourceIngestionAdapterStage::Acquisition->value,
+                'accepts' => SourceIngestionArtifactType::UploadedFile->value,
+                'produces' => SourceIngestionArtifactType::PreservedPayload->value,
+                'configuration' => [],
+            ],
             SourceIngestionAdapterKey::FileParser->value => [
                 'label' => 'File parser',
                 'description' => 'Decodes preserved CSV, JSON, or XLSX payloads into normalized source records using configurable sheets, header rows, record paths, and field mappings.',
@@ -113,6 +124,7 @@ class SourceIngestionAdapterRegistry
     public function resolve(SourceIngestionPipelineStep $step): object
     {
         return match ($step->adapter_key) {
+            SourceIngestionAdapterKey::FileUpload->value => new FileUploadPipe,
             SourceIngestionAdapterKey::FileParser->value => new FileParserPipe($this->payloadParser, $this->geographyResolver, $step->configuration ?? []),
             SourceIngestionAdapterKey::ApiPull->value => new ApiPullPipe($step->configuration ?? []),
             SourceIngestionAdapterKey::SftpPickup->value => new SftpPickupPipe($step->configuration ?? []),

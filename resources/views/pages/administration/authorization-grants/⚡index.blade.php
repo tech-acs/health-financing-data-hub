@@ -116,9 +116,6 @@ new class extends Component
         $validated = Validator::make([
             'dataSourceId' => $this->dataSourceId,
             'name' => $this->grantName ?: $this->sourceName,
-            'concepts' => $this->concepts,
-            'periods' => $this->periods,
-            'geographies' => $this->geographies,
             'operations' => $this->operations,
             'authorizedUserIds' => $this->authorizedUserIds,
             'dataUsageTerms' => $this->dataUsageTerms,
@@ -131,18 +128,12 @@ new class extends Component
                 Rule::exists('data_sources', 'id')->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE'),
             ],
             'name' => ['required', 'string', 'max:255'],
-            'concepts' => ['required', 'array', 'min:1'],
-            'concepts.*' => [Rule::exists('domain_concepts', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
-            'periods' => ['required', 'array', 'min:1'],
-            'periods.*' => [Rule::exists('reporting_periods', 'label')->where('country_code', config('health_financing.instance.country_code'))],
-            'geographies' => ['required', 'array', 'min:1'],
-            'geographies.*' => ['string', 'max:100'],
             'operations' => ['required', 'array', 'min:1'],
             'operations.*' => ['string', Rule::in(config('health_financing.source_authorization.operations'))],
             'authorizedUserIds' => ['required', 'array', 'min:1'],
             'authorizedUserIds.*' => [Rule::exists('users', 'id')->where('country_code', config('health_financing.instance.country_code'))],
             'dataUsageTerms' => ['required', 'string', 'max:6000'],
-            'evidenceReference' => ['required', 'string', 'max:2048'],
+            'evidenceReference' => ['nullable', 'string', 'max:2048'],
             'effectiveFrom' => ['required', 'date'],
             'effectiveUntil' => ['nullable', 'date', 'after:effectiveFrom'],
         ])->validate();
@@ -153,9 +144,7 @@ new class extends Component
             'source_owner_id' => $dataSource->source_owner_id,
             'data_source_id' => $validated['dataSourceId'],
             'name' => $validated['name'],
-            'concepts' => $validated['concepts'],
-            'periods' => $validated['periods'],
-            'geographies' => $validated['geographies'],
+            'source_wide' => true,
             'operations' => $validated['operations'],
             'authorized_user_ids' => $validated['authorizedUserIds'],
             'data_usage_terms' => $validated['dataUsageTerms'],
@@ -191,8 +180,8 @@ new class extends Component
             $this->grantService->revoke($grant, auth()->user(), $validated['reason']);
         } elseif ($this->action === 'withdraw') {
             $this->grantService->withdraw(auth()->user(), $grant, [
-                'concept' => $this->withdrawConcept, 'period' => $this->withdrawPeriod,
-                'geography' => $this->withdrawGeography, 'operations' => $this->withdrawOperations,
+                'concept' => $grant->source_wide ? '*' : $this->withdrawConcept, 'period' => $grant->source_wide ? '*' : $this->withdrawPeriod,
+                'geography' => $grant->source_wide ? '*' : $this->withdrawGeography, 'operations' => $this->withdrawOperations,
             ], $this->actionReason);
         } elseif ($this->action === 'supersede') {
             $validated = Validator::make(['replacement' => $this->replacementId, 'reason' => $this->actionReason], [
@@ -405,7 +394,7 @@ new class extends Component
     <x-ui.validation-summary title="Grant requires attention" />
 
     @if ($view === 'create')
-        <x-ui.panel title="Grant terms" description="Select the source system, scope, authorized users, permitted operations, usage terms, and supporting evidence.">
+        <x-ui.panel title="Grant terms" description="The selected operations apply to all data from this source for the authorized users.">
         <form wire:submit="submitGrantForm" class="grid gap-4 md:grid-cols-2">
                 <x-ui.select id="data-source" label="Source system" wire:model.live="dataSourceId" required>
                     <option value="">Select a source system</option>
@@ -415,9 +404,6 @@ new class extends Component
             </x-ui.select>
             <x-ui.input id="grant-provider" label="Provider" :value="$this->dataSources->firstWhere('id', $dataSourceId)?->provider?->name ?? ''" placeholder="Select a source system first" readonly />
             <x-ui.input id="grant-name" label="Authorization grant name" hint="Use a human-readable title for selecting this authorization later." wire:model="grantName" required />
-            <x-ui.tag-select id="grant-periods" label="Reporting periods" property="periods" :groups="['' => $this->reportingPeriods->map(fn ($period): array => ['value' => $period->label, 'label' => $period->label])->all()]" hint="Select canonical reporting periods covered by this grant." required />
-            <x-ui.tag-select id="grant-concepts" label="Authorized domain concepts" property="concepts" :groups="$this->domainConceptOptions" hint="Select the health-financing concepts covered by this grant." required />
-            <x-ui.tag-select id="grant-geographies" label="Geographies" property="geographies" :groups="$this->geographyOptions" hint="Select active places from the geography catalogue." required />
             <fieldset class="grid gap-3 rounded-lg border border-border p-4 md:col-span-2" @error('authorizedUserIds') aria-describedby="authorized-users-error" @enderror>
                 <legend class="px-1 text-sm font-medium text-foreground">Authorized users <span aria-hidden="true" class="text-danger">*</span><span class="sr-only">(required)</span></legend>
                 <div class="flex flex-wrap gap-x-4 gap-y-2">
@@ -532,7 +518,13 @@ new class extends Component
                 @endif
                 <section aria-labelledby="grant-impact-title" class="space-y-2 rounded-md border border-border bg-surface-muted p-4 text-sm">
                     <h3 id="grant-impact-title" class="font-semibold text-foreground">Dependency impact</h3>
-                    <p class="text-muted">These outputs depend on source versions under this grant. Choose a concept, period, and geography to narrow the review; a withdrawn use blocks only that exact scope.</p>
+                    <p class="text-muted">
+                        @if ($selectedGrant->source_wide)
+                            These outputs depend on this source-wide grant. A withdrawn use applies to all data covered by the grant.
+                        @else
+                            These outputs depend on source versions under this grant. Choose a concept, period, and geography to narrow the review; a withdrawn use blocks only that exact scope.
+                        @endif
+                    </p>
                     @if (collect($this->dependencyImpact)->every(fn ($ids) => $ids === []))
                         <p class="text-muted">No recorded dependencies for this scope.</p>
                     @else
@@ -581,9 +573,13 @@ new class extends Component
                     </section>
                 @endif
                 @if ($action === 'withdraw')
+                    @if (! $selectedGrant->source_wide)
                     <x-ui.select label="Concept" wire:model.live="withdrawConcept" required><option value="">Select concept</option>@foreach ($selectedGrant->concepts ?? [] as $concept)<option value="{{ $concept }}">{{ $concept }}</option>@endforeach</x-ui.select>
                     <x-ui.select label="Period" wire:model.live="withdrawPeriod" required><option value="">Select period</option>@foreach ($selectedGrant->periods ?? [] as $period)<option value="{{ $period }}">{{ $period }}</option>@endforeach</x-ui.select>
                     <x-ui.select label="Geography" wire:model.live="withdrawGeography" required><option value="">Select geography</option>@foreach ($selectedGrant->geographies ?? [] as $geography)<option value="{{ $geography }}">{{ $geography }}</option>@endforeach</x-ui.select>
+                    @else
+                        <p class="text-sm text-muted">Selected uses will be withdrawn for all data from this source.</p>
+                    @endif
                     <fieldset class="space-y-2 rounded-md border border-border p-3"><legend class="px-1 text-sm font-medium text-foreground">Uses to withdraw</legend><div class="flex flex-wrap gap-3">@foreach ($selectedGrant->operations ?? [] as $operation)<x-ui.checkbox wire:model="withdrawOperations" value="{{ $operation }}" :label="str($operation)->headline()" />@endforeach</div></fieldset>
                 @endif
                 @if ($action === 'supersede')

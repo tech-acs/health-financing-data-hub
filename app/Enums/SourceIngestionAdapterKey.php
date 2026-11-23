@@ -4,6 +4,7 @@ namespace App\Enums;
 
 enum SourceIngestionAdapterKey: string
 {
+    case FileUpload = 'file_upload';
     case FileParser = 'file_parser';
     case Aggregation = 'aggregation';
     case OpenHimGateway = 'openhim_gateway';

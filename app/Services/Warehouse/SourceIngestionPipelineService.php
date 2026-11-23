@@ -85,6 +85,9 @@ class SourceIngestionPipelineService
         if (collect($validated['steps'])->contains('adapter_key', 'aggregation')) {
             throw ValidationException::withMessages(['steps' => 'Aggregation belongs in Data Processing. Collection pipelines may only acquire and parse source data.']);
         }
+        if (! in_array($validated['steps'][0]['adapter_key'] ?? null, ['file_upload', 'api_pull', 'sftp_pickup'], true)) {
+            throw ValidationException::withMessages(['steps' => 'Choose an acquisition adapter as the first pipeline step.']);
+        }
         $validated['steps'] = collect($validated['steps'])->map(function (array $step): array {
             $step['configuration'] = $this->registry->validateConfiguration($step['adapter_key'], $step['configuration'] ?? []);
 
@@ -99,7 +102,7 @@ class SourceIngestionPipelineService
                 'data_source_id' => $dataSource->getKey(),
                 'country_code' => $dataSource->country_code,
                 'name' => $validated['name'],
-                'description' => $validated['description'],
+                'description' => $validated['description'] ?? null,
                 'version' => $validated['version'],
                 'status' => SourceIngestionPipelineStatus::Draft,
                 'created_by_user_id' => $administrator->id,
@@ -129,6 +132,7 @@ class SourceIngestionPipelineService
         return DB::transaction(function () use ($administrator, $pipeline): SourceIngestionPipeline {
             SourceIngestionPipeline::query()
                 ->where('data_source_id', $pipeline->data_source_id)
+                ->where('name', $pipeline->name)
                 ->where('status', SourceIngestionPipelineStatus::Active->value)
                 ->update([
                     'status' => SourceIngestionPipelineStatus::Retired->value,

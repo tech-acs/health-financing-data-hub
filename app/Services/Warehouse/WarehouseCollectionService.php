@@ -192,8 +192,15 @@ class WarehouseCollectionService
     /** @param array<string, mixed> $attributes */
     public function collect(User $actor, array $attributes, ?UploadedFile $file = null): WarehouseDatasetVersion
     {
+        $sourceWide = SourceAuthorizationGrant::query()->whereKey($attributes['grant_id'] ?? null)->value('source_wide');
+        if ($sourceWide) {
+            $attributes['concept'] = '*';
+            $attributes['period'] = '*';
+            $attributes['geography'] = '*';
+        }
         $input = Validator::make($attributes, [
             'grant_id' => ['required', 'integer'],
+            'pipeline_id' => ['sometimes', 'required', 'integer'],
             'series_name' => ['required', 'string', 'max:255'],
             'coverage' => ['required', 'string', 'max:100'],
             'concept' => ['required', 'string'],
@@ -211,7 +218,8 @@ class WarehouseCollectionService
             'period' => $input['period'], 'geography' => $input['geography'],
         ]);
         $pipeline = SourceIngestionPipeline::query()->with('steps')->where('data_source_id', $grant->data_source_id)
-            ->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')->latest('id')->first();
+            ->where('country_code', config('health_financing.instance.country_code'))->where('status', 'ACTIVE')
+            ->when(isset($input['pipeline_id']), fn ($query) => $query->whereKey($input['pipeline_id']))->latest('id')->first();
         if ($pipeline === null) {
             throw ValidationException::withMessages(['grant_id' => 'This source has no active collection pipeline.']);
         }

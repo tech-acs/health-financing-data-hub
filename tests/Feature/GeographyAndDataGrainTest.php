@@ -51,11 +51,11 @@ test('active geography children block archiving and archived parents block react
     Livewire::actingAs($administrator)->test('pages::administration.geographies.index')->call('reactivateGeography', $woreda->id)->assertHasErrors('archive');
 });
 
-test('grant creation exposes only active catalogue selectors', function () {
+test('source-wide grant creation does not require a geography selector', function () {
     $administrator = User::factory()->administrator()->create();
     $this->actingAs($administrator)->get('/administration/authorization-grants/create')
         ->assertSuccessful()
-        ->assertSee('Select active places from the geography catalogue.')
+        ->assertDontSee('id="grant-geographies"', false)
         ->assertDontSee('Type a geography and press Enter.');
 
 });

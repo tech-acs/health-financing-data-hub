@@ -32,7 +32,7 @@ test('a collected version links to its eligible built-in processing input and wa
         ->assertSeeHtml('<span class="min-w-0 break-all">SHA-256:')
         ->assertSee(route('processing.pipelines.index', ['version' => $version->id]));
     $this->get(route('processing.pipelines.index', ['version' => $version->id]))
-        ->assertSuccessful()->assertSee('runtime-assembled')->assertSee('built-in');
+        ->assertSuccessful()->assertSee('configured collection pipelines')->assertSee('built-in');
     Livewire::withQueryParams(['version' => $version->id])
         ->test('pages::processing.pipelines.index')
         ->assertSet('versionId', $version->id)
@@ -84,13 +84,19 @@ test('a user admits and discovers a prepared provider register without an accoun
 
 test('a user collects and explicitly prepares a correction without changing earlier results', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
-    Storage::fake('local');
+    Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
     $user->assignRole('exchange-analyst');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+    $grant->authorizedUsers()->attach($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
     $this->actingAs($user);
 
     Livewire::test('pages::warehouse.datasets.create')
-        ->set('sourceName', 'Source')->set('seriesName', 'Providers')->set('coverage', '2026')
+        ->set('grantId', $grant->id)->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Providers')->set('coverage', '2026')
+        ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
+        ->set('fieldDescriptions', '[{"name":"id","meaning":"Identifier"},{"name":"name","meaning":"Name"}]')
         ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old clinic\n"))
         ->call('save')->assertHasNoErrors();
     $first = WarehouseDatasetVersion::query()->sole();
@@ -99,14 +105,15 @@ test('a user collects and explicitly prepares a correction without changing earl
     $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $firstRun->id)->firstOrFail();
 
     $this->get(route('warehouse.datasets.show', $first))->assertSee('Collect a correction')->assertSee('Run #'.$firstRun->id);
-    $this->get(route('warehouse.datasets.create', ['corrects' => $first->id]))->assertSuccessful()->assertSee('New version of Providers');
-    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+    $this->get(route('warehouse.datasets.correction', $first->id))->assertSuccessful()->assertSee('New version of Providers');
+    Livewire::test('pages::warehouse.datasets.correction', ['corrects' => $first->id])
+        ->set('pipelineId', $pipeline->id)
         ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New clinic\n"))
         ->call('save')->assertHasNoErrors();
     $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
     expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
         ->and($second->version_number)->toBe(2)
-        ->and(Storage::disk('local')->get($first->file_path))->toBe("id,name\n1,Old clinic\n")
+        ->and(Storage::disk(config('filesystems.default'))->get($first->file_path))->toBe("id,name\n1,Old clinic\n")
         ->and(BuiltInPipelineRun::query()->count())->toBe(1)
         ->and(ExchangeDataset::query()->count())->toBe(1);
     $this->get(route('exchange.datasets.show', $dataset))->assertSee('Old clinic')->assertDontSee('New clinic');
@@ -116,7 +123,8 @@ test('a user collects and explicitly prepares a correction without changing earl
     $secondRun = BuiltInPipelineRun::query()->latest('id')->firstOrFail();
     $this->get(route('processing.pipelines.runs.show', $firstRun))->assertSee('Old clinic')->assertDontSee('New clinic');
     $this->get(route('exchange.datasets.show', $dataset))->assertSee('Old clinic')->assertDontSee('New clinic');
-    $this->get(route('warehouse.datasets.show', $second))->assertSee('v1')->assertSee('v2')->assertSee('Run #'.$secondRun->id);
+    $this->get(route('warehouse.datasets.index'))->assertSee('v1')->assertSee('v2');
+    $this->get(route('warehouse.datasets.show', $second))->assertSee('Run #'.$secondRun->id);
 });
 
 test('an authorized user collects a grant backed correction with the original scope', function () {
@@ -127,7 +135,8 @@ test('an authorized user collects a grant backed correction with the original sc
     $grant->authorizedUsers()->attach($user);
     $first = app(WarehouseCollectionService::class)->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'id', 'meaning' => 'Identifier'], ['name' => 'name', 'meaning' => 'Name']]], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old\n"));
     $this->actingAs($user)->get(route('warehouse.datasets.show', $first))->assertSee('Collect a correction');
-    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])
+    Livewire::test('pages::warehouse.datasets.correction', ['corrects' => $first->id])
+        ->set('pipelineId', $grant->dataSource->ingestionPipelines()->firstOrFail()->id)
         ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,New\n"))->call('save')->assertHasNoErrors();
     $second = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
     expect($second->warehouse_dataset_edition_id)->toBe($first->warehouse_dataset_edition_id)
@@ -136,7 +145,7 @@ test('an authorized user collects a grant backed correction with the original sc
     $grant->update(['operations' => ['access']]);
     $this->get(route('warehouse.datasets.show', $first))->assertDontSee('Collect a correction');
     $grant->update(['status' => 'REVOKED']);
-    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])->assertForbidden();
+    Livewire::test('pages::warehouse.datasets.correction', ['corrects' => $first->id])->assertForbidden();
 });
 
 test('a private correction cannot be collected by another user', function () {
@@ -145,8 +154,8 @@ test('a private correction cannot be collected by another user', function () {
     $owner = User::factory()->create();
     $other = User::factory()->create();
     $first = app(WarehouseCollectionService::class)->collectOriginal($owner, ['source_name' => 'Source', 'series_name' => 'Providers', 'coverage' => '2026'], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic\n"));
-    $this->actingAs($other)->get(route('warehouse.datasets.create', ['corrects' => $first->id]))->assertForbidden();
-    Livewire::test('pages::warehouse.datasets.create', ['corrects' => $first->id])->assertForbidden();
+    $this->actingAs($other)->get(route('warehouse.datasets.correction', $first->id))->assertForbidden();
+    Livewire::test('pages::warehouse.datasets.correction', ['corrects' => $first->id])->assertForbidden();
 });
 
 test('failed and malformed outputs cannot be admitted', function () {

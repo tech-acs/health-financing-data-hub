@@ -20,7 +20,7 @@ class SourceAuthorizationGrant extends Model
 
     protected $fillable = [
         'data_source_id', 'source_owner_id', 'country_code', 'name', 'concepts', 'periods',
-        'geographies', 'operations', 'data_usage_terms', 'evidence_reference',
+        'geographies', 'operations', 'data_usage_terms', 'evidence_reference', 'source_wide',
         'effective_from', 'effective_until', 'status', 'superseded_by_id', 'revoked_by_user_id',
         'revocation_reason', 'created_by_user_id', 'reviewed_by_user_id', 'activated_by_user_id', 'approval_work_id',
     ];
@@ -30,7 +30,7 @@ class SourceAuthorizationGrant extends Model
         return [
             'concepts' => 'array', 'periods' => 'array', 'geographies' => 'array', 'operations' => 'array',
             'effective_from' => 'datetime', 'effective_until' => 'datetime',
-            'status' => SourceAuthorizationGrantStatus::class,
+            'status' => SourceAuthorizationGrantStatus::class, 'source_wide' => 'boolean',
         ];
     }
 

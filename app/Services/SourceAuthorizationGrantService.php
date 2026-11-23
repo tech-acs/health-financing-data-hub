@@ -45,6 +45,9 @@ class SourceAuthorizationGrantService
     public function impact(User $administrator, SourceAuthorizationGrant $grant, array $scope = []): array
     {
         Gate::forUser($administrator)->authorize('view', $grant);
+        if ($grant->source_wide && in_array('*', $scope, true)) {
+            $scope = [];
+        }
         $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'derived_indicator' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
         foreach (WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
             ->where('source_authorization_grant_id', $grant->id)->lazyById(200) as $version) {
@@ -120,9 +123,9 @@ class SourceAuthorizationGrantService
     {
         Gate::forUser($administrator)->authorize('update', $grant);
         $validated = Validator::make([...$scope, 'reason' => $reason], [
-            'concept' => ['required', 'string', Rule::in($grant->concepts ?? [])],
-            'period' => ['required', 'string', Rule::in($grant->periods ?? [])],
-            'geography' => ['required', 'string', Rule::in($grant->geographies ?? [])],
+            'concept' => ['required', 'string', Rule::in($grant->source_wide ? ['*'] : ($grant->concepts ?? []))],
+            'period' => ['required', 'string', Rule::in($grant->source_wide ? ['*'] : ($grant->periods ?? []))],
+            'geography' => ['required', 'string', Rule::in($grant->source_wide ? ['*'] : ($grant->geographies ?? []))],
             'operations' => ['required', 'array', 'min:1'],
             'operations.*' => ['required', 'distinct', Rule::in($grant->operations ?? [])],
             'reason' => ['required', 'string', 'min:10', 'max:2000'],
@@ -182,6 +185,9 @@ class SourceAuthorizationGrantService
     /** Redact immutable source material only after a recorded retention withdrawal; preserve identity and checksums for audit. */
     private function purgeIsolatedMaterial(User $administrator, SourceAuthorizationGrant $grant, SourceAuthorizationWithdrawal $withdrawal): void
     {
+        if ($grant->source_wide) {
+            throw ValidationException::withMessages(['decision' => 'Source-wide retention withdrawals require isolation before material can be purged.']);
+        }
         $scope = $withdrawal->only(['concept', 'period', 'geography']);
         $impact = $this->impact($administrator, $grant, $scope);
         $submissions = SourceSubmission::query()->where('country_code', $grant->country_code)
@@ -257,15 +263,11 @@ class SourceAuthorizationGrantService
             ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>=', now()))->first();
 
         return $grant !== null
-            && in_array($scope['concept'], $grant->concepts ?? [], true)
-            && in_array($scope['period'], $grant->periods ?? [], true)
-            && in_array($scope['geography'], $grant->geographies ?? [], true)
+            && ($grant->source_wide || in_array($scope['concept'], $grant->concepts ?? [], true))
+            && ($grant->source_wide || in_array($scope['period'], $grant->periods ?? [], true))
+            && ($grant->source_wide || in_array($scope['geography'], $grant->geographies ?? [], true))
             && in_array($operation, $grant->operations ?? [], true)
-            && ! SourceAuthorizationWithdrawal::query()->where('source_authorization_grant_id', $grantId)
-                ->where('country_code', config('health_financing.instance.country_code'))
-                ->where('concept', $scope['concept'])->where('period', $scope['period'])
-                ->where('geography', $scope['geography'])
-                ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists();
+            && ! $this->isUseWithdrawn($grantId, $scope, $operation);
     }
 
     /** @param array<string, mixed> $scope */
@@ -276,8 +278,10 @@ class SourceAuthorizationGrantService
         }
 
         return SourceAuthorizationWithdrawal::query()->where('country_code', config('health_financing.instance.country_code'))
-            ->where('source_authorization_grant_id', $grantId)->where('concept', $scope['concept'])
-            ->where('period', $scope['period'])->where('geography', $scope['geography'])
+            ->where('source_authorization_grant_id', $grantId)
+            ->when($scope['concept'] !== '*', fn ($query) => $query->whereIn('concept', [$scope['concept'], '*']))
+            ->when($scope['period'] !== '*', fn ($query) => $query->whereIn('period', [$scope['period'], '*']))
+            ->when($scope['geography'] !== '*', fn ($query) => $query->whereIn('geography', [$scope['geography'], '*']))
             ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists();
     }
 
@@ -287,17 +291,23 @@ class SourceAuthorizationGrantService
     public function create(User $administrator, array $attributes): SourceAuthorizationGrant
     {
         Gate::forUser($administrator)->authorize('create', SourceAuthorizationGrant::class);
+        $sourceWide = ($attributes['source_wide'] ?? false) === true;
+        if ($sourceWide) {
+            $attributes['concepts'] = [];
+            $attributes['periods'] = [];
+            $attributes['geographies'] = [];
+        }
         if (isset($attributes['source_name']) && ! isset($attributes['name'])) {
             $attributes['name'] = $attributes['source_name'];
         }
         $validated = Validator::make($attributes, [
             'data_source_id' => ['required', 'integer', 'exists:data_sources,id'],
             'name' => ['required', 'string', 'max:255'],
-            'concepts' => ['required', 'array', 'min:1'],
+            'concepts' => [$sourceWide ? 'present' : 'required', 'array', ...($sourceWide ? [] : ['min:1'])],
             'concepts.*' => ['required', 'string', Rule::exists('domain_concepts', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
-            'periods' => ['required', 'array', 'min:1'],
+            'periods' => [$sourceWide ? 'present' : 'required', 'array', ...($sourceWide ? [] : ['min:1'])],
             'periods.*' => ['required', 'string', Rule::exists('reporting_periods', 'label')->where('country_code', config('health_financing.instance.country_code'))],
-            'geographies' => ['required', 'array', 'min:1'],
+            'geographies' => [$sourceWide ? 'present' : 'required', 'array', ...($sourceWide ? [] : ['min:1'])],
             'geographies.*' => ['required', Rule::exists('geographies', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
             'operations' => ['required', 'array', 'min:1'],
             'operations.*' => ['required', Rule::enum(SourceAuthorizationOperation::class)],
@@ -322,9 +332,10 @@ class SourceAuthorizationGrantService
             throw ValidationException::withMessages(['authorized_user_ids' => 'Every authorized user must belong to Ethiopia.']);
         }
 
-        $grant = DB::transaction(function () use ($administrator, $dataSource, $validated, $authorizedUserIds): SourceAuthorizationGrant {
+        $grant = DB::transaction(function () use ($administrator, $dataSource, $validated, $authorizedUserIds, $sourceWide): SourceAuthorizationGrant {
             $grant = SourceAuthorizationGrant::create([
                 ...$validated,
+                'source_wide' => $sourceWide,
                 'source_owner_id' => $dataSource->getAttribute('source_owner_id'),
                 'country_code' => config('health_financing.instance.country_code'),
                 'status' => SourceAuthorizationGrantStatus::Draft,
@@ -459,7 +470,7 @@ class SourceAuthorizationGrantService
     }
 
     /**
-     * @param  array{grant_id: int, concept: string, period: string, geography: string, operation: string}  $request
+     * @param  array<string, mixed>  $request
      */
     public function authorize(User $actor, array $request): SourceAuthorizationGrant
     {
@@ -467,7 +478,7 @@ class SourceAuthorizationGrantService
             'grant_id' => ['required', 'integer'],
             'concept' => ['required', 'string', 'max:255'],
             'period' => ['required', 'string', 'max:50'],
-            'geography' => ['required', Rule::exists('geographies', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true)],
+            'geography' => ['required', 'string', Rule::when(($request['geography'] ?? null) !== '*', Rule::exists('geographies', 'code')->where('country_code', config('health_financing.instance.country_code'))->where('is_active', true))],
             'operation' => ['required', 'string', Rule::in(config('health_financing.source_authorization.operations'))],
         ])->validate();
         if ($actor->country_code !== config('health_financing.instance.country_code')) {
@@ -497,14 +508,11 @@ class SourceAuthorizationGrantService
         if ($grant === null
             || $grant->sourceOwner?->getAttribute('country_code') !== config('health_financing.instance.country_code')
             || ! $grant->authorizedUsers()->whereKey($actor->id)->exists()
-            || ! is_array($concepts) || ! in_array($concept, $concepts, true)
-            || ! is_array($periods) || ! in_array($period, $periods, true)
-            || ! is_array($geographies) || ! in_array($geography, $geographies, true)
+            || (! $grant->source_wide && (! is_array($concepts) || ! in_array($concept, $concepts, true)))
+            || (! $grant->source_wide && (! is_array($periods) || ! in_array($period, $periods, true)))
+            || (! $grant->source_wide && (! is_array($geographies) || ! in_array($geography, $geographies, true)))
             || ! is_array($operations) || ! in_array($operation, $operations, true)
-            || SourceAuthorizationWithdrawal::query()->where('source_authorization_grant_id', $request['grant_id'])
-                ->where('country_code', config('health_financing.instance.country_code'))
-                ->where('concept', $concept)->where('period', $period)->where('geography', $geography)
-                ->where(fn ($query) => $query->whereJsonContains('operations', $operation)->orWhereJsonContains('operations', 'retention'))->exists()) {
+            || $this->isUseWithdrawn($request['grant_id'], compact('concept', 'period', 'geography'), $operation)) {
             throw new AuthorizationException('No valid Ethiopia source authorization grant covers this request.');
         }
 

@@ -1,9 +1,12 @@
 <?php
 
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceIngestionPipeline;
 use App\Models\SourceIngestionPipelineStep;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\SourceAuthorizationGrantService;
+use App\Services\Warehouse\SourceIngestionPipelineService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
@@ -32,6 +35,45 @@ function warehouseInput(SourceAuthorizationGrant $grant): array
         'provenance_uri' => 'https://example.test/budget'];
 }
 
+test('source-wide grants permit collection without reporting dimensions', function () {
+    Storage::fake(config('filesystems.default'));
+    $collector = User::factory()->create();
+    $grant = warehouseGrant($collector);
+    $grant->update(['source_wide' => true, 'concepts' => [], 'periods' => [], 'geographies' => []]);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+
+    Livewire::actingAs($collector)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $pipeline->id)
+        ->assertDontSee('Authorized concept')->assertDontSee('Authorized period')->assertDontSee('Authorized geography')
+        ->set('seriesName', 'Register')->set('coverage', '2026')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic"))
+        ->call('save')->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect($version->authorized_scope)->toBe(['concept' => '*', 'period' => '*', 'geography' => '*']);
+    $this->actingAs($collector)->get(route('warehouse.datasets.show', $version))->assertSuccessful();
+    expect(fn () => app(WarehouseCollectionService::class)->authorizeProcessing($collector, $version))->toThrow(AuthorizationException::class);
+    $grant->update(['operations' => ['access', 'staging', 'transformation']]);
+    app(WarehouseCollectionService::class)->authorizeProcessing($collector, $version);
+    $grant->update(['status' => 'REVOKED']);
+    $this->actingAs($collector)->get(route('warehouse.datasets.show', $version))->assertForbidden();
+});
+
+test('source-wide withdrawals block the selected operation across the source', function () {
+    $administrator = User::factory()->administrator()->create();
+    $collector = User::factory()->create();
+    $grant = warehouseGrant($collector);
+    $grant->update(['source_wide' => true, 'concepts' => [], 'periods' => [], 'geographies' => []]);
+    $service = app(SourceAuthorizationGrantService::class);
+    $scope = ['concept' => '*', 'period' => '*', 'geography' => '*'];
+
+    $service->authorize($collector, ['grant_id' => $grant->id, ...$scope, 'operation' => 'staging']);
+    $service->withdraw($administrator, $grant, [...$scope, 'operations' => ['staging']], 'Consent withdrawn by provider.');
+    expect(fn () => $service->authorize($collector, ['grant_id' => $grant->id, ...$scope, 'operation' => 'staging']))
+        ->toThrow(AuthorizationException::class);
+    $service->authorize($collector, ['grant_id' => $grant->id, ...$scope, 'operation' => 'access']);
+});
+
 test('collection preserves raw generic rows without requiring an accounting round or starting processing', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
@@ -46,6 +88,161 @@ test('collection preserves raw generic rows without requiring an accounting roun
         ->and($version->pipeline_manifest['pipeline_version'])->toBe('v1')
         ->and(WarehouseDatasetVersion::count())->toBe(1);
     expect(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($raw);
+});
+
+test('a collector can use the selected active pipeline for their authorized source', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $selected = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $other = SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id, 'status' => 'ACTIVE', 'version' => 'v2',
+    ]);
+    SourceIngestionPipelineStep::create([
+        'source_ingestion_pipeline_id' => $other->id, 'position' => 1,
+        'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => [],
+    ]);
+
+    $version = app(WarehouseCollectionService::class)->collect($user, [
+        ...warehouseInput($grant), 'pipeline_id' => $selected->id,
+    ], UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"));
+
+    expect($version->source_ingestion_pipeline_id)->toBe($selected->id);
+});
+
+test('a file upload adapter accepts a file through a configured collection pipeline', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id, 'status' => 'ACTIVE', 'version' => 'v2',
+    ]);
+    foreach (['file_upload', 'file_parser'] as $position => $adapter) {
+        SourceIngestionPipelineStep::create([
+            'source_ingestion_pipeline_id' => $pipeline->id, 'position' => $position + 1,
+            'adapter_key' => $adapter, 'adapter_version' => '1.0.0', 'configuration' => [],
+        ]);
+    }
+
+    $version = app(WarehouseCollectionService::class)->collect($user, [
+        ...warehouseInput($grant), 'pipeline_id' => $pipeline->id,
+    ], UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"));
+
+    expect($version->status)->toBe('READY')->and($version->preview[0]['amount'])->toBe('10');
+});
+
+test('a collector cannot run a pipeline belonging to a different source', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $otherPipeline = SourceIngestionPipeline::factory()->create(['status' => 'ACTIVE']);
+
+    expect(fn () => app(WarehouseCollectionService::class)->collect($user, [
+        ...warehouseInput($grant), 'pipeline_id' => $otherPipeline->id,
+    ], UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10")))
+        ->toThrow(ValidationException::class);
+});
+
+test('a collector chooses an authorized source and pipeline on the collection page', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $pipeline->steps()->update(['position' => 2]);
+    SourceIngestionPipelineStep::create([
+        'source_ingestion_pipeline_id' => $pipeline->id, 'position' => 1,
+        'adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => [],
+    ]);
+
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Budget extract')->set('coverage', '2024')
+        ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
+        ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"))
+        ->call('save')->assertHasNoErrors();
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    expect($version->source_ingestion_pipeline_id)->toBe($pipeline->id);
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $version))
+        ->assertSuccessful()->assertSee('Budget extract')->assertDontSee('Dataset editions');
+    $this->get(route('warehouse.datasets.index'))
+        ->assertSuccessful()->assertSee('Budget extract')->assertSee('Collect correction')
+        ->assertSee(route('warehouse.datasets.correction', $version))->assertDontSee('Parsing preview');
+});
+
+test('a manager builds a file upload pipeline for an authorized collector to use', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $collector = User::factory()->create();
+    $grant = warehouseGrant($collector);
+    $pipelines = app(SourceIngestionPipelineService::class);
+    $pipeline = $pipelines->create($manager, [
+        'data_source_id' => $grant->data_source_id, 'name' => 'Manual register', 'version' => 'v2',
+        'steps' => [
+            ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
+            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
+        ],
+    ]);
+    $pipelines->activate($manager, $pipeline);
+
+    Livewire::actingAs($collector)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->assertSee('Manual register')
+        ->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Register')->set('coverage', '2024')
+        ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
+        ->set('file', UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Clinic"))
+        ->call('save')->assertHasNoErrors();
+
+    expect(WarehouseDatasetVersion::query()->sole()->source_ingestion_pipeline_id)->toBe($pipeline->id);
+});
+
+test('a collector cannot submit without an authorized source or pipeline', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.create')
+        ->set('seriesName', 'Unassigned')->set('coverage', '2024')
+        ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"))
+        ->call('save')->assertHasErrors(['grantId', 'pipelineId']);
+
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0);
+});
+
+test('a collector cannot use a source grant assigned to someone else', function () {
+    Storage::fake(config('filesystems.default'));
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $grant = warehouseGrant($owner);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+
+    Livewire::actingAs($other)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $pipeline->id)
+        ->set('seriesName', 'Budget')->set('coverage', '2024')
+        ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
+        ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"))
+        ->call('save')->assertForbidden();
+
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0);
+});
+
+test('a correction uses an authorized pipeline and preserves the original edition', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $original = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant),
+        UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"));
+
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.correction', ['corrects' => $original->id])
+        ->set('pipelineId', $pipeline->id)
+        ->set('concept', 'tampered')
+        ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,11"))
+        ->call('save')->assertHasNoErrors();
+
+    $correction = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
+    expect($correction->warehouse_dataset_edition_id)->toBe($original->warehouse_dataset_edition_id)
+        ->and($correction->version_number)->toBe(2)
+        ->and($original->fresh()->preview[0]['amount'])->toBe('10');
 });
 
 test('corrections stay in their coverage edition without replacing other editions or selecting current automatically', function () {
@@ -119,6 +316,15 @@ test('warehouse screens expose assigned collections but deny unassigned version 
     $this->get(route('warehouse.datasets.download', $version->id))->assertForbidden();
 });
 
+test('a collector can see the collect source action on the dataset index', function () {
+    $collector = User::factory()->create();
+
+    $this->actingAs($collector)->get(route('warehouse.datasets.index'))
+        ->assertSuccessful()
+        ->assertSee('Collect a source')
+        ->assertSee(route('warehouse.datasets.create'));
+});
+
 test('a manager explicitly selects a ready version and cannot select a structurally blocked one', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
@@ -158,12 +364,12 @@ test('a contributor can execute the assigned pipeline from the warehouse screen'
     $contributor = User::factory()->create();
     $grant = warehouseGrant($contributor);
 
-    Livewire::actingAs($contributor)->test('pages::warehouse.datasets.index')
-        ->set('grantId', $grant->id)
+    Livewire::actingAs($contributor)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $grant->dataSource->ingestionPipelines()->firstOrFail()->id)
         ->set('seriesName', 'Budget extract')->set('coverage', 'March 2024')
         ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
         ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nHospital,125"))
-        ->call('collect')->assertHasNoErrors()->assertSee('Parsing preview');
+        ->call('save')->assertHasNoErrors();
 
     expect(WarehouseDatasetVersion::query()->firstOrFail()->status)->toBe('READY');
 });

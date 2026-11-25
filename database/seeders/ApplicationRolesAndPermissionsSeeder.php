@@ -15,6 +15,8 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
     public function run(): void
     {
         $administratorPermissions = [
+            'execute:tabular-preparation',
+            'admit:tabular-datasets',
             'view:exchange-datasets',
             'export:exchange-datasets',
             'manage:roles',
@@ -73,6 +75,7 @@ class ApplicationRolesAndPermissionsSeeder extends Seeder
         ];
 
         $approverPermissions = [
+            'admit:tabular-datasets',
             'view:exchange-datasets',
             'export:exchange-datasets',
             'view:approval-inbox',

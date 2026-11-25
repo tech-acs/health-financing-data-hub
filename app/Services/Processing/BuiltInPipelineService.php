@@ -67,7 +67,7 @@ class BuiltInPipelineService
         abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
         $this->expireRuns($actor);
 
-        return BuiltInPipelineRun::query()->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
+        return BuiltInPipelineRun::query()->where('pipeline', 'provider-register')->where('executed_by_user_id', $actor->id)->latest('id')->limit(50)->get();
     }
 
     /** @return Collection<int, BuiltInPipelineRun> */
@@ -75,7 +75,7 @@ class BuiltInPipelineService
     {
         $this->lake->view($actor, $version);
 
-        return BuiltInPipelineRun::query()->where('executed_by_user_id', $actor->id)
+        return BuiltInPipelineRun::query()->where('pipeline', 'provider-register')->where('executed_by_user_id', $actor->id)
             ->where('warehouse_dataset_version_id', $version->id)->latest('id')->limit(50)->get()
             ->filter(function (BuiltInPipelineRun $run) use ($actor): bool {
                 try {

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BuiltInPipelineRun;
 use App\Models\DerivedIndicator;
 use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
@@ -14,6 +15,7 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceRow;
 use App\Models\StagedSource;
 use App\Models\StatisticalReleasePackage;
+use App\Models\TabularPreparationRevision;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -119,6 +121,12 @@ class SourceRetentionPurgeService
     public function purge(SourceAuthorizationGrant $grant, array $impact): void
     {
         $country = $grant->country_code;
+        BuiltInPipelineRun::query()->where('country_code', $country)->whereIn('warehouse_dataset_version_id', $impact['warehouse'])->update([
+            'status' => 'PURGED', 'output' => '[]', 'findings' => '[]', 'configuration' => '[]', 'statistics' => '[]',
+        ]);
+        TabularPreparationRevision::query()->where('country_code', $country)->whereIn('reference_version_id', $impact['warehouse'])->update([
+            'status' => 'PURGED', 'configuration' => '[]',
+        ]);
         foreach (GhedSubmissionPackage::query()->where('country_code', $country)->whereIn('id', $impact['ghed_submission'])->get() as $submission) {
             $this->removeFile('local', $submission->storage_identity);
             DB::table('ghed_submission_packages')->where('country_code', $country)->where('id', $submission->id)->update([

@@ -9,6 +9,7 @@ use App\Enums\SourceAuthorizationOperation;
 use App\Enums\SourceIngestionPipelineStatus;
 use App\Exceptions\SourceAuthorizationGrantTransitionException;
 use App\Models\ApprovalWork;
+use App\Models\BuiltInPipelineRun;
 use App\Models\DataSource;
 use App\Models\DerivedIndicator;
 use App\Models\ExchangeDataset;
@@ -41,14 +42,14 @@ class SourceAuthorizationGrantService
 {
     public function __construct(private readonly ApprovalService $approvalService, private readonly ReleaseAuthorizationImpactService $releaseImpact, private readonly DatasetDependencyService $dependencies, private readonly SourceRetentionPurgeService $retentionPurge) {}
 
-    /** @param array<string, string> $scope @return array{warehouse: array<int, int>, processing_run: array<int, int>, exchange: array<int, int>, sha_account: array<int, int>, derived_indicator: array<int, int>, release: array<int, int>, ghed_submission: array<int, int>, national_report: array<int, int>, simulator_run: array<int, int>} */
+    /** @param array<string, string> $scope @return array<string, array<int, int>> */
     public function impact(User $administrator, SourceAuthorizationGrant $grant, array $scope = []): array
     {
         Gate::forUser($administrator)->authorize('view', $grant);
         if ($grant->source_wide && in_array('*', $scope, true)) {
             $scope = [];
         }
-        $impact = ['warehouse' => [], 'processing_run' => [], 'exchange' => [], 'sha_account' => [], 'derived_indicator' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
+        $impact = ['warehouse' => [], 'processing_run' => [], 'built_in_run' => [], 'exchange' => [], 'sha_account' => [], 'derived_indicator' => [], 'release' => [], 'ghed_submission' => [], 'national_report' => [], 'simulator_run' => []];
         foreach (WarehouseDatasetVersion::query()->where('country_code', $grant->country_code)
             ->where('source_authorization_grant_id', $grant->id)->lazyById(200) as $version) {
             if ($scope !== [] && array_intersect_assoc($scope, $version->authorized_scope ?? []) !== $scope) {
@@ -61,12 +62,16 @@ class SourceAuthorizationGrantService
                 }
             }
         }
+        $impact['built_in_run'] = BuiltInPipelineRun::query()->where('country_code', $grant->country_code)
+            ->whereIn('warehouse_dataset_version_id', $impact['warehouse'])->pluck('id')->all();
         foreach (ExchangeDataset::query()->select(['id', 'country_code', 'processing_run_id', 'metadata'])->where('country_code', $grant->country_code)->lazyById(200) as $dataset) {
             if (collect($dataset->metadata['access_conditions'] ?? [])->contains(fn ($condition): bool => is_array($condition)
                 && ($condition['grant_id'] ?? null) === $grant->id
                 && ($scope === [] || array_intersect_assoc($scope, $condition['scope'] ?? []) === $scope))) {
                 $impact['exchange'][] = $dataset->id;
-                $impact['processing_run'][] = $dataset->processing_run_id;
+                if ($dataset->processing_run_id !== null) {
+                    $impact['processing_run'][] = $dataset->processing_run_id;
+                }
             }
         }
         if ($impact['exchange'] !== []) {
@@ -212,20 +217,21 @@ class SourceAuthorizationGrantService
             if ($path === null || $path === '') {
                 continue;
             }
-            $disk = $material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default');
+            $disk = $material instanceof WarehouseDatasetVersion ? $material->storageDisk() : ($material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default'));
             if (SourceSubmission::query()->withoutInstanceScope()->where('file_path', $path)
                 ->whereNotIn('id', $submissions->modelKeys())->exists()
                 || StagedSource::query()->withoutInstanceScope()->where('file_path', $path)
                     ->where(fn ($query) => $query->where('storage_disk', $disk)->when($disk === config('filesystems.default'), fn ($query) => $query->orWhereNull('storage_disk')))
                     ->whereNotIn('id', $staged->modelKeys())->exists()
-                || ($disk === config('filesystems.default') && WarehouseDatasetVersion::query()->withoutInstanceScope()
-                    ->where('file_path', $path)->whereNotIn('id', $versions->modelKeys())->exists())) {
+                || WarehouseDatasetVersion::query()->withoutInstanceScope()
+                    ->where('file_path', $path)->whereNotIn('id', $versions->modelKeys())->get()
+                    ->contains(fn (WarehouseDatasetVersion $other): bool => $other->storageDisk() === $disk)) {
                 throw ValidationException::withMessages(['decision' => 'A preserved file is also used outside this scope. Isolate it before purging.']);
             }
         }
         foreach ([...$submissions, ...$staged, ...$versions] as $material) {
             $path = $material->file_path;
-            $disk = Storage::disk($material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default'));
+            $disk = Storage::disk($material instanceof WarehouseDatasetVersion ? $material->storageDisk() : ($material instanceof StagedSource ? ($material->storage_disk ?? config('filesystems.default')) : config('filesystems.default')));
             if ($path !== null && $path !== '' && $disk->exists($path) && ! $disk->delete($path)) {
                 throw ValidationException::withMessages(['decision' => 'The preserved material could not be removed. Retry retention review.']);
             }
@@ -245,7 +251,7 @@ class SourceAuthorizationGrantService
             ]);
         }
         foreach ($versions as $version) {
-            $version->update(['preview' => [], 'file_path' => '', 'pipeline_manifest' => []]);
+            WarehouseDatasetVersion::query()->whereKey($version->id)->update(['preview' => '[]', 'file_path' => '', 'pipeline_manifest' => '[]']);
         }
         $this->retentionPurge->purge($grant, $impact);
     }

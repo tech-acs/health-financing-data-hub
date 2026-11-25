@@ -1,0 +1,497 @@
+<?php
+
+namespace App\Services\Processing;
+
+use App\Jobs\PrepareTabularDataset;
+use App\Models\BuiltInPipelineRun;
+use App\Models\TabularPreparationRevision;
+use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
+use App\Services\Warehouse\WarehouseCollectionService;
+use Composer\InstalledVersions;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+class TabularPreparationService
+{
+    public function __construct(private readonly WarehouseCollectionService $lake, private readonly RawRecordReader $reader) {}
+
+    /** @return Collection<int, TabularPreparationRevision> */
+    public function revisions(User $actor): Collection
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+
+        return TabularPreparationRevision::query()->where('country_code', $actor->country_code)->latest('id')->get()
+            ->filter(function (TabularPreparationRevision $revision) use ($actor): bool {
+                try {
+                    $this->revision($actor, $revision);
+
+                    return true;
+                } catch (AuthorizationException|HttpException|ValidationException) {
+                    return false;
+                }
+            })->values();
+    }
+
+    public function revision(User $actor, TabularPreparationRevision $revision): TabularPreparationRevision
+    {
+        abort_unless($revision->country_code === $actor->country_code && $revision->status !== 'PURGED', 403);
+        if ($revision->status === 'DRAFT') {
+            $this->authorizeManager($actor);
+        }
+        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+
+        return $revision;
+    }
+
+    /** @return Collection<int, BuiltInPipelineRun> */
+    public function runs(User $actor): Collection
+    {
+        $this->expire();
+
+        return BuiltInPipelineRun::query()->where('pipeline', 'tabular')->where('country_code', $actor->country_code)
+            ->when(! Gate::forUser($actor)->allows('manage:ingestion-pipelines'), fn ($query) => $query->where('executed_by_user_id', $actor->id))
+            ->latest('id')->limit(50)->get()->filter(function (BuiltInPipelineRun $run) use ($actor): bool {
+                try {
+                    $this->view($actor, $run);
+
+                    return true;
+                } catch (AuthorizationException|HttpException|ValidationException) {
+                    return false;
+                }
+            })->values();
+    }
+
+    public function execute(User $actor, int $versionId, TabularPreparationRevision $revision): BuiltInPipelineRun
+    {
+        Gate::forUser($actor)->authorize('execute:tabular-preparation');
+        $input = WarehouseDatasetVersion::findOrFail($versionId);
+        $revision = $revision->fresh();
+        $this->authorizePair($actor, $input, $revision);
+        $limits = config('tabular.limits');
+        $limits['seconds'] = min(300, max(1, $limits['seconds']));
+        $run = Cache::lock('tabular-run-admission', 15)->block(5, function () use ($actor, $input, $revision, $limits): BuiltInPipelineRun {
+            $this->expire();
+            $active = BuiltInPipelineRun::query()->where('pipeline', 'tabular')->whereIn('status', ['QUEUED', 'RUNNING']);
+            if ((clone $active)->where('executed_by_user_id', $actor->id)->count() >= $limits['per_user']
+                || $active->count() >= $limits['per_instance']) {
+                throw ValidationException::withMessages(['run' => 'The active preparation limit has been reached. Wait or cancel a run before explicitly starting another.']);
+            }
+
+            return BuiltInPipelineRun::create([
+                'country_code' => $actor->country_code, 'executed_by_user_id' => $actor->id,
+                'warehouse_dataset_version_id' => $input->id, 'tabular_preparation_revision_id' => $revision->id,
+                'pipeline' => 'tabular', 'pipeline_version' => '1.0.0', 'configuration_version' => $revision->content_hash,
+                'configuration' => $revision->configuration, 'input_checksum' => $input->checksum,
+                'status' => 'QUEUED', 'output' => [], 'findings' => [], 'statistics' => ['scan_complete' => false],
+                'deadline_at' => now()->addSeconds($limits['seconds']),
+                'runtime' => ['limits' => $limits, 'schema_version' => $revision->schema_version,
+                    'input' => ['series_id' => $input->edition->warehouse_dataset_series_id, 'edition_id' => $input->warehouse_dataset_edition_id,
+                        'version_id' => $input->id, 'disk' => $input->storageDisk(), 'path' => $input->file_path, 'checksum' => $input->checksum]],
+            ]);
+        });
+        try {
+            PrepareTabularDataset::dispatch($run->id)->afterCommit();
+        } catch (\Throwable $exception) {
+            $this->interrupt($run->id);
+            throw $exception;
+        }
+
+        return $run;
+    }
+
+    public function process(int $runId): void
+    {
+        $this->expire();
+        $claimed = BuiltInPipelineRun::query()->whereKey($runId)->where('pipeline', 'tabular')->where('status', 'QUEUED')
+            ->where('deadline_at', '>', now())->update(['status' => 'RUNNING', 'started_at' => now()]);
+        if ($claimed === 0) {
+            return;
+        }
+        $run = BuiltInPipelineRun::findOrFail($runId);
+        try {
+            $actor = User::findOrFail($run->executed_by_user_id);
+            Gate::forUser($actor)->authorize('execute:tabular-preparation');
+            $revision = TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id);
+            $this->authorizePair($actor, $run->input, $revision);
+            $runtime = $run->getAttribute('runtime');
+            $runtime['versions'] = ['pipeline' => '1.0.0', 'parser' => RawRecordReader::STRICT_CSV_VERSION, 'php' => PHP_VERSION,
+                'framework' => InstalledVersions::getPrettyVersion('laravel/framework')];
+            BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->update(['runtime' => json_encode($runtime, JSON_THROW_ON_ERROR)]);
+            if ($runtime['input']['disk'] !== $run->input->storageDisk() || $runtime['input']['path'] !== $run->input->file_path
+                || ! hash_equals($run->input_checksum, $run->input->checksum) || ! hash_equals($run->configuration_version, $revision->content_hash)) {
+                throw new \RuntimeException('Pinned input or configuration identity changed.');
+            }
+            $result = $this->prepare($run->input, $run->getAttribute('configuration'), $runtime['limits'], false, function () use ($runId): void {
+                $current = BuiltInPipelineRun::findOrFail($runId);
+                if ($current->status !== 'RUNNING' || $current->getAttribute('deadline_at')->isPast()) {
+                    throw new \RuntimeException('interrupted: This run was cancelled, interrupted or exceeded its deadline.');
+                }
+            });
+            $actor = $actor->fresh();
+            Gate::forUser($actor)->authorize('execute:tabular-preparation');
+            $this->authorizePair($actor, $run->input->fresh(), $revision->fresh());
+            $successful = $result['scan_complete'] && $result['issue_counts'] === [] && $result['rows'] !== [];
+            $statistics = $result;
+            unset($statistics['rows'], $statistics['findings']);
+            BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
+                'status' => $successful ? 'SUCCEEDED' : 'FAILED', 'completed_at' => now(),
+                'output' => json_encode($successful ? $result['rows'] : [], JSON_THROW_ON_ERROR),
+                'findings' => json_encode($result['findings'], JSON_THROW_ON_ERROR),
+                'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
+            ]);
+        } catch (\RuntimeException|ValidationException $exception) {
+            $this->fail($runId, $exception->getMessage());
+        } catch (\Throwable $exception) {
+            $this->interrupt($runId);
+        }
+        $this->expire();
+    }
+
+    public function interrupt(int $runId): void
+    {
+        BuiltInPipelineRun::query()->whereKey($runId)->where('pipeline', 'tabular')->whereIn('status', ['QUEUED', 'RUNNING'])->update([
+            'status' => 'FAILED', 'completed_at' => now(), 'output' => '[]',
+            'findings' => json_encode([['code' => 'interrupted', 'severity' => 'blocking', 'message' => 'Execution was interrupted or authorization changed. Check current access and explicitly start a new run.']], JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    private function fail(int $runId, string $message): void
+    {
+        BuiltInPipelineRun::query()->whereKey($runId)->where('pipeline', 'tabular')->where('status', 'RUNNING')->update([
+            'status' => 'FAILED', 'completed_at' => now(), 'output' => '[]',
+            'findings' => json_encode([['code' => 'input_incompatible', 'severity' => 'blocking',
+                'message' => mb_substr($message, 0, 500)]], JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    public function expire(): void
+    {
+        BuiltInPipelineRun::query()->where('pipeline', 'tabular')->whereIn('status', ['QUEUED', 'RUNNING'])->where('deadline_at', '<=', now())->update([
+            'status' => 'TIMED_OUT', 'completed_at' => now(), 'output' => '[]',
+            'findings' => json_encode([['code' => 'deadline', 'severity' => 'blocking', 'message' => 'The execution deadline expired. Explicitly start a new run to retry.']], JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    public function view(User $actor, BuiltInPipelineRun $run): BuiltInPipelineRun
+    {
+        $run = $run->fresh();
+        abort_unless($run->pipeline === 'tabular' && $actor->country_code === $run->country_code
+            && ($run->executed_by_user_id === $actor->id || Gate::forUser($actor)->allows('manage:ingestion-pipelines')), 403);
+        $this->authorizeInput($actor, $run->input);
+        $this->expire();
+
+        return $run->refresh();
+    }
+
+    public function cancel(User $actor, BuiltInPipelineRun $run): void
+    {
+        $run = $this->view($actor, $run);
+        Gate::forUser($actor)->authorize('execute:tabular-preparation');
+        BuiltInPipelineRun::query()->whereKey($run->id)->whereIn('status', ['QUEUED', 'RUNNING'])->update([
+            'status' => 'CANCELLED', 'completed_at' => now(), 'output' => '[]',
+        ]);
+    }
+
+    public function authorizeAdmission(User $actor, BuiltInPipelineRun $run): void
+    {
+        $this->authorizeInput($actor, $run->input);
+        abort_unless($actor->country_code === $run->country_code, 403);
+        if ($run->status !== 'SUCCEEDED' || $run->pipeline_version !== '1.0.0' || $run->output === []
+            || ! ($run->getAttribute('statistics')['scan_complete'] ?? false) || $run->getAttribute('findings') !== []) {
+            throw ValidationException::withMessages(['admission' => 'Only a complete successful nonempty candidate without blocking findings can be admitted.']);
+        }
+        $identity = $run->getAttribute('runtime')['input'] ?? [];
+        if (($identity['disk'] ?? null) !== $run->input->storageDisk()
+            || ($identity['path'] ?? null) !== $run->input->file_path
+            || ! hash_equals($run->input_checksum, $run->input->checksum)) {
+            throw ValidationException::withMessages(['admission' => 'Pinned input storage identity changed; admission is blocked.']);
+        }
+        $stream = Storage::disk($identity['disk'])->readStream($identity['path']);
+        if (! is_resource($stream)) {
+            throw ValidationException::withMessages(['admission' => 'Pinned original is unavailable; admission is blocked.']);
+        }
+        try {
+            $hash = hash_init('sha256');
+            $bytes = 0;
+            while (! feof($stream)) {
+                $chunk = fread($stream, 8192);
+                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                    throw ValidationException::withMessages(['admission' => 'Pinned original could not be read; admission is blocked.']);
+                }
+                $bytes += strlen($chunk);
+                if ($bytes > 10 * 1024 * 1024) {
+                    throw ValidationException::withMessages(['admission' => 'Pinned original exceeds the processing limit; admission is blocked.']);
+                }
+                hash_update($hash, $chunk);
+            }
+            if (! hash_equals($run->input_checksum, hash_final($hash))) {
+                throw ValidationException::withMessages(['admission' => 'Pinned original checksum differs; admission is blocked.']);
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function preview(User $actor, int $versionId, TabularPreparationRevision $revision): array
+    {
+        $this->authorizePreviewCapability($actor, $revision);
+        $input = WarehouseDatasetVersion::findOrFail($versionId);
+        $revision = $revision->fresh();
+        $this->authorizePair($actor, $input, $revision, preview: true);
+        $result = $this->prepare($input, $revision->configuration, config('tabular.limits'), true, static function (): void {});
+        $this->authorizePair($actor, $input->fresh(), $revision, preview: true);
+
+        return $result;
+    }
+
+    public function authorizePreview(User $actor, int $versionId, TabularPreparationRevision $revision): void
+    {
+        $this->authorizePreviewCapability($actor, $revision);
+        $this->authorizePair($actor, WarehouseDatasetVersion::findOrFail($versionId), $revision, preview: true);
+    }
+
+    private function authorizePreviewCapability(User $actor, TabularPreparationRevision $revision): void
+    {
+        if ($revision->status === 'DRAFT' && Gate::forUser($actor)->allows('manage:ingestion-pipelines')) {
+            return;
+        }
+        Gate::forUser($actor)->authorize('execute:tabular-preparation');
+    }
+
+    private function authorizePair(User $actor, WarehouseDatasetVersion $input, TabularPreparationRevision $revision, bool $preview = false): void
+    {
+        $this->authorizeInput($actor, $input);
+        abort_unless($revision->country_code === $actor->country_code && $revision->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
+        if ($revision->status !== 'AVAILABLE') {
+            abort_unless($preview && $revision->status === 'DRAFT', 403);
+            $this->authorizeManager($actor);
+        }
+        if ($revision->schema_version !== 1 || ! hash_equals($revision->content_hash, hash('sha256', json_encode($revision->configuration, JSON_THROW_ON_ERROR)))) {
+            throw ValidationException::withMessages(['revision' => 'This revision is unsupported or its content hash differs. Ask a manager for a new revision.']);
+        }
+        if (($input->getAttribute('pipeline_manifest')['field_descriptions'] ?? []) !== $revision->configuration['source_metadata']
+            || $input->edition->coverage !== $revision->configuration['source_coverage']) {
+            throw ValidationException::withMessages(['input' => 'Source meanings, units or coverage changed. Ask a manager for a new revision.']);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     * @param  array<string, int>  $limits
+     * @return array<string, mixed>
+     */
+    private function prepare(WarehouseDatasetVersion $input, array $settings, array $limits, bool $preview, callable $checkpoint): array
+    {
+        $started = microtime(true);
+        $startedMemory = memory_get_usage(false);
+        $guard = static function () use ($started, $startedMemory, $limits, $checkpoint): void {
+            $checkpoint();
+            if (microtime(true) - $started >= $limits['seconds']) {
+                throw new \RuntimeException('deadline: Execution deadline exceeded.');
+            }
+            if (memory_get_usage(false) - $startedMemory >= $limits['memory_bytes']) {
+                throw new \RuntimeException('memory_limit: Worker memory limit exceeded.');
+            }
+        };
+        $result = ['sample_only' => $preview, 'scan_complete' => false, 'bound_reached' => false, 'scanned' => 0, 'included' => 0,
+            'rows' => [], 'findings' => [], 'issue_counts' => [], 'findings_truncated' => false,
+            'metadata_assurance' => $settings['source_metadata'] === [] ? 'UNVERIFIED' : 'VERIFIED'];
+        $source = null;
+        $stream = null;
+        try {
+            if (count($settings['fields']) > $limits['selected_columns']) {
+                throw new \RuntimeException('selected_column_limit: Too many selected columns.');
+            }
+            $source = Storage::disk($input->storageDisk())->readStream($input->file_path);
+            $stream = fopen('php://temp/maxmemory:1048576', 'w+b');
+            if (! is_resource($source) || ! is_resource($stream)) {
+                throw new \RuntimeException('missing_input: The original is unavailable.');
+            }
+            $hash = hash_init('sha256');
+            $size = 0;
+            while (! feof($source)) {
+                $guard();
+                $chunk = fread($source, 8192);
+                if ($chunk === false || ($chunk === '' && ! feof($source))) {
+                    throw new \RuntimeException('read_failed: The original could not be read.');
+                }
+                $size += strlen($chunk);
+                if ($size > $limits['bytes']) {
+                    throw new \RuntimeException('byte_limit: The original exceeds the file byte limit.');
+                }
+                hash_update($hash, $chunk);
+                if (fwrite($stream, $chunk) !== strlen($chunk)) {
+                    throw new \RuntimeException('read_failed: Unable to stage the original for bounded parsing.');
+                }
+            }
+            if (! hash_equals($input->checksum, hash_final($hash))) {
+                throw new \RuntimeException('checksum: Original checksum differs from the pinned version.');
+            }
+            rewind($stream);
+            $prefix = fread($stream, 3);
+            rewind($stream);
+            if ($prefix === "\xEF\xBB\xBF") {
+                fseek($stream, 3);
+            }
+            $header = null;
+            foreach ($this->reader->strictCsv($stream, $limits, $guard) as $record) {
+                $guard();
+                if ($header === null) {
+                    $header = $record['values'];
+                    if ($header !== $settings['expected_headers']) {
+                        throw new \RuntimeException('headers: Source headers differ from the expected positional labels. Ask a manager for a new revision.');
+                    }
+
+                    continue;
+                }
+                if ($result['scanned'] >= $limits['records']) {
+                    throw new \RuntimeException('record_limit: The source exceeds the scanned-record limit.');
+                }
+                $result['scanned']++;
+                if (count($record['values']) !== count($header)) {
+                    throw new \RuntimeException('width: Record '.$record['record'].' does not match the header width.');
+                }
+                $data = [];
+                $states = [];
+                foreach ($settings['fields'] as $field) {
+                    $value = $record['values'][$field['position'] - 1];
+                    $data[$field['name']] = $value === '' ? null : $value;
+                    $states[$field['name']] = $value === '' ? 'empty' : 'present';
+                    if ($field['required'] && $value === '') {
+                        $result['issue_counts']['required'] = ($result['issue_counts']['required'] ?? 0) + 1;
+                        if (count($result['findings']) < $limits['findings']) {
+                            $result['findings'][] = ['code' => 'required', 'severity' => 'blocking', 'rule' => 'required',
+                                'record' => $record['record'], 'source_column' => $field['position'], 'output_column' => $field['name'],
+                                'state' => 'empty', 'message' => 'Supply the required text value in the source and collect a correction.'];
+                        } else {
+                            $result['findings_truncated'] = true;
+                        }
+                    }
+                }
+                $result['rows'][] = ['data' => $data, 'source_states' => $states,
+                    'lineage' => ['version_id' => $input->id, 'record' => $record['record'], 'offset' => $record['offset']],
+                    ...($preview ? ['source' => $record['values']] : [])];
+                $result['included']++;
+                if ($preview && ($result['included'] >= 100 || $result['scanned'] >= 1000)) {
+                    $result['bound_reached'] = true;
+                    break;
+                }
+            }
+            $result['scan_complete'] = ! $result['bound_reached'];
+            if (! $preview && $result['included'] === 0) {
+                throw new \RuntimeException('empty_output: The complete input produced no records.');
+            }
+        } catch (\RuntimeException $exception) {
+            $result['scan_complete'] = false;
+            [$code, $message] = array_pad(explode(': ', $exception->getMessage(), 2), 2, 'Preparation failed.');
+            $result['issue_counts'][$code] = ($result['issue_counts'][$code] ?? 0) + 1;
+            if (count($result['findings']) < $limits['findings']) {
+                $result['findings'][] = ['code' => $code, 'severity' => 'blocking', 'rule' => $code, 'message' => $message];
+            } else {
+                $result['findings_truncated'] = true;
+            }
+        } finally {
+            if (is_resource($source)) {
+                fclose($source);
+            }
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, mixed> $configuration */
+    public function saveDraft(User $actor, int $versionId, array $configuration, ?TabularPreparationRevision $draft = null): TabularPreparationRevision
+    {
+        $this->authorizeManager($actor);
+        $input = WarehouseDatasetVersion::findOrFail($versionId);
+        $this->authorizeInput($actor, $input);
+        $settings = Validator::make($configuration, [
+            'name' => ['required', 'string', 'max:255'],
+            'target_series' => ['required', 'alpha_dash:ascii', 'lowercase', 'max:100'],
+            'description' => ['required', 'string', 'max:2000'],
+            'expected_headers' => ['required', 'array', 'min:1', 'max:1000'],
+            'expected_headers.*' => ['present', 'nullable', 'string', 'max:65536'],
+            'coverage' => ['present', 'nullable', 'string', 'max:255'],
+            'requires_review' => ['required', 'boolean'],
+            'fields' => ['required', 'array', 'min:1', 'max:100'],
+            'fields.*' => ['required', 'array:position,name,meaning,required'],
+            'fields.*.position' => ['required', 'integer', 'min:1', 'max:'.count($configuration['expected_headers'] ?? [])],
+            'fields.*.name' => ['required', 'regex:/^[a-zA-Z_][a-zA-Z0-9_]*$/D', 'max:100', 'distinct:strict'],
+            'fields.*.meaning' => ['required', 'string', 'max:1000'],
+            'fields.*.required' => ['required', 'boolean'],
+        ])->validate();
+        $settings['parser'] = ['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',', 'header_record' => 1];
+        $settings['source_metadata'] = $input->getAttribute('pipeline_manifest')['field_descriptions'] ?? [];
+        $settings['source_coverage'] = $input->edition->coverage;
+
+        return DB::transaction(function () use ($actor, $input, $settings, $draft): TabularPreparationRevision {
+            if ($draft !== null) {
+                $draft = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($draft->id);
+                abort_unless($draft->country_code === $actor->country_code && $draft->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
+                if ($draft->status !== 'DRAFT') {
+                    throw ValidationException::withMessages(['revision' => 'Copy the available revision to a new draft before changing interpretation.']);
+                }
+            }
+            $attributes = [
+                'country_code' => $actor->country_code, 'warehouse_dataset_series_id' => $input->edition->warehouse_dataset_series_id,
+                'reference_version_id' => $input->id, 'created_by_user_id' => $actor->id,
+                'name' => $settings['name'], 'status' => 'DRAFT', 'schema_version' => 1,
+                'configuration' => $settings, 'content_hash' => hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR)),
+            ];
+            if ($draft === null) {
+                return TabularPreparationRevision::create($attributes);
+            }
+            $draft->update($attributes);
+
+            return $draft->refresh();
+        });
+    }
+
+    public function makeAvailable(User $actor, TabularPreparationRevision $revision): TabularPreparationRevision
+    {
+        $this->authorizeManager($actor);
+
+        return DB::transaction(function () use ($actor, $revision): TabularPreparationRevision {
+            $revision = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($revision->id);
+            abort_unless($revision->country_code === $actor->country_code, 403);
+            $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+            if ($revision->status === 'DRAFT') {
+                $revision->update(['status' => 'AVAILABLE']);
+            }
+
+            return $revision->refresh();
+        });
+    }
+
+    private function authorizeManager(User $actor): void
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
+        Gate::forUser($actor)->authorize('manage:ingestion-pipelines');
+    }
+
+    private function authorizeInput(User $actor, WarehouseDatasetVersion $input): void
+    {
+        abort_unless($actor->country_code === config('health_financing.instance.country_code') && $input->country_code === $actor->country_code, 403);
+        if ($input->source_authorization_grant_id === null) {
+            $this->lake->view($actor, $input);
+        } else {
+            $this->lake->authorizeProcessing($actor, $input);
+            $this->lake->authorizeResultDisclosure($actor, $input);
+        }
+        if ($input->format !== 'CSV') {
+            throw ValidationException::withMessages(['input' => 'Select a headered UTF-8 comma-delimited CSV lake version.']);
+        }
+    }
+}

@@ -14,6 +14,7 @@ use App\Models\WarehouseDatasetVersion;
 use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Processing\DatasetDependencyService;
 use App\Services\Processing\ProcessingFieldSemantics;
+use App\Services\Processing\TabularPreparationService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -26,10 +27,13 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ExchangeDatasetService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics, private readonly BuiltInPipelineService $builtInPipelines) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics, private readonly BuiltInPipelineService $builtInPipelines, private readonly TabularPreparationService $tabular) {}
 
     public function admitBuiltIn(User $actor, BuiltInPipelineRun $run): ExchangeDataset
     {
+        if ($run->pipeline === 'tabular') {
+            return $this->admitTabular($actor, $run);
+        }
         $this->authorizeCapability($actor, 'view:exchange-datasets');
         $run = $this->builtInPipelines->view($actor, $run);
         if ($run->status !== 'SUCCEEDED' || $run->pipeline !== 'provider-register' || $run->pipeline_version !== '1.0.0') {
@@ -76,6 +80,65 @@ class ExchangeDatasetService
                 ],
             ]);
             $this->dependencies->record($run->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
+
+            return $dataset;
+        });
+    }
+
+    private function admitTabular(User $actor, BuiltInPipelineRun $run): ExchangeDataset
+    {
+        $this->authorizeCapability($actor, 'admit:tabular-datasets');
+
+        return DB::transaction(function () use ($actor, $run): ExchangeDataset {
+            $run = BuiltInPipelineRun::query()->lockForUpdate()->findOrFail($run->id);
+            $this->tabular->authorizeAdmission($actor, $run);
+            $input = $run->input->load('edition.series');
+            $settings = $run->getAttribute('configuration');
+            $key = $settings['target_series'];
+            $conditions = $input->source_authorization_grant_id === null ? [] : [$this->warehouse->exchangeConditions($actor, $input->id)];
+            if ($settings['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->where('requires_review', true)->exists()) {
+                throw ValidationException::withMessages(['admission' => 'Independent review is required. This candidate remains blocked until tabular review support is available.']);
+            }
+            $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+            $fields = array_map(fn (array $field): array => ['name' => $field['name'], 'type' => 'string', 'meaning' => $field['meaning'], 'required' => $field['required']], $settings['fields']);
+            foreach ($run->output as $row) {
+                if (array_keys($row['data']) !== array_column($fields, 'name')) {
+                    throw ValidationException::withMessages(['admission' => 'The candidate does not match its ordered contract.']);
+                }
+                foreach ($fields as $field) {
+                    $value = $row['data'][$field['name']];
+                    if ((! is_string($value) && $value !== null) || ($field['required'] && ($value === null || $value === ''))) {
+                        throw ValidationException::withMessages(['admission' => 'The candidate violates its text contract.']);
+                    }
+                }
+            }
+            $coverage = $settings['coverage'] ?? $input->edition->coverage;
+            ExchangeDatasetEdition::query()->insertOrIgnore(['country_code' => $actor->country_code, 'dataset_key' => $key, 'coverage' => $coverage, 'last_version' => 0]);
+            $edition = ExchangeDatasetEdition::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->where('coverage', $coverage)->lockForUpdate()->firstOrFail();
+            foreach (ExchangeDataset::query()->where('exchange_dataset_edition_id', $edition->id)->get() as $previous) {
+                if ($previous->metadata['fields'] !== $fields) {
+                    throw ValidationException::withMessages(['admission' => 'The target has a different field contract. A manager must declare a new target series.']);
+                }
+            }
+            $edition->increment('last_version');
+            $dataset = ExchangeDataset::create([
+                'country_code' => $actor->country_code, 'built_in_pipeline_run_id' => $run->id,
+                'exchange_dataset_edition_id' => $edition->id, 'output_name' => 'table', 'version_number' => $edition->last_version,
+                'records' => $run->output, 'metadata' => [
+                    'dataset_key' => $key, 'name' => $settings['name'], 'description' => $settings['description'], 'coverage' => $coverage, 'fields' => $fields,
+                    'quality' => ['status' => 'PASSED', 'findings' => []],
+                    'provenance' => ['run_id' => $run->id, 'workflow' => 'Tabular dataset preparation', 'workflow_version' => $run->pipeline_version,
+                        'configuration' => $settings, 'configuration_version' => $run->configuration_version,
+                        'runtime' => $run->getAttribute('runtime'), 'statistics' => $run->getAttribute('statistics'), 'admitted_by_user_id' => $actor->id,
+                        'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
+                    'access_conditions' => $conditions, 'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id : null,
+                    'availability' => 'EXCHANGE_ONLY',
+                ],
+            ]);
+            $this->dependencies->record($actor->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
 
             return $dataset;
         });

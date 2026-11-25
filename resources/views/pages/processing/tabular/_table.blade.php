@@ -1,0 +1,24 @@
+@if ($rows !== [])
+    <x-ui.panel title="Prepared text values" description="Source order and configured field order are preserved. Scroll horizontally for wide tables. Missing values are labelled and are distinct from zero.">
+        <x-data.table>
+            <table class="min-w-full divide-y divide-border text-left text-sm">
+                <caption class="sr-only">Prepared values and original source record coordinates</caption>
+                <thead class="bg-surface-muted"><tr>
+                    <th scope="col" class="px-4 py-3">Source record</th>
+                    @foreach (array_keys($rows[0]['data']) as $name)<th scope="col" class="px-4 py-3">{{ $name }}</th>@endforeach
+                    @if (isset($rows[0]['source']))<th scope="col" class="px-4 py-3">Source values (positional)</th>@endif
+                </tr></thead>
+                <tbody class="divide-y divide-border">
+                    @foreach ($rows as $row)
+                        <tr><th scope="row" class="px-4 py-3">{{ $row['lineage']['record'] }}</th>
+                            @foreach ($row['data'] as $value)<td class="whitespace-pre-wrap px-4 py-3">{{ $value === null ? 'Missing (empty source cell)' : $value }}</td>@endforeach
+                            @if (isset($row['source']))<td class="px-4 py-3">{{ json_encode($row['source'], JSON_UNESCAPED_UNICODE) }}</td>@endif
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </x-data.table>
+    </x-ui.panel>
+@else
+    <x-ui.empty-state title="No prepared values to display" description="Inspect the scan status and findings; a bounded or interrupted scan does not establish an empty source." icon="sources" />
+@endif

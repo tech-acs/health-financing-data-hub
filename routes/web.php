@@ -85,6 +85,11 @@ Route::middleware([
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
+    Route::livewire('/processing/tabular', 'pages::processing.tabular.index')->name('processing.tabular.index');
+    Route::livewire('/processing/tabular/configurations/create', 'pages::processing.tabular.create')->can('manage:ingestion-pipelines')->name('processing.tabular.create');
+    Route::livewire('/processing/tabular/configurations/{revision}', 'pages::processing.tabular.edit')->name('processing.tabular.edit');
+    Route::livewire('/processing/tabular/start', 'pages::processing.tabular.start')->name('processing.tabular.start');
+    Route::livewire('/processing/tabular/runs/{run}', 'pages::processing.tabular.show')->name('processing.tabular.show');
     Route::livewire('/processing/pipelines/runs/{run}', 'pages::processing.pipelines.index')->name('processing.pipelines.runs.show');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
     Route::livewire('/data-warehouse/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');

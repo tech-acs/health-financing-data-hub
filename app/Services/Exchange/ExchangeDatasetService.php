@@ -2,6 +2,7 @@
 
 namespace App\Services\Exchange;
 
+use App\Models\ApplicationInstance;
 use App\Models\BuiltInPipelineRun;
 use App\Models\ExchangeAdmissionPolicy;
 use App\Models\ExchangeAdmissionReview;
@@ -90,6 +91,7 @@ class ExchangeDatasetService
         $this->authorizeCapability($actor, 'admit:tabular-datasets');
 
         return DB::transaction(function () use ($actor, $run): ExchangeDataset {
+            ApplicationInstance::query()->lockForUpdate()->firstOrFail();
             $run = BuiltInPipelineRun::query()->lockForUpdate()->findOrFail($run->id);
             $this->tabular->authorizeAdmission($actor, $run);
             $input = $run->input->load('edition.series');
@@ -122,9 +124,16 @@ class ExchangeDatasetService
             $coverage = $settings['coverage'] ?? $input->edition->coverage;
             ExchangeDatasetEdition::query()->insertOrIgnore(['country_code' => $actor->country_code, 'dataset_key' => $key, 'coverage' => $coverage, 'last_version' => 0]);
             $edition = ExchangeDatasetEdition::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->where('coverage', $coverage)->lockForUpdate()->firstOrFail();
-            foreach (ExchangeDataset::query()->where('exchange_dataset_edition_id', $edition->id)->get() as $previous) {
-                if ($previous->metadata['fields'] !== $fields) {
-                    throw ValidationException::withMessages(['admission' => 'The target has a different field contract. A manager must declare a new target series.']);
+            $seriesEditions = ExchangeDatasetEdition::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->select('id');
+            $previous = ExchangeDataset::query()->whereIn('exchange_dataset_edition_id', $seriesEditions)->latest('id')->first();
+            $contract = ['fields' => $fields, 'grain' => $settings['grain'] ?? null];
+            $previousContract = $previous === null ? null : ['fields' => $previous->metadata['fields'] ?? null, 'grain' => $previous->metadata['grain'] ?? null];
+            if ($previous !== null && $previousContract !== $contract) {
+                $baselineHash = hash('sha256', json_encode($previousContract, JSON_THROW_ON_ERROR));
+                if (! is_string($settings['compatibility_baseline_hash'] ?? null)
+                    || ! hash_equals($baselineHash, $settings['compatibility_baseline_hash'])
+                    || trim((string) ($settings['compatibility_reason'] ?? '')) === '') {
+                    throw ValidationException::withMessages(['admission' => 'The target has a different field contract. A manager must declare compatibility with an authorized baseline in a new revision or choose a new target series.']);
                 }
             }
             $edition->increment('last_version');
@@ -133,6 +142,7 @@ class ExchangeDatasetService
                 'exchange_dataset_edition_id' => $edition->id, 'output_name' => 'table', 'version_number' => $edition->last_version,
                 'records' => $run->output, 'metadata' => [
                     'dataset_key' => $key, 'name' => $settings['name'], 'description' => $settings['description'], 'coverage' => $coverage, 'fields' => $fields,
+                    'grain' => $settings['grain'] ?? null,
                     'quality' => ['status' => 'PASSED', 'findings' => []],
                     'provenance' => ['run_id' => $run->id, 'workflow' => 'Tabular dataset preparation', 'workflow_version' => $run->pipeline_version,
                         'configuration' => $settings, 'configuration_version' => $run->configuration_version,

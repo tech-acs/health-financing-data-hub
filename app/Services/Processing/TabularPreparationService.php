@@ -4,9 +4,11 @@ namespace App\Services\Processing;
 
 use App\Jobs\PrepareTabularDataset;
 use App\Models\BuiltInPipelineRun;
+use App\Models\ExchangeDataset;
 use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Composer\InstalledVersions;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -568,12 +570,17 @@ class TabularPreparationService
             'name' => ['required', 'string', 'max:255'],
             'target_series' => ['required', 'alpha_dash:ascii', 'lowercase', 'max:100'],
             'description' => ['required', 'string', 'max:2000'],
+            'grain' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'expected_headers' => ['present', 'array', $headerless ? 'size:0' : 'min:1', 'max:1000'],
             'expected_headers.*' => ['present', 'nullable', 'string', 'max:65536'],
             'expected_width' => [$headerless ? 'required' : 'sometimes', 'integer', 'min:1', 'max:1000'],
             'headerless_acknowledged' => [$headerless ? 'accepted' : 'sometimes', 'boolean'],
             'coverage' => ['present', 'nullable', 'string', 'max:255'],
             'requires_review' => ['required', 'boolean'],
+            'copied_from_revision_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'compatibility_baseline_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'compatibility_reason' => ['required_with:compatibility_baseline_id', 'nullable', 'string', 'max:2000'],
+            'compatibility_acknowledged' => [Rule::when(! empty($configuration['compatibility_baseline_id']), ['required', 'accepted'], ['sometimes', 'boolean'])],
             'unique_key' => ['sometimes', 'array', 'max:100'],
             'unique_key.*' => ['required', 'string', 'distinct:strict'],
             'exclude_blank_rows' => ['sometimes', 'boolean'],
@@ -632,6 +639,23 @@ class TabularPreparationService
         $settings['headerless_acknowledged'] = $headerless;
         $settings['source_metadata'] = $input->getAttribute('pipeline_manifest')['field_descriptions'] ?? [];
         $settings['source_coverage'] = $input->edition->coverage;
+        if (! empty($settings['copied_from_revision_id'])) {
+            $settings['copied_from_revision_id'] = (int) $settings['copied_from_revision_id'];
+            $origin = TabularPreparationRevision::findOrFail($settings['copied_from_revision_id']);
+            $this->revision($actor, $origin);
+            if ($origin->status !== 'AVAILABLE') {
+                throw ValidationException::withMessages(['copied_from_revision_id' => 'Select an available revision to copy.']);
+            }
+        }
+        if (! empty($settings['compatibility_baseline_id'])) {
+            $baseline = app(ExchangeDatasetService::class)->detail($actor, ExchangeDataset::findOrFail($settings['compatibility_baseline_id']));
+            if (($baseline->metadata['dataset_key'] ?? null) !== $settings['target_series']) {
+                throw ValidationException::withMessages(['compatibility_baseline_id' => 'Select an authorized dataset in the declared target series.']);
+            }
+            $settings['compatibility_baseline_hash'] = hash('sha256', json_encode([
+                'fields' => $baseline->metadata['fields'], 'grain' => $baseline->metadata['grain'] ?? null,
+            ], JSON_THROW_ON_ERROR));
+        }
 
         return DB::transaction(function () use ($actor, $input, $settings, $draft): TabularPreparationRevision {
             if ($draft !== null) {
@@ -640,6 +664,9 @@ class TabularPreparationService
                 $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($draft->reference_version_id));
                 if ($draft->status !== 'DRAFT') {
                     throw ValidationException::withMessages(['revision' => 'Copy the available revision to a new draft before changing interpretation.']);
+                }
+                if (($draft->configuration['copied_from_revision_id'] ?? null) !== ($settings['copied_from_revision_id'] ?? null)) {
+                    throw ValidationException::withMessages(['revision' => 'The origin of a saved draft cannot be changed.']);
                 }
             }
             $attributes = [

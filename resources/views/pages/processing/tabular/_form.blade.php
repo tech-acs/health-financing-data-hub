@@ -8,9 +8,10 @@
     </x-ui.select>
     <div class="grid gap-4 md:grid-cols-2">
         <x-ui.input id="configuration-name" label="Configuration name" wire:model="form.name" required />
-        <x-ui.input id="target-series" label="Target warehouse series key" wire:model="form.targetSeries" hint="Use lowercase letters, digits, underscores or hyphens. Changed field meanings require a new target series." required />
+        <x-ui.input id="target-series" label="Target warehouse series key" wire:model="form.targetSeries" hint="Use lowercase letters, digits, underscores or hyphens." required />
     </div>
     <x-ui.textarea id="description" label="Dataset description" wire:model="form.description" required />
+    <x-ui.input id="grain" label="Record grain" wire:model="form.grain" hint="Describe what one output record represents. If omitted, the grain is unverified." />
     <fieldset class="space-y-4">
         <legend class="font-semibold text-foreground">Explicit CSV interpretation</legend>
         <p class="text-sm text-muted">Settings are never guessed. Standard double quotes and doubled-quote escaping preserve multiline fields. A conflicting BOM or malformed input blocks preparation.</p>
@@ -47,6 +48,13 @@
         @endif
     </fieldset>
     <x-ui.input id="coverage" label="Manager-declared output coverage" wire:model="form.coverage" hint="Leave empty to inherit the lake edition coverage." />
+    <details class="space-y-4">
+        <summary class="cursor-pointer font-semibold focus-visible:outline focus-visible:outline-primary">Resolve a changed target contract</summary>
+        <p class="text-sm text-muted">A material change requires a new target series or an explicit compatibility decision. Inspect an authorized existing dataset in that series first. The decision applies to its exact field contract and this saved revision; later changes need another decision.</p>
+        <x-ui.input id="compatibility-baseline" label="Authorized warehouse dataset ID" type="number" min="1" wire:model="form.compatibilityBaselineId" />
+        <x-ui.textarea id="compatibility-reason" label="Why the changed contract remains compatible" wire:model="form.compatibilityReason" />
+        <x-ui.checkbox id="compatibility-acknowledged" label="I reviewed the baseline and declare this revision compatible" wire:model="form.compatibilityAcknowledged" />
+    </details>
     <fieldset class="space-y-4">
         <legend class="font-semibold text-foreground">Ordered output fields</legend>
         <p class="text-sm text-muted">Fields appear in the order below. Select source positions in any order to reorder output; unselected columns are excluded. Required columns must exist even when missing values are allowed.</p>

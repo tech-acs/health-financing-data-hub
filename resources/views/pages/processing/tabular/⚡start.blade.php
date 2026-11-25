@@ -15,6 +15,16 @@ new class extends Component {
     public function inputs(): \Illuminate\Support\Collection { return app(BuiltInPipelineService::class)->inputs(auth()->user()); }
     #[Computed]
     public function revisions(): \Illuminate\Support\Collection { return app(TabularPreparationService::class)->revisions(auth()->user()); }
+    #[Computed]
+    public function newerInputs(): \Illuminate\Support\Collection {
+        $selected = $this->inputs->firstWhere('id', $this->versionId);
+        return $selected === null ? collect() : $this->inputs->filter(fn ($input) => $input->warehouse_dataset_edition_id === $selected->warehouse_dataset_edition_id && $input->version_number > $selected->version_number)->values();
+    }
+    #[Computed]
+    public function successorRevisions(): \Illuminate\Support\Collection {
+        $selected = $this->revisions->firstWhere('id', $this->revisionId);
+        return $selected === null ? collect() : $this->revisions->filter(fn ($revision) => $revision->status === 'AVAILABLE' && ($revision->configuration['copied_from_revision_id'] ?? null) === $selected->id && $revision->warehouse_dataset_series_id === $selected->warehouse_dataset_series_id)->values();
+    }
     public function updatedVersionId(): void { $this->sample = null; }
     public function updatedRevisionId(): void { $this->sample = null; }
     public function preview(TabularPreparationService $service): void {
@@ -52,6 +62,12 @@ new class extends Component {
                 @foreach ($this->revisions as $revision)<option value="{{ $revision->id }}">{{ $revision->name }} · #{{ $revision->id }} · {{ $revision->status }}</option>@endforeach
             </x-ui.select>
             <p class="text-sm text-muted">Drafts may be previewed by managers. Only available revisions can execute. Older authorized versions remain selectable; new versions never trigger automatic work.</p>
+            @if ($this->newerInputs->isNotEmpty())
+                <x-ui.alert variant="info" title="Newer input versions are available">This edition has newer authorized versions: {{ $this->newerInputs->map(fn ($input) => 'v'.$input->version_number.' (#'.$input->id.')')->join(', ') }}. Your selection has not changed.</x-ui.alert>
+            @endif
+            @if ($this->successorRevisions->isNotEmpty())
+                <x-ui.alert variant="info" title="Newer configuration revisions are available">Available copies: {{ $this->successorRevisions->map(fn ($revision) => '#'.$revision->id)->join(', ') }}. Your selection has not changed.</x-ui.alert>
+            @endif
             <div class="flex flex-wrap gap-3">
                 <x-ui.button type="button" variant="secondary" wire:click="preview" wire:loading.attr="disabled">Preview sample</x-ui.button>
                 @can('execute:tabular-preparation')<x-ui.button type="submit" wire:loading.attr="disabled">Execute background run</x-ui.button>@endcan

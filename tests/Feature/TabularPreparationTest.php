@@ -66,6 +66,189 @@ test('unsupported historical parser settings are blocked instead of interpreted 
         ->toThrow(ValidationException::class);
 });
 
+test('a changed field contract cannot enter another edition of the same target series', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $warehouse = app(ExchangeDatasetService::class);
+    $previous = $warehouse->admitBuiltIn($actor, $run);
+    $warehouse->selectCurrent($actor, $previous);
+
+    $edition = $input->edition->replicate();
+    $edition->coverage = '2027';
+    $edition->save();
+    $next = $input->replicate();
+    $next->warehouse_dataset_edition_id = $edition->id;
+    $next->save();
+    $settings = $revision->configuration;
+    $settings['fields'][1]['meaning'] = 'Different meaning';
+    $nextRevision = $service->makeAvailable($actor, $service->saveDraft($actor, $next->id, $settings));
+    $nextRun = $service->execute($actor, $next->id, $nextRevision);
+    $service->process($nextRun->id);
+
+    expect(fn () => $warehouse->admitBuiltIn($actor, $nextRun))->toThrow(ValidationException::class)
+        ->and($warehouse->current($actor, $previous)?->id)->toBe($previous->id)
+        ->and($warehouse->detail($actor, $previous)->records)->toBe($run->fresh()->output);
+
+    $settings['compatibility_baseline_id'] = $previous->id;
+    $settings['compatibility_reason'] = 'The revised label describes the same source field.';
+    $settings['compatibility_acknowledged'] = true;
+    $resolved = $service->makeAvailable($actor, $service->saveDraft($actor, $next->id, $settings));
+    $resolvedRun = $service->execute($actor, $next->id, $resolved);
+    $service->process($resolvedRun->id);
+    $admitted = $warehouse->admitBuiltIn($actor, $resolvedRun);
+    expect($admitted->metadata['fields'][1]['meaning'])->toBe('Different meaning')
+        ->and($warehouse->current($actor, $previous)?->id)->toBe($previous->id)
+        ->and($revision->fresh()->configuration['fields'][1]['meaning'])->toBe('Name');
+});
+
+test('a manager must be authorized to inspect a compatibility baseline', function () {
+    [$owner, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($owner, $input->id, $revision);
+    $service->process($run->id);
+    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($owner, $run);
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+    $otherInput = $input->replicate();
+    $otherInput->collected_by_user_id = $manager->id;
+    $otherInput->version_number = 2;
+    $otherInput->save();
+    $settings = $revision->configuration;
+    $settings['compatibility_baseline_id'] = $baseline->id;
+    $settings['compatibility_reason'] = 'Reviewed.';
+    $settings['compatibility_acknowledged'] = true;
+
+    expect(fn () => $service->saveDraft($manager, $otherInput->id, $settings))->toThrow(HttpException::class);
+});
+
+test('a changed declared record grain requires an explicit compatibility decision', function () {
+    [$actor, $input, $original, $service] = tabularScenario();
+    $settings = $original->configuration;
+    $settings['grain'] = 'One row per facility';
+    $firstRevision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $run = $service->execute($actor, $input->id, $firstRevision);
+    $service->process($run->id);
+    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $settings['grain'] = 'One row per facility and month';
+    $nextRevision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $nextRun = $service->execute($actor, $input->id, $nextRevision);
+    $service->process($nextRun->id);
+    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $nextRun))->toThrow(ValidationException::class);
+    expect($baseline->metadata['grain'])->toBe('One row per facility');
+});
+
+test('a manager records an explicit compatibility decision in a new draft', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $draft = $service->saveDraft($actor, $input->id, $revision->configuration);
+    $this->actingAs($actor);
+
+    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
+        ->assertSee('Resolve a changed target contract')
+        ->set('form.fields.1.meaning', 'Revised meaning')
+        ->set('form.compatibilityBaselineId', $baseline->id)
+        ->set('form.compatibilityReason', 'The new description clarifies the same field.')
+        ->set('form.compatibilityAcknowledged', true)
+        ->call('save')->assertHasNoErrors()
+        ->assertSet('form.compatibilityAcknowledged', false);
+    expect($draft->fresh()->configuration)->toMatchArray([
+        'compatibility_baseline_id' => $baseline->id,
+        'compatibility_reason' => 'The new description clarifies the same field.',
+    ]);
+});
+
+test('newer versions produce notices without changing the selected input or revision', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $newInput = $input->replicate();
+    $newInput->version_number = 2;
+    $newInput->save();
+    $settings = $revision->configuration;
+    $settings['copied_from_revision_id'] = $revision->id;
+    $successor = $service->makeAvailable($actor, $service->saveDraft($actor, $newInput->id, $settings));
+    $this->actingAs($actor);
+
+    Livewire::test('pages::processing.tabular.start')
+        ->set('versionId', $input->id)->set('revisionId', $revision->id)
+        ->assertSee('Newer input versions are available')
+        ->assertSee('Newer configuration revisions are available')
+        ->assertSee('#'.$successor->id)
+        ->assertSet('versionId', $input->id)->assertSet('revisionId', $revision->id)
+        ->call('preview')->assertHasNoErrors();
+    expect($service->runs($actor))->toBeEmpty();
+});
+
+test('a manager explicitly copies an available revision to a different lake series', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $second = app(WarehouseCollectionService::class)->collectOriginal($actor, [
+        'source_name' => 'Another source', 'series_name' => 'Another series', 'coverage' => '2027',
+    ], UploadedFile::fake()->createWithContent('another.csv', "id,name\n42,Other\n"));
+    $this->actingAs($actor);
+
+    Livewire::withQueryParams(['copy' => $revision->id])
+        ->test('pages::processing.tabular.create')
+        ->set('form.versionId', $second->id)
+        ->call('save')->assertHasNoErrors();
+    $copy = $service->revisions($actor)->firstWhere('reference_version_id', $second->id);
+    expect($copy->configuration['copied_from_revision_id'])->toBe($revision->id)
+        ->and($copy->warehouse_dataset_series_id)->not->toBe($input->edition->warehouse_dataset_series_id)
+        ->and($copy->configuration['fields'][0])->toMatchArray($revision->configuration['fields'][0])
+        ->and($copy->configuration['fields'][1])->toMatchArray($revision->configuration['fields'][1])
+        ->and($copy->configuration['source_coverage'])->toBe('2027')
+        ->and($revision->fresh()->configuration['source_coverage'])->toBe('2026');
+});
+
+test('a corrected header is blocked until a new revision resolves it without rewriting history', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $warehouse = app(ExchangeDatasetService::class);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $previous = $warehouse->admitBuiltIn($actor, $run);
+    $warehouse->selectCurrent($actor, $previous);
+    $corrected = app(WarehouseCollectionService::class)->collectOriginal(
+        $actor, [], UploadedFile::fake()->createWithContent('correction.csv', "code,name\n0008,Other\n"), correction: $input,
+    );
+    expect($corrected->warehouse_dataset_edition_id)->toBe($input->warehouse_dataset_edition_id)
+        ->and($service->preview($actor, $corrected->id, $revision)['findings'][0]['code'])->toBe('headers');
+    $settings = $revision->configuration;
+    $settings['expected_headers'] = ['code', 'name'];
+    $settings['copied_from_revision_id'] = $revision->id;
+    $resolved = $service->makeAvailable($actor, $service->saveDraft($actor, $corrected->id, $settings));
+    expect($service->preview($actor, $corrected->id, $resolved)['rows'][0]['data']['identifier'])->toBe('0008')
+        ->and($service->preview($actor, $input->id, $revision)['rows'][0]['data']['identifier'])->toBe('0007')
+        ->and($service->runs($actor))->toHaveCount(1)
+        ->and($warehouse->current($actor, $previous)?->id)->toBe($previous->id)
+        ->and($warehouse->detail($actor, $previous)->records[0]['data']['identifier'])->toBe('0007');
+});
+
+test('changed or missing declared source meanings and units require a new revision', function (array $descriptions) {
+    [$actor, $input, $original, $service] = tabularScenario();
+    $described = $input->replicate();
+    $described->version_number = 2;
+    $described->pipeline_manifest = [...$input->pipeline_manifest, 'field_descriptions' => [
+        ['name' => 'id', 'meaning' => 'Facility identifier', 'unit' => null],
+        ['name' => 'name', 'meaning' => 'Facility name', 'unit' => null],
+    ]];
+    $described->save();
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $described->id, $original->configuration));
+    $corrected = $described->replicate();
+    $corrected->version_number = 3;
+    $corrected->pipeline_manifest = [...$described->pipeline_manifest, 'field_descriptions' => $descriptions];
+    $corrected->save();
+
+    expect(fn () => $service->preview($actor, $corrected->id, $revision))->toThrow(ValidationException::class);
+    $settings = $revision->configuration;
+    $settings['copied_from_revision_id'] = $revision->id;
+    $resolved = $service->makeAvailable($actor, $service->saveDraft($actor, $corrected->id, $settings));
+    expect($service->preview($actor, $corrected->id, $resolved)['metadata_assurance'])->toBe($descriptions === [] ? 'UNVERIFIED' : 'VERIFIED')
+        ->and($revision->fresh()->configuration['source_metadata'])->toBe($described->pipeline_manifest['field_descriptions']);
+})->with([
+    'changed meaning' => [[['name' => 'id', 'meaning' => 'Different identifier', 'unit' => null], ['name' => 'name', 'meaning' => 'Facility name', 'unit' => null]]],
+    'changed unit' => [[['name' => 'id', 'meaning' => 'Facility identifier', 'unit' => 'code'], ['name' => 'name', 'meaning' => 'Facility name', 'unit' => null]]],
+    'missing metadata' => [[]],
+]);
+
 test('managers configure typed fields and users inspect boolean and missing states with escaped evidence', function () {
     [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,NA\n0009,<script>alert(1)</script>\n");
     $this->actingAs($actor);

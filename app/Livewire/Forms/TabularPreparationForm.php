@@ -4,17 +4,23 @@ namespace App\Livewire\Forms;
 
 use App\Models\TabularPreparationRevision;
 use App\Services\Processing\TabularPreparationService;
+use Livewire\Attributes\Locked;
 use Livewire\Form;
 
 class TabularPreparationForm extends Form
 {
     public ?int $versionId = null;
 
+    #[Locked]
+    public ?int $copiedFromRevisionId = null;
+
     public string $name = '';
 
     public string $targetSeries = '';
 
     public string $description = '';
+
+    public string $grain = '';
 
     /** @var list<string> */
     public array $headers = [''];
@@ -34,6 +40,12 @@ class TabularPreparationForm extends Form
     public string $coverage = '';
 
     public bool $requiresReview = false;
+
+    public ?int $compatibilityBaselineId = null;
+
+    public string $compatibilityReason = '';
+
+    public bool $compatibilityAcknowledged = false;
 
     public bool $excludeBlankRows = false;
 
@@ -100,9 +112,11 @@ class TabularPreparationForm extends Form
     {
         $settings = $revision->configuration;
         $this->versionId = $revision->reference_version_id;
+        $this->copiedFromRevisionId = $settings['copied_from_revision_id'] ?? null;
         $this->name = $settings['name'];
         $this->targetSeries = $settings['target_series'];
         $this->description = $settings['description'];
+        $this->grain = $settings['grain'] ?? '';
         $this->headers = $settings['expected_headers'] ?: [''];
         $this->encoding = $settings['parser']['encoding'];
         $this->delimiter = $settings['parser']['delimiter'] === "\t" ? 'tab' : $settings['parser']['delimiter'];
@@ -112,6 +126,9 @@ class TabularPreparationForm extends Form
         $this->headerlessAcknowledged = $settings['headerless_acknowledged'] ?? false;
         $this->coverage = $settings['coverage'] ?? '';
         $this->requiresReview = $settings['requires_review'];
+        $this->compatibilityBaselineId = $settings['compatibility_baseline_id'] ?? null;
+        $this->compatibilityReason = $settings['compatibility_reason'] ?? '';
+        $this->compatibilityAcknowledged = false;
         $this->fields = $settings['fields'];
         $this->excludeBlankRows = $settings['exclude_blank_rows'] ?? false;
         $this->uniqueKey = implode("\n", $settings['unique_key'] ?? []);
@@ -136,16 +153,25 @@ class TabularPreparationForm extends Form
         }
         unset($field);
 
-        return app(TabularPreparationService::class)->saveDraft(auth()->user(), $this->versionId, [
+        $revision = app(TabularPreparationService::class)->saveDraft(auth()->user(), $this->versionId, [
             'name' => $this->name, 'target_series' => $this->targetSeries, 'description' => $this->description,
+            'grain' => $this->grain === '' ? null : $this->grain,
+            'copied_from_revision_id' => $this->copiedFromRevisionId,
             'parser' => ['format' => 'CSV', 'encoding' => $this->encoding, 'delimiter' => $this->delimiter === 'tab' ? "\t" : $this->delimiter,
                 'header_record' => $this->headerMode === 'none' ? null : $this->headerRecord],
             'expected_headers' => $this->headerMode === 'none' ? [] : $this->headers,
             'expected_width' => $this->expectedWidth, 'headerless_acknowledged' => $this->headerlessAcknowledged,
             'coverage' => $this->coverage === '' ? null : $this->coverage, 'requires_review' => $this->requiresReview,
+            'compatibility_baseline_id' => $this->compatibilityBaselineId,
+            'compatibility_reason' => $this->compatibilityReason === '' ? null : $this->compatibilityReason,
+            'compatibility_acknowledged' => $this->compatibilityAcknowledged,
             'fields' => $fields, 'exclusions' => $this->exclusions, 'exclude_blank_rows' => $this->excludeBlankRows,
             'unique_key' => $this->tokens($this->uniqueKey),
         ], $draft);
+
+        $this->compatibilityAcknowledged = false;
+
+        return $revision;
     }
 
     /** @return list<string> */

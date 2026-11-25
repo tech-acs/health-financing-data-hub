@@ -11,7 +11,12 @@ new class extends Component {
     public function mount(): void {
         $this->authorize('manage:ingestion-pipelines');
         if (request()->integer('copy') > 0) {
-            $this->form->loadRevision(app(TabularPreparationService::class)->revision(auth()->user(), TabularPreparationRevision::findOrFail(request()->integer('copy'))));
+            $origin = app(TabularPreparationService::class)->revision(auth()->user(), TabularPreparationRevision::findOrFail(request()->integer('copy')));
+            abort_unless($origin->status === 'AVAILABLE', 403);
+            $this->form->loadRevision($origin);
+            $this->form->copiedFromRevisionId = $origin->id;
+            $this->form->compatibilityBaselineId = null;
+            $this->form->compatibilityReason = '';
         }
     }
     #[Computed]

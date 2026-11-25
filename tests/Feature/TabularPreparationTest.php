@@ -152,6 +152,10 @@ test('unsupported historical settings are blocked instead of reinterpreted', fun
         $settings['fields'][1]['type'] = 'date';
         $settings['fields'][1]['date_format'] = 'Y-m-d H:i';
     }],
+    'overlapping boolean tokens' => [function (array &$settings): void {
+        $settings['fields'][1] = [...$settings['fields'][1], 'type' => 'boolean', 'true_tokens' => ['yes'],
+            'false_tokens' => ['no'], 'missing_tokens' => ['yes']];
+    }],
     'unrecognized rule' => [function (array &$settings): void {
         $settings['fields'][1]['convert_timezone'] = true;
     }],

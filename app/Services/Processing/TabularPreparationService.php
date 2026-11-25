@@ -365,7 +365,9 @@ class TabularPreparationService
                     || $field['precision'] < 1 || $field['precision'] > 1000 || $field['scale'] < 0 || $field['scale'] > $field['precision']))
                 || ($type === 'boolean' && (! is_array($field['true_tokens'] ?? null) || ! is_array($field['false_tokens'] ?? null)
                     || $field['true_tokens'] === [] || $field['false_tokens'] === []
-                    || array_intersect($field['true_tokens'], $field['false_tokens']) !== []))) {
+                    || ! is_array($field['missing_tokens'] ?? [])
+                    || array_intersect($field['true_tokens'], $field['false_tokens']) !== []
+                    || array_intersect([...$field['true_tokens'], ...$field['false_tokens']], $field['missing_tokens'] ?? []) !== []))) {
                 throw ValidationException::withMessages(['revision' => 'This revision uses unsupported field settings. Ask a manager for a new revision.']);
             }
         }

@@ -54,6 +54,25 @@ class TabularPreparationService
         return $revision;
     }
 
+    /** @return Collection<int, TabularPreparationRevision> */
+    public function successors(User $actor, TabularPreparationRevision $revision): Collection
+    {
+        $this->revision($actor, $revision);
+        $descendants = [$revision->id => true];
+        $candidates = TabularPreparationRevision::query()
+            ->where('country_code', $actor->country_code)
+            ->where('warehouse_dataset_series_id', $revision->warehouse_dataset_series_id)
+            ->where('id', '>', $revision->id)->orderBy('id')->get();
+        foreach ($candidates as $candidate) {
+            if (isset($descendants[$candidate->configuration['copied_from_revision_id'] ?? 0])) {
+                $descendants[$candidate->id] = true;
+            }
+        }
+
+        return $this->revisions($actor)->filter(fn (TabularPreparationRevision $candidate): bool => $candidate->status === 'AVAILABLE'
+            && $candidate->id !== $revision->id && isset($descendants[$candidate->id]))->values();
+    }
+
     /** @return Collection<int, BuiltInPipelineRun> */
     public function runs(User $actor): Collection
     {
@@ -192,6 +211,7 @@ class TabularPreparationService
         abort_unless($run->pipeline === 'tabular' && $actor->country_code === $run->country_code
             && ($run->executed_by_user_id === $actor->id || Gate::forUser($actor)->allows('manage:ingestion-pipelines')), 403);
         $this->authorizeInput($actor, $run->input);
+        $this->authorizeRunReference($actor, $run);
         $this->expire();
 
         return $run->refresh();
@@ -209,6 +229,7 @@ class TabularPreparationService
     public function authorizeAdmission(User $actor, BuiltInPipelineRun $run): void
     {
         $this->authorizeInput($actor, $run->input);
+        $this->authorizeRunReference($actor, $run);
         abort_unless($actor->country_code === $run->country_code, 403);
         if ($run->status !== 'SUCCEEDED' || $run->pipeline_version !== '1.0.0' || $run->output === []
             || ! ($run->getAttribute('statistics')['scan_complete'] ?? false) || $run->getAttribute('findings') !== []) {
@@ -244,6 +265,12 @@ class TabularPreparationService
         } finally {
             fclose($stream);
         }
+    }
+
+    private function authorizeRunReference(User $actor, BuiltInPipelineRun $run): void
+    {
+        $revision = TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id);
+        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
     }
 
     /** @return array<string, mixed> */
@@ -285,13 +312,29 @@ class TabularPreparationService
         if ($revision->schema_version !== 1 || ! hash_equals($revision->content_hash, hash('sha256', json_encode($revision->configuration, JSON_THROW_ON_ERROR)))) {
             throw ValidationException::withMessages(['revision' => 'This revision is unsupported or its content hash differs. Ask a manager for a new revision.']);
         }
+        $allowedSettings = ['name', 'target_series', 'description', 'grain', 'parser', 'expected_headers', 'expected_width',
+            'headerless_acknowledged', 'coverage', 'requires_review', 'unique_key', 'exclude_blank_rows', 'exclusions', 'fields',
+            'source_metadata', 'source_coverage', 'copied_from_revision_id', 'compatibility_baseline_id',
+            'compatibility_reason', 'compatibility_acknowledged', 'compatibility_baseline_hash'];
+        if (array_diff(array_keys($revision->configuration), $allowedSettings) !== []) {
+            throw ValidationException::withMessages(['revision' => 'This revision uses unsupported preparation settings. Ask a manager for a new revision.']);
+        }
         $parser = $revision->configuration['parser'] ?? [];
-        if (($parser['format'] ?? null) !== 'CSV'
+        if (! is_array($parser) || array_diff(array_keys($parser), ['format', 'encoding', 'delimiter', 'header_record']) !== []
+            || ($parser['format'] ?? null) !== 'CSV'
             || ! in_array($parser['delimiter'] ?? null, [',', ';', "\t", '|'], true)
             || ! in_array($parser['encoding'] ?? null, ['UTF-8', 'UTF-16LE', 'UTF-16BE', 'Windows-1252', 'ISO-8859-1'], true)
             || ! array_key_exists('header_record', $parser)
             || ($parser['header_record'] !== null && (! is_int($parser['header_record']) || $parser['header_record'] < 1))) {
             throw ValidationException::withMessages(['revision' => 'This revision uses unsupported parser settings. Ask a manager for a new revision.']);
+        }
+        $allowedFieldSettings = ['position', 'name', 'meaning', 'required', 'type', 'trim', 'missing_tokens', 'decimal_separator',
+            'group_separator', 'precision', 'scale', 'true_tokens', 'false_tokens', 'date_format', 'unit'];
+        foreach ($revision->configuration['fields'] ?? [] as $field) {
+            if (! is_array($field) || array_diff(array_keys($field), $allowedFieldSettings) !== []
+                || ! in_array($field['type'] ?? 'text', ['text', 'integer', 'decimal', 'boolean', 'date'], true)) {
+                throw ValidationException::withMessages(['revision' => 'This revision uses unsupported field settings. Ask a manager for a new revision.']);
+            }
         }
         if (($input->getAttribute('pipeline_manifest')['field_descriptions'] ?? []) !== $revision->configuration['source_metadata']
             || $input->edition->coverage !== $revision->configuration['source_coverage']) {

@@ -23,7 +23,7 @@ new class extends Component {
     #[Computed]
     public function successorRevisions(): \Illuminate\Support\Collection {
         $selected = $this->revisions->firstWhere('id', $this->revisionId);
-        return $selected === null ? collect() : $this->revisions->filter(fn ($revision) => $revision->status === 'AVAILABLE' && ($revision->configuration['copied_from_revision_id'] ?? null) === $selected->id && $revision->warehouse_dataset_series_id === $selected->warehouse_dataset_series_id)->values();
+        return $selected === null ? collect() : app(TabularPreparationService::class)->successors(auth()->user(), $selected);
     }
     public function updatedVersionId(): void { $this->sample = null; }
     public function updatedRevisionId(): void { $this->sample = null; }

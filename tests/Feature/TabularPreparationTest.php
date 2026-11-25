@@ -2,9 +2,12 @@
 
 use App\Jobs\PrepareTabularDataset;
 use App\Models\BuiltInPipelineRun;
+use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\Processing\BuiltInPipelineService;
+use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Processing\TabularPreparationService;
 use App\Services\SourceAuthorizationGrantService;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -37,6 +40,40 @@ test('a manager cannot use or overwrite a draft based on another users private i
     expect($draft->fresh()->reference_version_id)->toBe($input->id);
 });
 
+test('run history and admission do not disclose a private reference to another manager', function () {
+    [$owner, $input, $revision, $service] = tabularScenario();
+    $originalRun = $service->execute($owner, $input->id, $revision);
+    $service->process($originalRun->id);
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+    $otherInput = $input->replicate();
+    $otherInput->collected_by_user_id = $manager->id;
+    $otherInput->version_number = 2;
+    $otherInput->save();
+    $run = $originalRun->fresh()->replicate();
+    $run->warehouse_dataset_version_id = $otherInput->id;
+    $run->executed_by_user_id = $manager->id;
+    $run->save();
+
+    expect(fn () => $service->view($manager, $run))->toThrow(HttpException::class)
+        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run))->toThrow(HttpException::class);
+});
+
+test('admitted provenance retains the reference input access conditions', function () {
+    [$actor, $baseline, $revision, $service, $grant] = tabularScenario(governed: true);
+    $input = $baseline->replicate();
+    $input->source_authorization_grant_id = null;
+    $input->version_number = 2;
+    $input->save();
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $warehouse = app(ExchangeDatasetService::class);
+    $dataset = $warehouse->admitBuiltIn($actor, $run);
+
+    $grant->authorizedUsers()->detach($actor);
+    expect(fn () => $warehouse->detail($actor, $dataset))->toThrow(HttpException::class);
+});
+
 test('partial source descriptions are unverified rather than verified', function () {
     [$actor, $input, $original, $service] = tabularScenario();
     $partiallyDescribed = $input->replicate();
@@ -51,11 +88,11 @@ test('partial source descriptions are unverified rather than verified', function
     expect($service->preview($actor, $partiallyDescribed->id, $revision)['metadata_assurance'])->toBe('UNVERIFIED');
 });
 
-test('unsupported historical parser settings are blocked instead of interpreted as CSV', function () {
+test('unsupported historical settings are blocked instead of reinterpreted', function (callable $alter) {
     [$actor, $input, $available, $service] = tabularScenario();
     $historical = $available->replicate();
     $settings = $available->configuration;
-    $settings['parser']['format'] = 'XLSX';
+    $alter($settings);
     $historical->status = 'DRAFT';
     $historical->configuration = $settings;
     $historical->content_hash = hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR));
@@ -64,7 +101,23 @@ test('unsupported historical parser settings are blocked instead of interpreted 
 
     expect(fn () => $service->preview($actor, $input->id, $historical->fresh()))
         ->toThrow(ValidationException::class);
-});
+})->with([
+    'parser format' => [function (array &$settings): void {
+        $settings['parser']['format'] = 'XLSX';
+    }],
+    'field type' => [function (array &$settings): void {
+        $settings['fields'][1]['type'] = 'duration';
+    }],
+    'unrecognized rule' => [function (array &$settings): void {
+        $settings['fields'][1]['convert_timezone'] = true;
+    }],
+    'unrecognized parser option' => [function (array &$settings): void {
+        $settings['parser']['escape'] = '\\';
+    }],
+    'unrecognized preparation rule' => [function (array &$settings): void {
+        $settings['filter'] = 'some expression';
+    }],
+]);
 
 test('a changed field contract cannot enter another edition of the same target series', function () {
     [$actor, $input, $revision, $service] = tabularScenario();
@@ -137,6 +190,49 @@ test('a changed declared record grain requires an explicit compatibility decisio
     expect($baseline->metadata['grain'])->toBe('One row per facility');
 });
 
+test('a provider register cannot bypass an existing tabular target contract', function () {
+    [$actor, $input, $original, $service] = tabularScenario();
+    $settings = $original->configuration;
+    $settings['target_series'] = 'provider-register-'.$input->edition->warehouse_dataset_series_id;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $warehouse = app(ExchangeDatasetService::class);
+    $previous = $warehouse->admitBuiltIn($actor, $run);
+    $provider = app(BuiltInPipelineService::class)->execute($actor, 'provider-register', $input->id, [
+        'id_column' => 'id', 'name_column' => 'name',
+    ]);
+
+    expect($provider->status)->toBe('SUCCEEDED')
+        ->and(fn () => $warehouse->admitBuiltIn($actor, $provider))->toThrow(ValidationException::class)
+        ->and($warehouse->detail($actor, $previous)->records[0]['data']['identifier'])->toBe('0007');
+});
+
+test('a legacy workflow cannot bypass an existing tabular target contract', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $tabular = $service->execute($actor, $input->id, $revision);
+    $service->process($tabular->id);
+    $warehouse = app(ExchangeDatasetService::class);
+    $previous = $warehouse->admitBuiltIn($actor, $tabular);
+    $workflow = app(ProcessingWorkflowService::class)->configure($actor, [
+        'name' => 'Legacy fixture', 'inputs' => [['name' => 'source']],
+        'steps' => [['type' => 'union', 'input' => 'source', 'with' => 'source', 'output' => 'combined']],
+        'outputs' => ['combined'],
+    ]);
+    $run = ProcessingRun::create([
+        'processing_workflow_id' => $workflow->id, 'executed_by_user_id' => $actor->id, 'country_code' => $actor->country_code, 'status' => 'RUNNING',
+        'configuration' => ['name' => 'Legacy', 'version' => 1, 'steps' => [], 'exchange' => ['output' => [
+            'dataset_key' => 'text-table', 'name' => 'Legacy', 'coverage' => '2027', 'requires_review' => false,
+            'fields' => [['name' => 'other', 'type' => 'string', 'meaning' => 'Other']],
+        ]]],
+        'inputs' => [], 'parameters' => [], 'processor_versions' => [], 'findings' => [],
+        'results' => ['output' => [['data' => ['other' => 'value']]]],
+    ]);
+
+    expect(fn () => $warehouse->admit($actor, $run))->toThrow(ValidationException::class)
+        ->and($warehouse->detail($actor, $previous)->records[0]['data']['identifier'])->toBe('0007');
+});
+
 test('a manager records an explicit compatibility decision in a new draft', function () {
     [$actor, $input, $revision, $service] = tabularScenario();
     $run = $service->execute($actor, $input->id, $revision);
@@ -167,13 +263,15 @@ test('newer versions produce notices without changing the selected input or revi
     $settings = $revision->configuration;
     $settings['copied_from_revision_id'] = $revision->id;
     $successor = $service->makeAvailable($actor, $service->saveDraft($actor, $newInput->id, $settings));
+    $settings['copied_from_revision_id'] = $successor->id;
+    $later = $service->makeAvailable($actor, $service->saveDraft($actor, $newInput->id, $settings));
     $this->actingAs($actor);
 
     Livewire::test('pages::processing.tabular.start')
         ->set('versionId', $input->id)->set('revisionId', $revision->id)
         ->assertSee('Newer input versions are available')
         ->assertSee('Newer configuration revisions are available')
-        ->assertSee('#'.$successor->id)
+        ->assertSee('Available copies: #'.$later->id.', #'.$successor->id)
         ->assertSet('versionId', $input->id)->assertSet('revisionId', $revision->id)
         ->call('preview')->assertHasNoErrors();
     expect($service->runs($actor))->toBeEmpty();

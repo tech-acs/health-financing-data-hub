@@ -10,6 +10,7 @@ use App\Models\ExchangeDataset;
 use App\Models\ExchangeDatasetEdition;
 use App\Models\ExchangeDatasetRelationship;
 use App\Models\ProcessingRun;
+use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Processing\BuiltInPipelineService;
@@ -59,11 +60,13 @@ class ExchangeDatasetService
         }
 
         return DB::transaction(function () use ($run, $input, $conditions, $fields, $key): ExchangeDataset {
+            ApplicationInstance::query()->lockForUpdate()->firstOrFail();
             BuiltInPipelineRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail();
             $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
             if ($existing !== null) {
                 return $existing;
             }
+            $this->guardTabularSeries($run->country_code, $key, $fields);
             ExchangeDatasetEdition::query()->insertOrIgnore(['country_code' => $run->country_code, 'dataset_key' => $key, 'coverage' => $input->edition->coverage, 'last_version' => 0]);
             $edition = ExchangeDatasetEdition::query()->where('country_code', $run->country_code)->where('dataset_key', $key)->where('coverage', $input->edition->coverage)->lockForUpdate()->firstOrFail();
             $edition->increment('last_version');
@@ -95,9 +98,13 @@ class ExchangeDatasetService
             $run = BuiltInPipelineRun::query()->lockForUpdate()->findOrFail($run->id);
             $this->tabular->authorizeAdmission($actor, $run);
             $input = $run->input->load('edition.series');
+            $reference = WarehouseDatasetVersion::findOrFail(TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id)->reference_version_id);
             $settings = $run->getAttribute('configuration');
             $key = $settings['target_series'];
             $conditions = $input->source_authorization_grant_id === null ? [] : [$this->warehouse->exchangeConditions($actor, $input->id)];
+            if ($reference->id !== $input->id && $reference->source_authorization_grant_id !== null) {
+                $conditions[] = $this->warehouse->exchangeConditions($actor, $reference->id);
+            }
             if ($settings['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->where('requires_review', true)->exists()) {
                 throw ValidationException::withMessages(['admission' => 'Independent review is required. This candidate remains blocked until tabular review support is available.']);
             }
@@ -148,11 +155,16 @@ class ExchangeDatasetService
                         'configuration' => $settings, 'configuration_version' => $run->configuration_version,
                         'runtime' => $run->getAttribute('runtime'), 'statistics' => $run->getAttribute('statistics'), 'admitted_by_user_id' => $actor->id,
                         'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
-                    'access_conditions' => $conditions, 'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id : null,
+                    'access_conditions' => $conditions,
+                    'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id
+                        : ($reference->source_authorization_grant_id === null ? $reference->collected_by_user_id : null),
                     'availability' => 'EXCHANGE_ONLY',
                 ],
             ]);
             $this->dependencies->record($actor->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
+            if ($reference->id !== $input->id) {
+                $this->dependencies->record($actor->country_code, 'warehouse', $reference->id, 'exchange', $dataset->id);
+            }
 
             return $dataset;
         });
@@ -284,6 +296,8 @@ class ExchangeDatasetService
     /** @param array<int, array<string, mixed>> $rows @param array<string, mixed> $metadata */
     private function createVersion(ProcessingRun $run, string $output, array $rows, array $metadata): ExchangeDataset
     {
+        ApplicationInstance::query()->lockForUpdate()->firstOrFail();
+        $this->guardTabularSeries($run->country_code, $metadata['dataset_key'], $metadata['fields']);
         ExchangeDatasetEdition::query()->insertOrIgnore([
             'country_code' => $run->country_code, 'dataset_key' => $metadata['dataset_key'],
             'coverage' => $metadata['coverage'], 'last_version' => 0,
@@ -299,6 +313,21 @@ class ExchangeDatasetService
         $this->dependencies->record($run->country_code, 'processing_run', $run->id, 'exchange', $version->id);
 
         return $version;
+    }
+
+    /** @param array<int, array<string, mixed>> $fields */
+    private function guardTabularSeries(string $country, string $key, array $fields): void
+    {
+        $editions = ExchangeDatasetEdition::query()->where('country_code', $country)->where('dataset_key', $key)->select('id');
+        $versions = ExchangeDataset::query()->where('country_code', $country)->whereIn('exchange_dataset_edition_id', $editions);
+        $tabularRuns = BuiltInPipelineRun::query()->where('pipeline', 'tabular')->select('id');
+        if (! (clone $versions)->whereIn('built_in_pipeline_run_id', $tabularRuns)->exists()) {
+            return;
+        }
+        $latest = $versions->latest('id')->first();
+        if ($latest !== null && (($latest->metadata['fields'] ?? null) !== $fields || ($latest->metadata['grain'] ?? null) !== null)) {
+            throw ValidationException::withMessages(['admission' => 'The target series has a different tabular contract. Choose another target series or resolve compatibility through a preparation revision.']);
+        }
     }
 
     /** @return array{updated_inputs: bool, newer_versions: array<int, array{source: string, version_id: int}>} */

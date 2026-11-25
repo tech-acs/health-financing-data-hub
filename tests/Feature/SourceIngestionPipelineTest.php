@@ -38,13 +38,12 @@ test('an administrator can create a draft file pipeline for a source system', fu
         'version' => 'v1',
         'steps' => [
             ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ],
     ]);
 
     expect($pipeline->dataSource->is($grant->dataSource))->toBeTrue()
         ->and($pipeline->status)->toBe(SourceIngestionPipelineStatus::Draft)
-        ->and($pipeline->steps)->toHaveCount(2)
+        ->and($pipeline->steps)->toHaveCount(1)
         ->and($pipeline->steps->first()->adapter_key)->toBe('file_upload');
 });
 
@@ -55,7 +54,7 @@ test('a new file collection pipeline requires an explicit upload adapter', funct
     expect(fn () => app(SourceIngestionPipelineService::class)->create($administrator, [
         'data_source_id' => $grant->data_source_id, 'name' => 'Incomplete', 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
-    ]))->toThrow(ValidationException::class, 'acquisition');
+    ]))->toThrow(ValidationException::class, 'Data Processing');
 });
 
 test('an active pipeline can parse a CSV through Laravel Pipeline', function () {
@@ -105,7 +104,6 @@ test('different pipelines for the same source can be active and uploads are asse
         'name' => 'Uploaded provider register', 'description' => null, 'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ],
     ]);
 
@@ -113,10 +111,10 @@ test('different pipelines for the same source can be active and uploads are asse
 
     expect($existing->fresh()->status)->toBe(SourceIngestionPipelineStatus::Active)
         ->and($pipeline->fresh()->status)->toBe(SourceIngestionPipelineStatus::Active)
-        ->and($pipeline->steps->pluck('adapter_key')->all())->toBe(['file_upload', 'file_parser']);
+        ->and($pipeline->steps->pluck('adapter_key')->all())->toBe(['file_upload']);
 });
 
-test('API pull acquires a payload before file parser decoding', function () {
+test('API pull preserves a payload without file parser decoding', function () {
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
@@ -139,7 +137,6 @@ test('API pull acquires a payload before file parser decoding', function () {
         'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON']],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ],
     ]);
 
@@ -150,26 +147,27 @@ test('API pull acquires a payload before file parser decoding', function () {
     ));
 
     Http::assertSent(fn ($request): bool => $request->url() === 'https://source.example.test/api/data' && $request->hasHeader('Authorization', 'Bearer secret-token'));
-    expect($context->records)->toHaveCount(1)
-        ->and($context->records[0]['value'])->toBe(125)
+    expect($context->records)->toBe([])
+        ->and($context->payload)->toContain('API source')
         ->and($context->manifest['acquisition']['payload_checksum'])->toBe(hash('sha256', $context->payload));
 });
 
-test('pipeline validation explains that acquired payloads need a file parser', function () {
+test('an API collection pipeline does not require a parser', function () {
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
 
-    expect(fn () => app(SourceIngestionPipelineService::class)->create($administrator, [
+    $pipeline = app(SourceIngestionPipelineService::class)->create($administrator, [
         'data_source_id' => $grant->data_source_id,
         'name' => 'Incomplete API pipeline',
         'description' => 'Acquire a payload without decoding it.',
-        'version' => 'v1',
+        'version' => 'v2',
         'steps' => [[
             'adapter_key' => 'api_pull',
             'adapter_version' => '1.0.0',
             'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON'],
         ]],
-    ]))->toThrow(ValidationException::class, 'This pipeline ends with a data-acquisition step');
+    ]);
+    expect($pipeline->steps->pluck('adapter_key')->all())->toBe(['api_pull']);
 });
 
 test('API pull supports Basic authentication and deployment-managed headers', function () {
@@ -245,7 +243,7 @@ test('API pull rejects invalid authentication and response content type configur
     Http::assertSentCount(1);
 });
 
-test('SFTP pickup acquires a file before file parser decoding', function () {
+test('SFTP pickup preserves a file without file parser decoding', function () {
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     Storage::fake('source-pickup');
@@ -258,13 +256,12 @@ test('SFTP pickup acquires a file before file parser decoding', function () {
         'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'sftp_pickup', 'adapter_version' => '1.0.0', 'configuration' => ['disk' => 'source-pickup', 'remote_path' => 'exports/health.csv', 'format' => 'CSV']],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ],
     ]);
 
     $metadata = ['format' => 'CSV', 'concepts' => ['total_health_expenditure'], 'units' => 'ETB', 'period' => '2024', 'geography' => 'national'];
     $context = app(SourceIngestionPipelineRunner::class)->run($pipeline, new IngestionPipelineContext(actor: $administrator, payload: '', metadata: $metadata));
-    expect($context->records)->toHaveCount(1)
+    expect($context->records)->toBe([])
         ->and($context->manifest['acquisition']['adapter'])->toBe('sftp_pickup')
         ->and($context->payload)->not->toBeEmpty();
 });
@@ -512,12 +509,12 @@ test('pipeline administration is available in the system area', function () {
         ->assertSuccessful()
         ->assertSee('Build pipeline draft')
         ->assertSee('Adapter catalog')
-        ->assertSee('Decoding')
+        ->assertDontSee('Decoding')
         ->assertSee('Preserved Payload')
-        ->assertSee('Source Records')
+        ->assertDontSee('Source Records')
         ->assertSee('SFTP / file pickup')
         ->assertSee('bg-blue-50 text-info')
-        ->assertSee('bg-primary-soft text-primary-strong')
+        ->assertDontSee('wire:click="addStep(\'file_parser\')"', false)
         ->assertSee('deployment-managed HTTP connection')
         ->assertDontSee('Roll records up to this geography level')
         ->assertSee('readonly')
@@ -557,8 +554,6 @@ test('an administrator can inspect every pipeline adapter configuration and reti
         ->assertSee('/api/data')
         ->assertSee('Query parameters')
         ->assertSee('country')
-        ->assertSee('Field mapping')
-        ->assertSee('indicator_code')
         ->assertSee('Retire pipeline');
 
     Livewire::actingAs($administrator)
@@ -590,9 +585,7 @@ test('the pipeline builder creates a draft from Livewire', function () {
         ->assertHasErrors('steps')
         ->assertSet('steps', [
             ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['CSV', 'JSON', 'XLSX'], 'header_row' => 1, 'field_mapping' => []]],
         ])
-        ->call('configureStep', 1)
         ->set('dataSourceId', $grant->data_source_id)
         ->assertSet('version', 'v1')
         ->set('name', 'IFMIS file pipeline')
@@ -636,18 +629,16 @@ test('the pipeline builder edits adapter configuration in a modal draft', functi
     $component = Livewire::actingAs($administrator)
         ->test('pages::administration.ingestion-pipelines.index')
         ->set('view', 'create')
-        ->call('addStep', 'file_parser')
+        ->call('addStep', 'api_pull')
         ->call('configureStep', 0)
         ->assertSet('configuringStep', 0)
-        ->assertSee('indicator_code')
-        ->set('jsonDraft', '{"concept":"indicator_code","source_label":"label"}')
+        ->set('configurationDraft.connection', 'test')
+        ->set('configurationDraft.path', '/api/data')
+        ->set('jsonDraft', '{"country":"ET"}')
         ->call('applyConfiguration')
         ->assertSet('configuringStep', null);
 
-    expect($component->get('steps.0.configuration.field_mapping'))->toMatchArray([
-        'concept' => 'indicator_code',
-        'source_label' => 'label',
-    ]);
+    expect($component->get('steps.0.configuration.query'))->toBe(['country' => 'ET']);
 });
 
 test('the pipeline builder preserves the configured key for JSON adapter fields', function () {

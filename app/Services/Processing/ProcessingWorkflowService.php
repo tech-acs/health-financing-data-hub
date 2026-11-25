@@ -295,7 +295,7 @@ class ProcessingWorkflowService
                         if ($missing !== []) {
                             throw ValidationException::withMessages(['inputs' => $name.': Corrected source columns need meaning descriptions: '.implode(', ', $missing).'. Collect a fully described correction before processing.']);
                         }
-                        $previousReady = $version->edition->versions()->where('version_number', '<', $version->version_number)->where('status', 'READY')->latest('version_number')->first();
+                        $previousReady = $version->edition->versions()->where('version_number', '<', $version->version_number)->whereIn('status', ['READY', 'PRESERVED'])->latest('version_number')->first();
                         if ($previousReady !== null) {
                             $currentKinds = $this->fieldKinds($sourceRows);
                             try {

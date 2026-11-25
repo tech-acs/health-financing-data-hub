@@ -17,6 +17,24 @@ class SourceIngestionPipelineRunner
         return $this->collect($pipeline, $context);
     }
 
+    public function preserve(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
+    {
+        $pipeline->loadMissing('steps');
+        $steps = $pipeline->steps->whereIn('adapter_key', ['file_upload', 'api_pull', 'sftp_pickup']);
+        $context->manifest['pipeline_id'] = $pipeline->pipeline_id;
+        $context->manifest['pipeline_version'] = $pipeline->version;
+        $context->manifest['byte_size'] = strlen($context->payload);
+        if ($steps->isEmpty() && ($context->metadata['uploaded'] ?? false)) {
+            return $context;
+        }
+        $this->registry->validateExecutableSequence($steps, $context->metadata['uploaded'] ?? false);
+
+        $result = Pipeline::send($context)->through($steps->map(fn ($step): object => $this->registry->resolve($step))->all())->thenReturn();
+        $result->manifest['byte_size'] = strlen($result->payload);
+
+        return $result;
+    }
+
     public function collect(SourceIngestionPipeline $pipeline, IngestionPipelineContext $context): IngestionPipelineContext
     {
         $pipeline->loadMissing('steps');

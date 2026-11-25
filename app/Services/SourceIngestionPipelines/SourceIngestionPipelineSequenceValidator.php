@@ -59,9 +59,9 @@ final class SourceIngestionPipelineSequenceValidator
             throw ValidationException::withMessages(['pipeline' => 'A pipeline must contain at least one adapter.']);
         }
 
-        if ($artifact !== SourceIngestionArtifactType::SourceRecords) {
+        if (! in_array($artifact, [SourceIngestionArtifactType::PreservedPayload, SourceIngestionArtifactType::SourceRecords], true)) {
             throw ValidationException::withMessages([
-                'pipeline' => 'This pipeline ends with a data-acquisition step, which only retrieves the source payload. Add a File parser step after it so the pipeline can convert the payload into source records. Valid examples: API pull -> File parser or SFTP pickup -> File parser.',
+                'pipeline' => 'The pipeline must preserve a source payload.',
             ]);
         }
     }

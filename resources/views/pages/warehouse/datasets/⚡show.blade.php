@@ -80,14 +80,14 @@ new class extends Component
         @php($version = $this->selectedVersion)
         <x-ui.panel :title="$version->edition->series->name.' · '.$version->edition->coverage.' · v'.$version->version_number" description="Original source material is retained independently of processing.">
             <div class="flex flex-wrap items-center gap-3 text-sm text-muted">
-                <x-ui.badge :variant="$version->status === 'READY' ? 'success' : 'warning'">{{ str($version->status)->lower()->headline() }}</x-ui.badge>
+                <x-ui.badge :variant="in_array($version->status, ['READY', 'PRESERVED'], true) ? 'success' : 'warning'">{{ str($version->status)->lower()->headline() }}</x-ui.badge>
                 <span>{{ $version->edition->series->dataSource->name }} · {{ $version->format }}</span>
                 <span class="min-w-0 break-all">SHA-256: {{ $version->checksum }}</span>
                 <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)">Download original</x-ui.button>
                 @if ($this->warehouse->canCollectCorrection(auth()->user(), $version))
                     <x-ui.button variant="secondary" :href="route('warehouse.datasets.correction', $version->id)">Collect a correction</x-ui.button>
                 @endif
-                @if (auth()->user()->hasRole('administrator') && auth()->user()->hasPermissionTo('manage:ingestion-pipelines') && $version->status === 'READY' && $version->edition->current_version_id !== $version->id)
+                @if (auth()->user()->hasRole('administrator') && auth()->user()->hasPermissionTo('manage:ingestion-pipelines') && in_array($version->status, ['READY', 'PRESERVED'], true) && $version->edition->current_version_id !== $version->id)
                     <x-ui.button type="button" wire:click="chooseCurrent({{ $version->id }})">Select as current</x-ui.button>
                 @endif
             </div>
@@ -125,7 +125,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <x-ui.empty-state title="No preview available" description="Download the original source to inspect its contents." icon="sources" />
+                <x-ui.empty-state title="Original preserved without parsing" description="Download the original to inspect it. Parsing and structural validation happen in Data processing." icon="sources" />
             @endif
         </x-ui.panel>
     @endif

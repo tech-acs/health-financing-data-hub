@@ -64,8 +64,8 @@ new class extends Component
     {
         $this->authorize('create', SourceIngestionPipeline::class);
         $descriptor = $this->pipelineService->descriptors()[$adapterKey] ?? null;
-        if ($adapterKey === 'aggregation' || $descriptor === null || ! $descriptor['executable']) {
-            $this->addError('steps', 'This step is not available for collection. Configure aggregation in Data Processing.');
+        if (! in_array($adapterKey, ['file_upload', 'api_pull', 'sftp_pickup'], true) || $descriptor === null || ! $descriptor['executable']) {
+            $this->addError('steps', 'This step is not available for collection. Parsing and aggregation belong in Data Processing.');
 
             return;
         }
@@ -198,6 +198,7 @@ new class extends Component
     public function createPipeline(SourceIngestionPipelineService $pipelineService): void
     {
         $this->authorize('create', SourceIngestionPipeline::class);
+        $this->resetValidation();
         $version = $this->dataSourceId === null
             ? $this->version
             : $pipelineService->nextVersionForDataSource($this->dataSourceId);
@@ -332,7 +333,7 @@ new class extends Component
         $stageOrder = ['acquisition' => 1, 'decoding' => 2, 'transformation' => 3];
 
         return collect($this->pipelineService->descriptors())
-            ->except('aggregation')
+            ->only(['file_upload', 'api_pull', 'sftp_pickup'])
             ->sortBy(fn (array $adapter): int => $stageOrder[$adapter['stage']] ?? 99)
             ->all();
     }

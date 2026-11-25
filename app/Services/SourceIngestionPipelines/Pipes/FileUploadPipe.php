@@ -10,7 +10,7 @@ class FileUploadPipe
 {
     public function handle(IngestionPipelineContext $context, Closure $next): IngestionPipelineContext
     {
-        if ($context->payload === '') {
+        if ($context->payload === '' && ! ($context->metadata['uploaded'] ?? false)) {
             throw ValidationException::withMessages(['file' => 'Upload a source file for this pipeline.']);
         }
 

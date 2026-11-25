@@ -13,6 +13,19 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
+/** @param array<string, mixed> $definition */
+function historicalLakePipeline(User $user, array $definition): SourceIngestionPipeline
+{
+    $steps = $definition['steps'];
+    unset($definition['steps']);
+    $pipeline = SourceIngestionPipeline::factory()->create([...$definition, 'created_by_user_id' => $user->id]);
+    foreach ($steps as $index => $step) {
+        $pipeline->steps()->create([...$step, 'position' => $index + 1]);
+    }
+
+    return $pipeline;
+}
+
 test('a configured acquisition pipeline collects original data without a grant or accounting round', function () {
     $this->seed(ApplicationRolesAndPermissionsSeeder::class);
     Storage::fake('local');
@@ -23,7 +36,7 @@ test('a configured acquisition pipeline collects original data without a grant o
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Register collection', 'description' => null, 'version' => 'v1',
         'steps' => [
             ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'register', 'path' => '/register', 'format' => 'CSV']],
@@ -60,7 +73,7 @@ test('pipeline retrieval failures are reported without creating a lake dataset',
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Unavailable register', 'description' => null, 'version' => 'v1',
         'steps' => [
             ['adapter_key' => 'api_pull', 'adapter_version' => '1.0.0', 'configuration' => ['connection' => 'register', 'path' => '/register', 'format' => 'CSV']],
@@ -81,7 +94,7 @@ test('a pipeline rejects a source format excluded by its configuration', functio
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'JSON only', 'description' => null, 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['allowed_formats' => ['JSON']]]],
     ]);
@@ -100,7 +113,7 @@ test('a file pipeline applies its parser configuration while preserving original
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => [
             'header_row' => 2, 'field_mapping' => ['facility' => 'name'],
@@ -127,7 +140,7 @@ test('a pipeline collected source can be corrected using the same collection pip
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => ['field_mapping' => ['facility' => 'name']]]],
     ]);
@@ -154,14 +167,14 @@ test('a correction uses the current pipeline when the original pipeline is retir
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
     $definition = ['data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1', 'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]]];
-    $originalPipeline = $service->create($user, $definition);
+    $originalPipeline = historicalLakePipeline($user, $definition);
     $service->activate($user, $originalPipeline);
     $this->actingAs($user);
     app(WarehouseCollectionService::class)->collectWithPipeline($user, $originalPipeline, [
         'series_name' => 'Register', 'coverage' => '2026',
     ], UploadedFile::fake()->createWithContent('register.csv', "id,name\n1,Old\n"));
     $first = WarehouseDatasetVersion::query()->sole();
-    $newPipeline = $service->create($user, [...$definition, 'version' => 'v2']);
+    $newPipeline = historicalLakePipeline($user, [...$definition, 'version' => 'v2']);
     $service->activate($user, $newPipeline);
     app(WarehouseCollectionService::class)->collectWithPipeline($user, $newPipeline, [
         'series_name' => 'Register', 'coverage' => '2026',
@@ -177,7 +190,7 @@ test('parser findings are visible without losing the collected original', functi
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
     ]);
@@ -200,7 +213,7 @@ test('a parser preview that cannot be encoded does not prevent preserving origin
     $user = User::factory()->administrator()->create();
     $source = DataSource::factory()->create(['country_code' => $user->country_code]);
     $service = app(SourceIngestionPipelineService::class);
-    $pipeline = $service->create($user, [
+    $pipeline = historicalLakePipeline($user, [
         'data_source_id' => $source->id, 'name' => 'Register parser', 'description' => null, 'version' => 'v1',
         'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []], ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []]],
     ]);

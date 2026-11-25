@@ -53,7 +53,7 @@ test('source seeders create the researched Ethiopian catalogue and active execut
     $pipelines = DataSource::query()->with('ingestionPipelines.steps')->get()->flatMap->ingestionPipelines;
     expect($pipelines)->toHaveCount(5)
         ->and($pipelines->every(fn ($pipeline): bool => $pipeline->status->value === 'ACTIVE'))->toBeTrue()
-        ->and($pipelines->every(fn ($pipeline): bool => $pipeline->steps->sole()->adapter_key === 'file_parser'))->toBeTrue()
+        ->and($pipelines->every(fn ($pipeline): bool => $pipeline->steps->sole()->adapter_key === 'file_upload'))->toBeTrue()
         ->and($pipelines->every(fn ($pipeline): bool => $pipeline->created_by_user_id === $administrator->id))->toBeTrue();
 });
 

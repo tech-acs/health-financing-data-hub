@@ -77,6 +77,31 @@ test('the grant creation page does not request reporting dimensions', function (
         ->assertSee('all data from this source');
 });
 
+test('the grant form marks supporting evidence as required', function () {
+    $administrator = User::factory()->administrator()->create();
+    $html = $this->actingAs($administrator)->get(route('administration.authorization-grants.create'))
+        ->assertSuccessful()->getContent();
+    $document = new DOMDocument;
+    @$document->loadHTML($html);
+    $xpath = new DOMXPath($document);
+
+    expect($xpath->query('//input[@id="evidence-reference"][@required]')->length)->toBe(1)
+        ->and($xpath->query('//label[@for="evidence-reference"]//span[contains(text(), "(required)")]')->length)->toBe(1);
+});
+
+test('the grant form rejects missing supporting evidence', function () {
+    $administrator = User::factory()->administrator()->create();
+    $source = DataSource::factory()->create();
+
+    Livewire::actingAs($administrator)->test('pages::administration.authorization-grants.index')
+        ->set('dataSourceId', $source->id)->set('grantName', 'Source-wide authorization')
+        ->set('authorizedUserIds', [$administrator->id])
+        ->set('dataUsageTerms', 'Internal collection and access.')
+        ->call('createGrant')->assertHasErrors(['evidenceReference' => 'required']);
+
+    expect(SourceAuthorizationGrant::query()->count())->toBe(0);
+});
+
 test('a draft grant can be created before its source system has an active pipeline', function () {
     $administrator = User::factory()->administrator()->create();
     $dataSource = DataSource::factory()->create();

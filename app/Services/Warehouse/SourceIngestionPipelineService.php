@@ -82,8 +82,8 @@ class SourceIngestionPipelineService
     {
         Gate::forUser($administrator)->authorize('create', SourceIngestionPipeline::class);
         $validated = $this->validateAttributes($attributes);
-        if (collect($validated['steps'])->contains('adapter_key', 'aggregation')) {
-            throw ValidationException::withMessages(['steps' => 'Aggregation belongs in Data Processing. Collection pipelines may only acquire and parse source data.']);
+        if (collect($validated['steps'])->contains(fn (array $step): bool => ! in_array($step['adapter_key'], ['file_upload', 'api_pull', 'sftp_pickup'], true))) {
+            throw ValidationException::withMessages(['steps' => 'Parsing and aggregation belong in Data Processing. Collection pipelines only acquire and preserve source data.']);
         }
         if (! in_array($validated['steps'][0]['adapter_key'] ?? null, ['file_upload', 'api_pull', 'sftp_pickup'], true)) {
             throw ValidationException::withMessages(['steps' => 'Choose an acquisition adapter as the first pipeline step.']);

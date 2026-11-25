@@ -133,7 +133,7 @@ new class extends Component
             'authorizedUserIds' => ['required', 'array', 'min:1'],
             'authorizedUserIds.*' => [Rule::exists('users', 'id')->where('country_code', config('health_financing.instance.country_code'))],
             'dataUsageTerms' => ['required', 'string', 'max:6000'],
-            'evidenceReference' => ['nullable', 'string', 'max:2048'],
+            'evidenceReference' => ['required', 'string', 'max:2048'],
             'effectiveFrom' => ['required', 'date'],
             'effectiveUntil' => ['nullable', 'date', 'after:effectiveFrom'],
         ])->validate();
@@ -433,7 +433,7 @@ new class extends Component
             @enderror
             </div>
             <x-ui.textarea id="data-usage-terms" label="Data usage terms" hint="Describe retention requirements, permitted reuse, and conditions for publishing or sharing the data or derived outputs." wire:model="dataUsageTerms" class="md:col-span-2" required />
-            <x-ui.input id="evidence-reference" label="Supporting evidence reference" hint="Identify the agreement, authorization record, or other evidence supporting this grant. Required before review." wire:model="evidenceReference" class="md:col-span-2" />
+            <x-ui.input id="evidence-reference" label="Supporting evidence reference" hint="Identify the agreement, authorization record, or other evidence supporting this grant." wire:model="evidenceReference" class="md:col-span-2" required />
             <x-ui.input id="grant-effective-from" label="Effective from" hint="The date this grant becomes valid." type="date" wire:model="effectiveFrom" required />
             <x-ui.input id="grant-effective-until" label="Effective until" hint="Leave empty for an open-ended grant with no expiry date." type="date" wire:model="effectiveUntil" />
             <div class="flex items-end justify-end md:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="submitGrantForm"><span wire:loading.remove wire:target="submitGrantForm">Create draft grant</span><span wire:loading wire:target="submitGrantForm">Creating grant...</span></x-ui.button></div>

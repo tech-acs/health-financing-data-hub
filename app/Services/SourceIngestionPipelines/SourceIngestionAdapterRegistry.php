@@ -59,7 +59,7 @@ class SourceIngestionAdapterRegistry
             ],
             SourceIngestionAdapterKey::ApiPull->value => [
                 'label' => 'API pull',
-                'description' => 'Fetches JSON or CSV data from a deployment-managed HTTP connection, preserving response identity and request metadata before decoding.',
+                'description' => 'Fetches a payload from a deployment-managed HTTP connection and preserves its original bytes and response metadata without parsing.',
                 'version' => '1.0.0',
                 'executable' => true,
                 'stage' => SourceIngestionAdapterStage::Acquisition->value,
@@ -69,12 +69,12 @@ class SourceIngestionAdapterRegistry
                     ['key' => 'connection', 'type' => 'string', 'label' => 'API connection', 'required' => true, 'hint' => 'Use a named connection configured by the deployment administrator.'],
                     ['key' => 'path', 'type' => 'string', 'label' => 'Request path', 'required' => true, 'hint' => 'Use a relative path such as /api/dataValueSets.'],
                     ['key' => 'query', 'type' => 'json', 'label' => 'Query parameters', 'required' => false, 'default' => [], 'hint' => 'Optional JSON object of query parameters.'],
-                    ['key' => 'format', 'type' => 'select', 'label' => 'Response format', 'required' => true, 'default' => 'JSON', 'options' => ['JSON' => 'JSON', 'CSV' => 'CSV']],
+                    ['key' => 'format', 'type' => 'select', 'label' => 'Response format', 'required' => true, 'default' => 'JSON', 'options' => ['JSON' => 'JSON', 'CSV' => 'CSV', 'BINARY' => 'Other / binary']],
                 ],
             ],
             SourceIngestionAdapterKey::SftpPickup->value => [
                 'label' => 'SFTP / file pickup',
-                'description' => 'Retrieves CSV, JSON, or XLSX files from a deployment-managed SFTP disk, preserving the remote path, byte size, and checksum for governed intake.',
+                'description' => 'Retrieves an original file from a deployment-managed SFTP disk, preserving its remote path, byte size, and checksum without parsing.',
                 'version' => '1.0.0',
                 'executable' => true,
                 'stage' => SourceIngestionAdapterStage::Acquisition->value,
@@ -83,7 +83,7 @@ class SourceIngestionAdapterRegistry
                 'configuration' => [
                     ['key' => 'disk', 'type' => 'string', 'label' => 'Filesystem disk', 'required' => true, 'hint' => 'Use a named SFTP disk configured by the deployment administrator.'],
                     ['key' => 'remote_path', 'type' => 'string', 'label' => 'Remote file path', 'required' => true, 'hint' => 'Use a path relative to the configured disk root.'],
-                    ['key' => 'format', 'type' => 'select', 'label' => 'File format', 'required' => true, 'default' => 'XLSX', 'options' => ['CSV' => 'CSV', 'JSON' => 'JSON', 'XLSX' => 'XLSX']],
+                    ['key' => 'format', 'type' => 'select', 'label' => 'File format', 'required' => true, 'default' => 'XLSX', 'options' => ['CSV' => 'CSV', 'JSON' => 'JSON', 'XLSX' => 'XLSX', 'BINARY' => 'Other / binary']],
                 ],
             ],
             SourceIngestionAdapterKey::Aggregation->value => [

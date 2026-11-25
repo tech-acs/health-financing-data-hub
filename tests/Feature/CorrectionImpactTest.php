@@ -260,9 +260,8 @@ test('an undescribed correction remains preserved but visibly needs attention be
     $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'];
     $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
     $corrected = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
-    expect($corrected->status)->toBe('NEEDS_ATTENTION')
-        ->and($corrected->findings[0])->toContain('amount');
-    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Corrected source columns need meaning descriptions');
+    expect($corrected->status)->toBe('PRESERVED')->and($corrected->findings)->toBe([]);
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Original preserved without parsing');
 });
 
 test('source meaning unit and currency drift block processing without invalidating prior results', function (string $attribute, string $value) {
@@ -361,7 +360,7 @@ test('a manager can explicitly resolve a corrected field with no longer applicab
     $resolved = $processing->configure($manager, $definition);
     expect($processing->resolveInputs($user, $resolved)['budget']['status'])->toBe('available')
         ->and($processing->execute($user, $resolved, [])->status)->toBe('SUCCEEDED')
-        ->and($original->status)->toBe('READY');
+        ->and($original->status)->toBe('PRESERVED');
 });
 
 test('a corrected version does not depend on continued access to an older version', function () {
@@ -512,11 +511,11 @@ test('an incompatible correction remains preserved with actionable findings and 
     $first = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,10"));
     $corrected = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,12"));
     expect($corrected->version_number)->toBe(2)
-        ->and($corrected->status)->toBe('NEEDS_ATTENTION')
-        ->and($corrected->findings[0])->toContain('amount')
-        ->and($first->status)->toBe('READY');
+        ->and($corrected->status)->toBe('PRESERVED')
+        ->and($corrected->findings)->toBe([])
+        ->and($first->status)->toBe('PRESERVED');
     expect(fn () => $warehouse->processingRecords($user, $corrected))->toThrow(ValidationException::class);
-    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Declared source columns are missing');
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Original preserved without parsing');
     $unannotated = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,13"));
     $manager = User::factory()->administrator()->create();
     $grant->authorizedUsers()->attach($manager);
@@ -524,7 +523,7 @@ test('an incompatible correction remains preserved with actionable findings and 
     $workflow = $processing->configure($manager, ['name' => 'Unannotated correction', 'inputs' => [['name' => 'budget', 'default_version_id' => $unannotated->id]],
         'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'allocated', 'output' => 'totals']], 'outputs' => ['totals']]);
     expect($processing->resolveInputs($user, $workflow)['budget']['message'])->toContain('need meaning descriptions')
-        ->and($unannotated->status)->toBe('NEEDS_ATTENTION');
+        ->and($unannotated->status)->toBe('PRESERVED');
     expect(fn () => $processing->execute($user, $workflow, []))->toThrow(ValidationException::class);
 });
 

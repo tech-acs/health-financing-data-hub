@@ -82,8 +82,8 @@ test('collection preserves raw generic rows without requiring an accounting roun
 
     $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', $raw));
 
-    expect($version->status)->toBe('READY')
-        ->and($version->preview[0]['allocated'])->toBe('125')
+    expect($version->status)->toBe('PRESERVED')
+        ->and($version->preview)->toBe([])
         ->and($version->edition->current_version_id)->toBeNull()
         ->and($version->pipeline_manifest['pipeline_version'])->toBe('v1')
         ->and(WarehouseDatasetVersion::count())->toBe(1);
@@ -128,7 +128,8 @@ test('a file upload adapter accepts a file through a configured collection pipel
         ...warehouseInput($grant), 'pipeline_id' => $pipeline->id,
     ], UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10"));
 
-    expect($version->status)->toBe('READY')->and($version->preview[0]['amount'])->toBe('10');
+    expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe("item,amount\nA,10");
 });
 
 test('a collector cannot run a pipeline belonging to a different source', function () {
@@ -180,7 +181,6 @@ test('a manager builds a file upload pipeline for an authorized collector to use
         'data_source_id' => $grant->data_source_id, 'name' => 'Manual register', 'version' => 'v2',
         'steps' => [
             ['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []],
-            ['adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
         ],
     ]);
     $pipelines->activate($manager, $pipeline);
@@ -195,6 +195,41 @@ test('a manager builds a file upload pipeline for an authorized collector to use
 
     expect(WarehouseDatasetVersion::query()->sole()->source_ingestion_pipeline_id)->toBe($pipeline->id);
 });
+
+test('an upload-only pipeline preserves arbitrary bytes and defers parsing to processing', function (string $filename, string $bytes, bool $canParse) {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $collector = User::factory()->create();
+    $grant = warehouseGrant($collector);
+    $grant->update(['operations' => ['access', 'staging', 'transformation']]);
+    $pipelines = app(SourceIngestionPipelineService::class);
+    $pipeline = $pipelines->create($manager, [
+        'data_source_id' => $grant->data_source_id, 'name' => 'Preserve original', 'version' => 'v2',
+        'steps' => [['adapter_key' => 'file_upload', 'adapter_version' => '1.0.0', 'configuration' => []]],
+    ]);
+    $pipelines->activate($manager, $pipeline);
+    $lake = app(WarehouseCollectionService::class);
+    $version = $lake->collect($collector, [...warehouseInput($grant), 'pipeline_id' => $pipeline->id],
+        UploadedFile::fake()->createWithContent($filename, $bytes));
+
+    expect($version->status)->toBe('PRESERVED')
+        ->and($version->preview)->toBe([])
+        ->and($version->findings)->toBe([])
+        ->and($version->checksum)->toBe(hash('sha256', $bytes))
+        ->and($version->pipeline_manifest['byte_size'])->toBe(strlen($bytes))
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($bytes);
+    if ($canParse) {
+        expect($lake->processingRecords($collector, $version))->toHaveCount(1);
+    } else {
+        expect(fn () => $lake->processingRecords($collector, $version))->toThrow(ValidationException::class);
+    }
+    expect($version->fresh()->status)->toBe('PRESERVED');
+})->with([
+    'valid CSV' => ['register.csv', "id,name\n1,Clinic", true],
+    'malformed JSON' => ['extract.json', '{not valid JSON', false],
+    'PDF' => ['document.pdf', "%PDF-1.4\x00original", false],
+    'binary file' => ['archive.bin', "\x00\xff\x01", false],
+]);
 
 test('a collector cannot submit without an authorized source or pipeline', function () {
     Storage::fake(config('filesystems.default'));
@@ -242,7 +277,7 @@ test('a correction uses an authorized pipeline and preserves the original editio
     $correction = WarehouseDatasetVersion::query()->latest('id')->firstOrFail();
     expect($correction->warehouse_dataset_edition_id)->toBe($original->warehouse_dataset_edition_id)
         ->and($correction->version_number)->toBe(2)
-        ->and($original->fresh()->preview[0]['amount'])->toBe('10');
+        ->and(Storage::disk(config('filesystems.default'))->get($original->file_path))->toBe("item,amount\nA,10");
 });
 
 test('corrections stay in their coverage edition without replacing other editions or selecting current automatically', function () {
@@ -257,13 +292,13 @@ test('corrections stay in their coverage edition without replacing other edition
     expect($correction->version_number)->toBe(2)
         ->and($correction->warehouse_dataset_edition_id)->toBe($march->warehouse_dataset_edition_id)
         ->and($april->warehouse_dataset_edition_id)->not->toBe($march->warehouse_dataset_edition_id)
-        ->and($march->fresh()->preview[0]['amount'])->toBe('10')
-        ->and($april->fresh()->preview[0]['amount'])->toBe('20')
+        ->and(Storage::disk(config('filesystems.default'))->get($march->file_path))->toBe("item,amount\nA,10")
+        ->and(Storage::disk(config('filesystems.default'))->get($april->file_path))->toBe("item,amount\nA,20")
         ->and($march->edition->fresh()->current_version_id)->toBeNull();
     expect(fn () => $march->update(['status' => 'UNREADABLE']))->toThrow(LogicException::class);
 });
 
-test('messy inputs retain readable preview and findings while unsupported inputs cannot be ready', function () {
+test('messy and unsupported inputs are preserved without attempting to parse them', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
     $grant = warehouseGrant($user);
@@ -271,9 +306,9 @@ test('messy inputs retain readable preview and findings while unsupported inputs
     $messy = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('messy.csv', "item,amount\nA,10\nB"));
     $unsupported = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('document.pdf', '%PDF-1.4'));
 
-    expect($messy->status)->toBe('NEEDS_ATTENTION')->and($messy->preview)->toHaveCount(1)
-        ->and($messy->findings[0])->toContain('column count')
-        ->and($unsupported->status)->toBe('UNREADABLE');
+    expect($messy->status)->toBe('PRESERVED')->and($messy->preview)->toBe([])
+        ->and($messy->findings)->toBe([])
+        ->and($unsupported->status)->toBe('PRESERVED');
     expect(Storage::disk(config('filesystems.default'))->get($unsupported->file_path))->toBe('%PDF-1.4');
 });
 
@@ -287,8 +322,8 @@ test('legacy aggregation is surfaced for reconfiguration and never changes colle
 
     $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5\nA,6"));
 
-    expect($version->status)->toBe('NEEDS_ATTENTION')->and($version->preview)->toHaveCount(2)
-        ->and(implode(' ', $version->findings))->toContain('reconfigure');
+    expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe("item,amount\nA,5\nA,6");
 });
 
 test('unauthorized and cross-country actors cannot collect or read versions', function () {
@@ -310,7 +345,7 @@ test('warehouse screens expose assigned collections but deny unassigned version 
     $version = app(WarehouseCollectionService::class)->collect($contributor, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5"));
 
     $this->actingAs($contributor)->get(route('warehouse.datasets.index'))->assertSuccessful()->assertSee('Collected datasets');
-    $this->get(route('warehouse.datasets.show', $version->id))->assertSuccessful()->assertSee('Parsing preview');
+    $this->get(route('warehouse.datasets.show', $version->id))->assertSuccessful()->assertSee('Original preserved without parsing');
     $this->get(route('warehouse.datasets.download', $version->id))->assertSuccessful();
     $this->actingAs(User::factory()->create())->get(route('warehouse.datasets.show', $version->id))->assertForbidden();
     $this->get(route('warehouse.datasets.download', $version->id))->assertForbidden();
@@ -325,7 +360,7 @@ test('a collector can see the collect source action on the dataset index', funct
         ->assertSee(route('warehouse.datasets.create'));
 });
 
-test('a manager explicitly selects a ready version and cannot select a structurally blocked one', function () {
+test('a manager can explicitly select preserved versions without requiring structural validation', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
     $grant = warehouseGrant($manager);
@@ -333,7 +368,8 @@ test('a manager explicitly selects a ready version and cannot select a structura
     $ready = $service->collect($manager, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5"));
     $blocked = $service->collect($manager, warehouseInput($grant), UploadedFile::fake()->createWithContent('bad.csv', "item,amount\nA,5\nB"));
 
-    expect(fn () => $service->selectCurrent($manager, $ready->edition, $blocked))->toThrow(ValidationException::class);
+    $service->selectCurrent($manager, $ready->edition, $blocked);
+    expect($ready->edition->fresh()->current_version_id)->toBe($blocked->id);
     $service->selectCurrent($manager, $ready->edition, $ready);
     expect($ready->edition->fresh()->current_version_id)->toBe($ready->id);
 });
@@ -354,7 +390,7 @@ test('an assigned API pipeline acquires and preserves structured data without re
 
     $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant));
 
-    expect($version->status)->toBe('READY')->and($version->preview[0]['department'])->toBe('Hospital')
+    expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
     Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
 });
@@ -371,10 +407,10 @@ test('a contributor can execute the assigned pipeline from the warehouse screen'
         ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nHospital,125"))
         ->call('save')->assertHasNoErrors();
 
-    expect(WarehouseDatasetVersion::query()->firstOrFail()->status)->toBe('READY');
+    expect(WarehouseDatasetVersion::query()->firstOrFail()->status)->toBe('PRESERVED');
 });
 
-test('quoted multiline CSV stays readable and structural errors after preview rows still block readiness', function () {
+test('quoted multiline CSV and late structural errors do not affect preservation', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
     $grant = warehouseGrant($user);
@@ -383,8 +419,8 @@ test('quoted multiline CSV stays readable and structural errors after preview ro
     $rows = implode('', array_fill(0, 11, "A,5\n"));
     $lateError = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('late.csv', "item,amount\n".$rows.'B'));
 
-    expect($multiline->status)->toBe('READY')->and($multiline->preview[0]['notes'])->toBe("one\ntwo")
-        ->and($lateError->status)->toBe('NEEDS_ATTENTION')->and($lateError->preview)->toHaveCount(10);
+    expect($multiline->status)->toBe('PRESERVED')->and($multiline->preview)->toBe([])
+        ->and($lateError->status)->toBe('PRESERVED')->and($lateError->preview)->toBe([]);
 });
 
 test('a file with a misleading supported extension cannot become ready', function () {
@@ -393,10 +429,10 @@ test('a file with a misleading supported extension cannot become ready', functio
     $grant = warehouseGrant($user);
     $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('fake.csv', '%PDF-1.4 invalid'));
 
-    expect($version->status)->toBe('UNREADABLE')->and($version->findings)->not->toBeEmpty();
+    expect($version->status)->toBe('PRESERVED')->and($version->findings)->toBe([]);
 });
 
-test('an XLSX extract remains intact and exposes a bounded generic preview', function () {
+test('an XLSX extract remains intact without a collection preview', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
     $grant = warehouseGrant($user);
@@ -412,8 +448,7 @@ test('an XLSX extract remains intact and exposes a bounded generic preview', fun
     unlink($path);
     unlink($temporaryPath);
 
-    expect($version->status)->toBe('READY')->and($version->preview)->toHaveCount(10)
-        ->and($version->preview[0]['department'])->toBe('Hospital 1')
+    expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($original);
 });
 
@@ -430,7 +465,7 @@ test('withdrawn source authorization removes catalogue and blocks preview and or
     Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
 });
 
-test('the assigned file parser configuration is executed without NHA normalization', function () {
+test('legacy parser configuration is retained for processing but not executed during collection', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();
     $grant = warehouseGrant($user);
@@ -441,6 +476,6 @@ test('the assigned file parser configuration is executed without NHA normalizati
 
     $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "Report title\ndepartment,allocated\nHospital,125"));
 
-    expect($version->status)->toBe('READY')->and($version->preview[0]['label'])->toBe('Hospital')
-        ->and($version->pipeline_manifest['parser_version'])->not->toBeNull();
+    expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
+        ->and($version->pipeline_manifest['parser_configuration']['header_row'])->toBe(2);
 });

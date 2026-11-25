@@ -40,7 +40,7 @@ class SourceIngestionPipelineSeeder extends Seeder
                 'data_source_id' => $dataSource->id,
                 'country_code' => $dataSource->country_code,
                 'name' => $definition['name'],
-                'description' => $definition['description'],
+                'description' => 'Preserves uploaded source files without parsing.',
                 'version' => 'v1',
                 'status' => SourceIngestionPipelineStatus::Active,
                 'created_by_user_id' => $administrator->id,
@@ -50,9 +50,9 @@ class SourceIngestionPipelineSeeder extends Seeder
 
             $pipeline->steps()->create([
                 'position' => 1,
-                'adapter_key' => 'file_parser',
+                'adapter_key' => 'file_upload',
                 'adapter_version' => '1.0.0',
-                'configuration' => $definition['configuration'],
+                'configuration' => [],
             ]);
         }
     }

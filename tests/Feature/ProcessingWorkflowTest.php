@@ -240,12 +240,13 @@ test('processing rolls up descendant geographies without changing collected sour
     $workflow = $processing->configure($manager, ['name' => 'Regional budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
         'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['geography'], 'value_field' => 'amount', 'target_level' => 'region', 'output' => 'regions']], 'outputs' => ['regions']]);
 
-    expect($version->preview)->toHaveCount(2)->and($version->preview[0]['geography'])->toBe($one->code);
+    expect($version->preview)->toBe([])->and($version->status)->toBe('PRESERVED');
     $run = $processing->execute($user, $workflow, []);
     expect($run->status)->toBe('SUCCEEDED')->and($run->results['regions'][0]['data']['geography'])->toBe($region->code)
         ->and($run->results['regions'][0]['data']['amount'])->toBe('13')
         ->and($run->results['regions'][0]['lineage'])->toHaveCount(2)
-        ->and($version->fresh()->preview[1]['geography'])->toBe($two->code);
+        ->and($version->fresh()->preview)->toBe([])
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe("geography,amount\n{$one->code},10.25\n{$two->code},2.75");
 });
 
 test('configuration follows the granted capability rather than a hard-coded administrator role', function () {

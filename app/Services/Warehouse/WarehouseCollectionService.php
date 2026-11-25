@@ -232,45 +232,23 @@ class WarehouseCollectionService
         if ($file !== null) {
             Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
         }
-        if (! $pipeline->steps->contains('adapter_key', 'file_parser')) {
-            throw ValidationException::withMessages(['grant_id' => 'The assigned pipeline needs a file parser before collection.']);
-        }
-        $context = new IngestionPipelineContext($actor, $file?->get() ?? '', ['format' => strtoupper((string) ($file?->getClientOriginalExtension() ?? ''))], warehousePreview: $this->preview(...));
-        $format = $acquisition ? strtoupper((string) data_get($first->configuration, 'format')) : (string) $context->metadata['format'];
-        $mimeType = $file?->getMimeType();
-        $expectedMimeTypes = match ($format) {
-            'CSV' => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
-            'JSON' => ['application/json', 'text/plain'],
-            'XLSX' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
-            default => [],
-        };
-        if ($file !== null && $context->payload === '') {
-            $preview = [];
-            $findings = ['The source is empty. Upload a readable spreadsheet or structured extract.'];
-        } elseif ($file !== null && ($mimeType === null || ! in_array($mimeType, $expectedMimeTypes, true))) {
-            $preview = [];
-            $findings = ['Unsupported format. Configure a CSV, JSON or XLSX source.'];
-        } else {
-            $context = $this->runner->collect($pipeline, $context);
-            $format = strtoupper((string) ($context->metadata['format'] ?? ''));
-            $preview = $context->records;
-            $findings = $context->manifest['structural_findings'] ?? [];
-        }
-        if ($pipeline->steps->contains('adapter_key', 'aggregation')) {
-            $findings[] = 'This pipeline contains semantic aggregation. A manager must reconfigure it in Data Processing before the dataset is ready.';
-        }
-        $status = $preview === [] ? 'UNREADABLE' : ($findings === [] ? 'READY' : 'NEEDS_ATTENTION');
+        $context = $this->runner->preserve($pipeline, new IngestionPipelineContext($actor, $file?->get() ?? '', [
+            'format' => strtoupper(substr((string) ($file?->getClientOriginalExtension() ?: 'BINARY'), 0, 20)),
+            'uploaded' => $file !== null,
+        ]));
+        $format = strtoupper((string) ($context->metadata['format'] ?? 'BINARY'));
+        $preview = [];
+        $findings = [];
+        $status = 'PRESERVED';
         $descriptions = $input['field_descriptions'] ?? [];
         if (count(array_unique(array_column($descriptions, 'name'))) !== count($descriptions)) {
             throw ValidationException::withMessages(['field_descriptions' => 'Field descriptions must name distinct source columns.']);
         }
-        if ($preview !== [] && ($missingDescriptions = array_diff(array_column($descriptions, 'name'), array_keys($preview[0]))) !== []) {
-            $findings[] = 'Declared source columns are missing: '.implode(', ', $missingDescriptions).'. Preserve this correction and ask a manager to update its field descriptions or mapping before processing.';
-            $status = 'NEEDS_ATTENTION';
-        }
         $disk = config('filesystems.default');
         $path = 'warehouse/originals/'.Str::uuid();
-        Storage::disk($disk)->put($path, $context->payload);
+        if (! Storage::disk($disk)->put($path, $context->payload)) {
+            throw ValidationException::withMessages(['file' => 'The original could not be preserved. Retry collection.']);
+        }
 
         try {
             return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $preview, $findings, $status, $disk): WarehouseDatasetVersion {
@@ -282,14 +260,6 @@ class WarehouseCollectionService
                     'warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage'],
                 ]);
                 $edition = WarehouseDatasetEdition::query()->whereKey($edition->id)->lockForUpdate()->firstOrFail();
-                if ($edition->versions()->exists() && $preview !== []) {
-                    $columns = collect($preview)->flatMap(fn (array $record): array => array_keys($record))->unique()->all();
-                    $missing = array_diff($columns, array_column($input['field_descriptions'] ?? [], 'name'));
-                    if ($missing !== []) {
-                        $findings[] = 'Corrected source columns need meaning descriptions: '.implode(', ', $missing).'. Collect a fully described correction before processing.';
-                        $status = 'NEEDS_ATTENTION';
-                    }
-                }
 
                 return $edition->versions()->create([
                     'source_ingestion_pipeline_id' => $pipeline->id,
@@ -305,7 +275,7 @@ class WarehouseCollectionService
                     'checksum' => hash('sha256', $context->payload),
                     'preview' => $preview,
                     'findings' => $findings,
-                    'pipeline_manifest' => [...$context->manifest, 'storage_disk' => $disk, 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
+                    'pipeline_manifest' => [...$context->manifest, 'storage_disk' => $disk, 'mime_type' => $file?->getMimeType(), 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
                         'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
                     'authorized_scope' => ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']],
                 ]);
@@ -364,8 +334,8 @@ class WarehouseCollectionService
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $actor->hasRole('administrator') && $actor->hasPermissionTo('manage:ingestion-pipelines'), 403);
         abort_unless($edition->series?->country_code === $actor->country_code && $version->warehouse_dataset_edition_id === $edition->id, 404);
-        if ($version->status !== 'READY') {
-            throw ValidationException::withMessages(['version' => 'Only ready versions can be selected as current.']);
+        if (! in_array($version->status, ['READY', 'PRESERVED'], true)) {
+            throw ValidationException::withMessages(['version' => 'Only preserved or ready versions can be selected as current.']);
         }
         $edition->update(['current_version_id' => $version->id]);
     }
@@ -442,8 +412,8 @@ class WarehouseCollectionService
     public function processingRecords(User $actor, WarehouseDatasetVersion $version): array
     {
         $this->authorizeProcessing($actor, $version);
-        if ($version->status !== 'READY') {
-            throw ValidationException::withMessages(['inputs' => 'Only ready Warehouse versions can be processed. '.implode(' ', $version->findings ?? [])]);
+        if (! in_array($version->status, ['READY', 'PRESERVED'], true)) {
+            throw ValidationException::withMessages(['inputs' => 'Only preserved or ready Data lake versions can be processed. '.implode(' ', $version->findings ?? [])]);
         }
         if (! Storage::disk($version->storageDisk())->exists($version->file_path)) {
             throw ValidationException::withMessages(['inputs' => 'The preserved source file is missing. Restore the Warehouse original before retrying.']);
@@ -453,13 +423,21 @@ class WarehouseCollectionService
             throw ValidationException::withMessages(['inputs' => 'The preserved input checksum does not match its recorded version. Restore the Warehouse original before retrying.']);
         }
         $configuration = $version->getAttribute('pipeline_manifest')['parser_configuration'] ?? [];
+        if (! in_array($version->format, ['CSV', 'JSON', 'XLSX'], true)) {
+            throw ValidationException::withMessages(['inputs' => 'No processing parser supports this preserved file format. The original remains available in Data lake.']);
+        }
         try {
             [$records, $findings, $locators] = $this->preview($payload, $version->format, $configuration, null);
         } catch (Throwable) {
-            throw ValidationException::withMessages(['inputs' => 'The preserved '.$version->format.' input could not be decoded with its pinned parser configuration. Ask a manager to correct the parser and recollect this dataset.']);
+            throw ValidationException::withMessages(['inputs' => 'The processing parser could not decode the preserved '.$version->format.' input. The original remains available in Data lake.']);
         }
         if ($findings !== [] || count($records) > 10000) {
-            throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit.']);
+            throw ValidationException::withMessages(['inputs' => 'The input has structural findings or exceeds the 10,000-record processing limit. '.implode(' ', $findings)]);
+        }
+        $manifest = $version->getAttribute('pipeline_manifest');
+        $described = array_column(is_array($manifest) ? ($manifest['field_descriptions'] ?? []) : [], 'name');
+        if ($described !== [] && array_diff($described, array_keys($records[0] ?? [])) !== []) {
+            throw ValidationException::withMessages(['inputs' => 'Declared source columns are missing from this preserved input. Update the processing field definitions before using it.']);
         }
 
         return array_map(fn (array $record, string $locator): array => ['record' => $record, 'locator' => $locator], $records, $locators);

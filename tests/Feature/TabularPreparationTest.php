@@ -20,6 +20,23 @@ beforeEach(function (): void {
     config(['tabular' => require base_path('config/tabular.php')]);
 });
 
+test('a manager cannot use or overwrite a draft based on another users private input', function () {
+    [$owner, $input, $available, $service] = tabularScenario();
+    $draft = $service->saveDraft($owner, $input->id, $available->configuration);
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+    $otherInput = $input->replicate();
+    $otherInput->collected_by_user_id = $manager->id;
+    $otherInput->version_number = 2;
+    $otherInput->save();
+
+    expect(fn () => $service->preview($manager, $otherInput->id, $available))
+        ->toThrow(HttpException::class)
+        ->and(fn () => $service->saveDraft($manager, $otherInput->id, $draft->configuration, $draft))
+        ->toThrow(HttpException::class);
+    expect($draft->fresh()->reference_version_id)->toBe($input->id);
+});
+
 test('managers configure typed fields and users inspect boolean and missing states with escaped evidence', function () {
     [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,NA\n0009,<script>alert(1)</script>\n");
     $this->actingAs($actor);

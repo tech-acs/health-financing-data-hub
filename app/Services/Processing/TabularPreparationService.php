@@ -275,6 +275,7 @@ class TabularPreparationService
     {
         $this->authorizeInput($actor, $input);
         abort_unless($revision->country_code === $actor->country_code && $revision->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
+        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
         if ($revision->status !== 'AVAILABLE') {
             abort_unless($preview && $revision->status === 'DRAFT', 403);
             $this->authorizeManager($actor);
@@ -605,6 +606,7 @@ class TabularPreparationService
             if ($draft !== null) {
                 $draft = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($draft->id);
                 abort_unless($draft->country_code === $actor->country_code && $draft->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
+                $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($draft->reference_version_id));
                 if ($draft->status !== 'DRAFT') {
                     throw ValidationException::withMessages(['revision' => 'Copy the available revision to a new draft before changing interpretation.']);
                 }

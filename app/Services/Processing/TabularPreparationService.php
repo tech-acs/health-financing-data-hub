@@ -49,9 +49,31 @@ class TabularPreparationService
         if ($revision->status === 'DRAFT') {
             $this->authorizeManager($actor);
         }
-        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+        $this->referenceVersions($actor, $revision);
 
         return $revision;
+    }
+
+    /** @return Collection<int, WarehouseDatasetVersion> */
+    public function referenceVersions(User $actor, TabularPreparationRevision $revision): Collection
+    {
+        $references = collect();
+        $visited = [];
+        do {
+            abort_unless($revision->country_code === $actor->country_code && $revision->status !== 'PURGED' && ! isset($visited[$revision->id]), 403);
+            $visited[$revision->id] = true;
+            $input = WarehouseDatasetVersion::findOrFail($revision->reference_version_id);
+            $this->authorizeInput($actor, $input);
+            $references->put($input->id, $input);
+            $parent = $revision->configuration['copied_from_revision_id'] ?? null;
+            if ($parent === null) {
+                break;
+            }
+            abort_unless(is_int($parent) && $parent < $revision->id, 403);
+            $revision = TabularPreparationRevision::findOrFail($parent);
+        } while (true);
+
+        return $references->values();
     }
 
     /** @return Collection<int, TabularPreparationRevision> */
@@ -61,7 +83,6 @@ class TabularPreparationService
         $descendants = [$revision->id => true];
         $candidates = TabularPreparationRevision::query()
             ->where('country_code', $actor->country_code)
-            ->where('warehouse_dataset_series_id', $revision->warehouse_dataset_series_id)
             ->where('id', '>', $revision->id)->orderBy('id')->get();
         foreach ($candidates as $candidate) {
             if (isset($descendants[$candidate->configuration['copied_from_revision_id'] ?? 0])) {
@@ -70,6 +91,7 @@ class TabularPreparationService
         }
 
         return $this->revisions($actor)->filter(fn (TabularPreparationRevision $candidate): bool => $candidate->status === 'AVAILABLE'
+            && $candidate->warehouse_dataset_series_id === $revision->warehouse_dataset_series_id
             && $candidate->id !== $revision->id && isset($descendants[$candidate->id]))->values();
     }
 
@@ -269,8 +291,7 @@ class TabularPreparationService
 
     private function authorizeRunReference(User $actor, BuiltInPipelineRun $run): void
     {
-        $revision = TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id);
-        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+        $this->referenceVersions($actor, TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id));
     }
 
     /** @return array<string, mixed> */
@@ -304,7 +325,7 @@ class TabularPreparationService
     {
         $this->authorizeInput($actor, $input);
         abort_unless($revision->country_code === $actor->country_code && $revision->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
-        $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+        $this->referenceVersions($actor, $revision);
         if ($revision->status !== 'AVAILABLE') {
             abort_unless($preview && $revision->status === 'DRAFT', 403);
             $this->authorizeManager($actor);
@@ -332,7 +353,19 @@ class TabularPreparationService
             'group_separator', 'precision', 'scale', 'true_tokens', 'false_tokens', 'date_format', 'unit'];
         foreach ($revision->configuration['fields'] ?? [] as $field) {
             if (! is_array($field) || array_diff(array_keys($field), $allowedFieldSettings) !== []
-                || ! in_array($field['type'] ?? 'text', ['text', 'integer', 'decimal', 'boolean', 'date'], true)) {
+                || ! in_array($field['type'] ?? 'text', ['text', 'integer', 'decimal', 'boolean', 'date'], true)
+                || (($field['type'] ?? 'text') === 'date' && ! in_array($field['date_format'] ?? null, ['Y-m-d', 'd/m/Y', 'm/d/Y', 'd.m.Y', 'Y/m/d', 'Ymd'], true))) {
+                throw ValidationException::withMessages(['revision' => 'This revision uses unsupported field settings. Ask a manager for a new revision.']);
+            }
+            $type = $field['type'] ?? 'text';
+            if ((in_array($type, ['integer', 'decimal'], true) && ! in_array($field['group_separator'] ?? null, ['', '.', ',', ' '], true))
+                || ($type === 'decimal' && (! in_array($field['decimal_separator'] ?? null, ['.', ','], true)
+                    || $field['decimal_separator'] === ($field['group_separator'] ?? null)
+                    || filter_var($field['precision'] ?? null, FILTER_VALIDATE_INT) === false || filter_var($field['scale'] ?? null, FILTER_VALIDATE_INT) === false
+                    || $field['precision'] < 1 || $field['precision'] > 1000 || $field['scale'] < 0 || $field['scale'] > $field['precision']))
+                || ($type === 'boolean' && (! is_array($field['true_tokens'] ?? null) || ! is_array($field['false_tokens'] ?? null)
+                    || $field['true_tokens'] === [] || $field['false_tokens'] === []
+                    || array_intersect($field['true_tokens'], $field['false_tokens']) !== []))) {
                 throw ValidationException::withMessages(['revision' => 'This revision uses unsupported field settings. Ask a manager for a new revision.']);
             }
         }
@@ -704,7 +737,7 @@ class TabularPreparationService
             if ($draft !== null) {
                 $draft = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($draft->id);
                 abort_unless($draft->country_code === $actor->country_code && $draft->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
-                $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($draft->reference_version_id));
+                $this->referenceVersions($actor, $draft);
                 if ($draft->status !== 'DRAFT') {
                     throw ValidationException::withMessages(['revision' => 'Copy the available revision to a new draft before changing interpretation.']);
                 }
@@ -734,7 +767,7 @@ class TabularPreparationService
         return DB::transaction(function () use ($actor, $revision): TabularPreparationRevision {
             $revision = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($revision->id);
             abort_unless($revision->country_code === $actor->country_code, 403);
-            $this->authorizeInput($actor, WarehouseDatasetVersion::findOrFail($revision->reference_version_id));
+            $this->referenceVersions($actor, $revision);
             if ($revision->status === 'DRAFT') {
                 $revision->update(['status' => 'AVAILABLE']);
             }

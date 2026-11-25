@@ -98,13 +98,17 @@ class ExchangeDatasetService
             $run = BuiltInPipelineRun::query()->lockForUpdate()->findOrFail($run->id);
             $this->tabular->authorizeAdmission($actor, $run);
             $input = $run->input->load('edition.series');
-            $reference = WarehouseDatasetVersion::findOrFail(TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id)->reference_version_id);
+            $references = $this->tabular->referenceVersions($actor, TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id));
             $settings = $run->getAttribute('configuration');
             $key = $settings['target_series'];
             $conditions = $input->source_authorization_grant_id === null ? [] : [$this->warehouse->exchangeConditions($actor, $input->id)];
-            if ($reference->id !== $input->id && $reference->source_authorization_grant_id !== null) {
-                $conditions[] = $this->warehouse->exchangeConditions($actor, $reference->id);
+            foreach ($references as $reference) {
+                if ($reference->id !== $input->id && $reference->source_authorization_grant_id !== null) {
+                    $conditions[] = $this->warehouse->exchangeConditions($actor, $reference->id);
+                }
             }
+            $privateOwner = $input->source_authorization_grant_id === null ? $input->collected_by_user_id
+                : $references->first(fn (WarehouseDatasetVersion $reference): bool => $reference->source_authorization_grant_id === null)?->collected_by_user_id;
             if ($settings['requires_review'] || ExchangeAdmissionPolicy::query()->where('country_code', $actor->country_code)->where('dataset_key', $key)->where('requires_review', true)->exists()) {
                 throw ValidationException::withMessages(['admission' => 'Independent review is required. This candidate remains blocked until tabular review support is available.']);
             }
@@ -156,14 +160,15 @@ class ExchangeDatasetService
                         'runtime' => $run->getAttribute('runtime'), 'statistics' => $run->getAttribute('statistics'), 'admitted_by_user_id' => $actor->id,
                         'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
                     'access_conditions' => $conditions,
-                    'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id
-                        : ($reference->source_authorization_grant_id === null ? $reference->collected_by_user_id : null),
+                    'private_owner_id' => $privateOwner,
                     'availability' => 'EXCHANGE_ONLY',
                 ],
             ]);
             $this->dependencies->record($actor->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
-            if ($reference->id !== $input->id) {
-                $this->dependencies->record($actor->country_code, 'warehouse', $reference->id, 'exchange', $dataset->id);
+            foreach ($references as $reference) {
+                if ($reference->id !== $input->id) {
+                    $this->dependencies->record($actor->country_code, 'warehouse', $reference->id, 'exchange', $dataset->id);
+                }
             }
 
             return $dataset;

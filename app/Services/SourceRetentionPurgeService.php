@@ -29,6 +29,22 @@ class SourceRetentionPurgeService
     public function assertIsolated(SourceAuthorizationGrant $grant, array $scope, array $impact): void
     {
         $country = $grant->country_code;
+        $references = $this->revisionReferences($country);
+        $affectedRevisions = array_keys(array_filter($references, fn (array $ids): bool => array_intersect($ids, $impact['warehouse']) !== []));
+        foreach ($affectedRevisions as $revisionId) {
+            if (array_diff($references[$revisionId], $impact['warehouse']) !== []) {
+                $this->requiresIsolation('A tabular revision also depends on material outside the withdrawn scope.');
+            }
+        }
+        foreach (BuiltInPipelineRun::query()->where('country_code', $country)->where('pipeline', 'tabular')
+            ->where(fn ($query) => $query->whereIn('warehouse_dataset_version_id', $impact['warehouse'])
+                ->orWhereIn('tabular_preparation_revision_id', $affectedRevisions))->get() as $run) {
+            $runReferences = $references[$run->tabular_preparation_revision_id] ?? [-1];
+            if (! in_array($run->warehouse_dataset_version_id, $impact['warehouse'], true)
+                || array_diff($runReferences, $impact['warehouse']) !== []) {
+                $this->requiresIsolation('A tabular run also depends on material outside the withdrawn scope.');
+            }
+        }
         foreach (ProcessingRun::query()->where('country_code', $country)->whereIn('id', $impact['processing_run'])->get() as $run) {
             $inputs = $run->getAttribute('inputs');
             if (! is_array($inputs)) {
@@ -121,10 +137,13 @@ class SourceRetentionPurgeService
     public function purge(SourceAuthorizationGrant $grant, array $impact): void
     {
         $country = $grant->country_code;
-        BuiltInPipelineRun::query()->where('country_code', $country)->whereIn('warehouse_dataset_version_id', $impact['warehouse'])->update([
-            'status' => 'PURGED', 'output' => '[]', 'findings' => '[]', 'configuration' => '[]', 'statistics' => '[]',
-        ]);
-        TabularPreparationRevision::query()->where('country_code', $country)->whereIn('reference_version_id', $impact['warehouse'])->update([
+        $affectedRevisions = array_keys(array_filter($this->revisionReferences($country), fn (array $ids): bool => array_intersect($ids, $impact['warehouse']) !== []));
+        BuiltInPipelineRun::query()->where('country_code', $country)
+            ->where(fn ($query) => $query->whereIn('warehouse_dataset_version_id', $impact['warehouse'])
+                ->orWhereIn('tabular_preparation_revision_id', $affectedRevisions))->update([
+                    'status' => 'PURGED', 'output' => '[]', 'findings' => '[]', 'configuration' => '[]', 'statistics' => '[]',
+                ]);
+        TabularPreparationRevision::query()->where('country_code', $country)->whereIn('id', $affectedRevisions)->update([
             'status' => 'PURGED', 'configuration' => '[]',
         ]);
         foreach (GhedSubmissionPackage::query()->where('country_code', $country)->whereIn('id', $impact['ghed_submission'])->get() as $submission) {
@@ -192,6 +211,21 @@ class SourceRetentionPurgeService
             DB::table('exchange_datasets')->where('country_code', $country)->where('id', $dataset->id)
                 ->update(['records' => '[]', 'metadata' => json_encode(['access_conditions' => $dataset->metadata['access_conditions']], JSON_THROW_ON_ERROR), 'is_current' => false]);
         }
+    }
+
+    /** @return array<int, list<int>> */
+    private function revisionReferences(string $country): array
+    {
+        $references = [];
+        foreach (TabularPreparationRevision::query()->where('country_code', $country)->orderBy('id')->get() as $revision) {
+            $parent = $revision->configuration['copied_from_revision_id'] ?? null;
+            $references[$revision->id] = [
+                (int) $revision->reference_version_id,
+                ...($parent === null ? [] : ($references[$parent] ?? [-1])),
+            ];
+        }
+
+        return $references;
     }
 
     private function removeFile(string $disk, ?string $path): void

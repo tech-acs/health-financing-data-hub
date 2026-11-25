@@ -59,6 +59,26 @@ test('run history and admission do not disclose a private reference to another m
         ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run))->toThrow(HttpException::class);
 });
 
+test('a copied revision does not disclose an inaccessible private origin', function () {
+    [$owner, $input, $origin, $service] = tabularScenario();
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+    $otherInput = $input->replicate();
+    $otherInput->collected_by_user_id = $manager->id;
+    $otherInput->version_number = 2;
+    $otherInput->save();
+    $copy = $origin->replicate();
+    $settings = $origin->configuration;
+    $settings['copied_from_revision_id'] = $origin->id;
+    $copy->reference_version_id = $otherInput->id;
+    $copy->configuration = $settings;
+    $copy->content_hash = hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR));
+    $copy->save();
+
+    expect(fn () => $service->revision($manager, $copy))->toThrow(HttpException::class)
+        ->and(fn () => $service->preview($manager, $otherInput->id, $copy))->toThrow(HttpException::class);
+});
+
 test('admitted provenance retains the reference input access conditions', function () {
     [$actor, $baseline, $revision, $service, $grant] = tabularScenario(governed: true);
     $input = $baseline->replicate();
@@ -72,6 +92,26 @@ test('admitted provenance retains the reference input access conditions', functi
 
     $grant->authorizedUsers()->detach($actor);
     expect(fn () => $warehouse->detail($actor, $dataset))->toThrow(HttpException::class);
+});
+
+test('retention review refuses to purge a reference used by a mixed-source run', function () {
+    [$actor, $baseline, $revision, $service, $grant] = tabularScenario(governed: true);
+    $input = $baseline->replicate();
+    $input->source_authorization_grant_id = null;
+    $input->version_number = 2;
+    Storage::disk('local')->copy($baseline->file_path, 'warehouse/originals/independent-copy');
+    $input->file_path = 'warehouse/originals/independent-copy';
+    $input->save();
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $authorization = app(SourceAuthorizationGrantService::class);
+    $withdrawal = $authorization->withdraw($actor, $grant, [
+        'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['retention'],
+    ], 'Withdraw the retained source material.');
+
+    expect(fn () => $authorization->reviewRetention($actor, $withdrawal, 'purge', 'Review the mixed source before disposal.'))
+        ->toThrow(ValidationException::class)
+        ->and($run->fresh()->status)->toBe('SUCCEEDED');
 });
 
 test('partial source descriptions are unverified rather than verified', function () {
@@ -107,6 +147,10 @@ test('unsupported historical settings are blocked instead of reinterpreted', fun
     }],
     'field type' => [function (array &$settings): void {
         $settings['fields'][1]['type'] = 'duration';
+    }],
+    'date format' => [function (array &$settings): void {
+        $settings['fields'][1]['type'] = 'date';
+        $settings['fields'][1]['date_format'] = 'Y-m-d H:i';
     }],
     'unrecognized rule' => [function (array &$settings): void {
         $settings['fields'][1]['convert_timezone'] = true;
@@ -549,7 +593,7 @@ function tabularScenario(string $bytes = "id,name\n0007,Clinic\n", bool $review 
     $file = UploadedFile::fake()->createWithContent('table.csv', $bytes);
     $grant = null;
     if ($governed) {
-        $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
+        $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export', 'retention']]);
         $grant->authorizedUsers()->attach($actor);
         $input = $lake->collect($actor, ['grant_id' => $grant->id, 'series_name' => 'Tables', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], $file);
     } else {

@@ -283,6 +283,14 @@ class TabularPreparationService
         if ($revision->schema_version !== 1 || ! hash_equals($revision->content_hash, hash('sha256', json_encode($revision->configuration, JSON_THROW_ON_ERROR)))) {
             throw ValidationException::withMessages(['revision' => 'This revision is unsupported or its content hash differs. Ask a manager for a new revision.']);
         }
+        $parser = $revision->configuration['parser'] ?? [];
+        if (($parser['format'] ?? null) !== 'CSV'
+            || ! in_array($parser['delimiter'] ?? null, [',', ';', "\t", '|'], true)
+            || ! in_array($parser['encoding'] ?? null, ['UTF-8', 'UTF-16LE', 'UTF-16BE', 'Windows-1252', 'ISO-8859-1'], true)
+            || ! array_key_exists('header_record', $parser)
+            || ($parser['header_record'] !== null && (! is_int($parser['header_record']) || $parser['header_record'] < 1))) {
+            throw ValidationException::withMessages(['revision' => 'This revision uses unsupported parser settings. Ask a manager for a new revision.']);
+        }
         if (($input->getAttribute('pipeline_manifest')['field_descriptions'] ?? []) !== $revision->configuration['source_metadata']
             || $input->edition->coverage !== $revision->configuration['source_coverage']) {
             throw ValidationException::withMessages(['input' => 'Source meanings, units or coverage changed. Ask a manager for a new revision.']);
@@ -313,7 +321,7 @@ class TabularPreparationService
             'source_columns' => [], 'excluded_columns' => [], 'excluded_records' => [], 'rule_counts' => [],
             'field_mappings' => $settings['fields'], 'rules' => $settings,
             'structural_assurance' => $settings['parser']['header_record'] === null ? 'HEADERLESS_ACKNOWLEDGED' : 'EXPECTED_HEADERS',
-            'metadata_assurance' => $settings['source_metadata'] === [] ? 'UNVERIFIED' : 'VERIFIED'];
+            'metadata_assurance' => $this->metadataAssurance($settings)];
         $source = null;
         $stream = null;
         foreach ($settings['fields'] as $field) {
@@ -505,6 +513,29 @@ class TabularPreparationService
         $result['excluded_columns'] = array_values(array_filter($result['source_columns'], fn (array $column): bool => ! in_array($column['position'], $selected)));
 
         return $result;
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function metadataAssurance(array $settings): string
+    {
+        if ($settings['parser']['header_record'] === null) {
+            return 'UNVERIFIED';
+        }
+        $headers = $settings['expected_headers'];
+        $descriptions = $settings['source_metadata'];
+        foreach ($settings['fields'] as $field) {
+            $label = $headers[$field['position'] - 1] ?? '';
+            if ($label === '' || count(array_keys($headers, $label, true)) !== 1) {
+                return 'UNVERIFIED';
+            }
+            $matches = array_values(array_filter($descriptions, fn (array $description): bool => ($description['name'] ?? null) === $label));
+            if (count($matches) !== 1 || ! is_string($matches[0]['meaning'] ?? null)
+                || trim($matches[0]['meaning']) === '' || ! array_key_exists('unit', $matches[0])) {
+                return 'UNVERIFIED';
+            }
+        }
+
+        return 'VERIFIED';
     }
 
     /** @param array<string, mixed> $result @param array<string, mixed> $finding */

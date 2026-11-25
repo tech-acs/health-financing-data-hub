@@ -37,6 +37,35 @@ test('a manager cannot use or overwrite a draft based on another users private i
     expect($draft->fresh()->reference_version_id)->toBe($input->id);
 });
 
+test('partial source descriptions are unverified rather than verified', function () {
+    [$actor, $input, $original, $service] = tabularScenario();
+    $partiallyDescribed = $input->replicate();
+    $partiallyDescribed->version_number = 2;
+    $partiallyDescribed->pipeline_manifest = [
+        ...$input->pipeline_manifest,
+        'field_descriptions' => [['name' => 'id', 'meaning' => 'Identifier']],
+    ];
+    $partiallyDescribed->save();
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $partiallyDescribed->id, $original->configuration));
+
+    expect($service->preview($actor, $partiallyDescribed->id, $revision)['metadata_assurance'])->toBe('UNVERIFIED');
+});
+
+test('unsupported historical parser settings are blocked instead of interpreted as CSV', function () {
+    [$actor, $input, $available, $service] = tabularScenario();
+    $historical = $available->replicate();
+    $settings = $available->configuration;
+    $settings['parser']['format'] = 'XLSX';
+    $historical->status = 'DRAFT';
+    $historical->configuration = $settings;
+    $historical->content_hash = hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR));
+    $historical->save();
+    $service->makeAvailable($actor, $historical);
+
+    expect(fn () => $service->preview($actor, $input->id, $historical->fresh()))
+        ->toThrow(ValidationException::class);
+});
+
 test('managers configure typed fields and users inspect boolean and missing states with escaped evidence', function () {
     [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,NA\n0009,<script>alert(1)</script>\n");
     $this->actingAs($actor);

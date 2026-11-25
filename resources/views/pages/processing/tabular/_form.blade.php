@@ -11,7 +11,41 @@
         <x-ui.input id="target-series" label="Target warehouse series key" wire:model="form.targetSeries" hint="Use lowercase letters, digits, underscores or hyphens. Changed field meanings require a new target series." required />
     </div>
     <x-ui.textarea id="description" label="Dataset description" wire:model="form.description" required />
-    <x-ui.textarea id="headers" label="Expected source headers" wire:model="form.headers" hint="One exact label per line, in source order. Blank and duplicate labels are positional; do not trim them." required />
+    <fieldset class="space-y-4">
+        <legend class="font-semibold text-foreground">Explicit CSV interpretation</legend>
+        <p class="text-sm text-muted">Settings are never guessed. Standard double quotes and doubled-quote escaping preserve multiline fields. A conflicting BOM or malformed input blocks preparation.</p>
+        <div class="grid gap-4 md:grid-cols-2">
+            <x-ui.select id="csv-encoding" label="CSV encoding" wire:model="form.encoding" required>
+                @foreach (['UTF-8', 'UTF-16LE', 'UTF-16BE', 'Windows-1252', 'ISO-8859-1'] as $encoding)<option value="{{ $encoding }}">{{ $encoding }}</option>@endforeach
+            </x-ui.select>
+            <x-ui.select id="csv-delimiter" label="CSV delimiter" wire:model="form.delimiter" required>
+                <option value=",">Comma (,)</option><option value=";">Semicolon (;)</option><option value="tab">Tab</option><option value="|">Pipe (|)</option>
+            </x-ui.select>
+        </div>
+        <x-ui.select id="header-mode" label="Header handling" wire:model.live="form.headerMode" required>
+            <option value="row">One selected header record</option><option value="none">Headerless input</option>
+        </x-ui.select>
+        @if ($form->headerMode === 'row')
+            <x-ui.input id="header-record" label="Header logical record (1-based)" type="number" min="1" max="10000" wire:model="form.headerRecord" hint="Quoted multiline fields count as one record. Earlier records are explicitly excluded as pre-header material; no multi-row headers are combined." required />
+            <fieldset class="space-y-3">
+                <legend class="font-semibold text-foreground">Expected source headers</legend>
+                <p class="text-sm text-muted">One exact label per position. Preserve embedded newlines, spaces, blank labels and duplicates. Output names below must be explicitly unique.</p>
+                @foreach ($form->headers as $position => $label)
+                    <div wire:key="source-header-{{ $position }}">
+                        <x-ui.textarea :id="'source-header-'.$position" :label="'Source column '.($position + 1).' label'" wire:model="form.headers.{{ $position }}" rows="2" />
+                    </div>
+                @endforeach
+                <div class="flex flex-wrap gap-3">
+                    <x-ui.button type="button" variant="secondary" wire:click="addHeader" :disabled="count($form->headers) >= 1000">Add source column</x-ui.button>
+                    <x-ui.button type="button" variant="secondary" wire:click="removeHeader" :disabled="count($form->headers) <= 1">Remove last source column</x-ui.button>
+                </div>
+            </fieldset>
+        @else
+            <x-ui.input id="expected-width" label="Expected source column count" type="number" min="1" max="1000" wire:model="form.expectedWidth" required />
+            <x-ui.alert variant="warning" title="Weaker structural assurance">Without headers, only positions and record widths identify fields. Reordered columns cannot be detected from labels.</x-ui.alert>
+            <x-ui.checkbox id="headerless-acknowledged" label="I acknowledge the weaker structural assurance of headerless input" wire:model="form.headerlessAcknowledged" />
+        @endif
+    </fieldset>
     <x-ui.input id="coverage" label="Manager-declared output coverage" wire:model="form.coverage" hint="Leave empty to inherit the lake edition coverage." />
     <fieldset class="space-y-4">
         <legend class="font-semibold text-foreground">Ordered output fields</legend>

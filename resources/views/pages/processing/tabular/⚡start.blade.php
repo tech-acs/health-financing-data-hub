@@ -62,6 +62,12 @@ new class extends Component {
     @if ($sample !== null)
         <x-ui.alert variant="info" title="Sample only — not validated or admissible">At most 100 included records are displayed after scanning at most 1,000. A sample cannot prove full validity or emptiness. {{ $sample['bound_reached'] ? 'The preview bound was reached.' : ($sample['scan_complete'] ? 'This sample scan reached the end of the input.' : 'This sample scan stopped before reaching the end of the input.') }}</x-ui.alert>
         <p class="text-sm text-muted">Source metadata assurance: {{ $sample['metadata_assurance'] }}. Scanned records: {{ $sample['scanned'] }}.</p>
+        @if ($sample['structural_assurance'] === 'HEADERLESS_ACKNOWLEDGED')
+            <x-ui.alert variant="warning" title="Headerless input">The manager acknowledged weaker structural assurance. Column positions and widths cannot detect reordered meanings.</x-ui.alert>
+        @endif
+        <details><summary class="cursor-pointer font-semibold focus-visible:outline focus-visible:outline-primary">Source column positions, original labels and excluded records</summary>
+            <pre class="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-xs">{{ json_encode(['source_columns' => $sample['source_columns'], 'excluded_records' => $sample['excluded_records']], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+        </details>
         @include('pages.processing.tabular._findings', ['findings' => $sample['findings']])
         @include('pages.processing.tabular._table', ['rows' => $sample['rows']])
     @endif

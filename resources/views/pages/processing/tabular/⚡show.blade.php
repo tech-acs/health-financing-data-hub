@@ -53,6 +53,7 @@ new class extends Component {
             <div><dt class="font-semibold">Actor</dt><dd>User #{{ $run->executed_by_user_id }}</dd></div>
             <div><dt class="font-semibold">Scan</dt><dd>{{ ($run->statistics['scan_complete'] ?? false) ? 'Complete' : 'Incomplete — counts are partial' }} · {{ $run->statistics['scanned'] ?? 0 }} scanned · {{ $run->statistics['included'] ?? 0 }} included</dd></div>
             <div><dt class="font-semibold">Metadata assurance</dt><dd>{{ $run->statistics['metadata_assurance'] ?? 'UNVERIFIED' }}</dd></div>
+            <div><dt class="font-semibold">CSV interpretation</dt><dd>{{ $run->configuration['parser']['encoding'] }} · {{ $run->configuration['parser']['delimiter'] === "\t" ? 'Tab' : $run->configuration['parser']['delimiter'] }} · {{ $run->configuration['parser']['header_record'] === null ? 'Headerless — manager acknowledged weaker structural assurance' : 'Header record '.$run->configuration['parser']['header_record'] }}</dd></div>
         </dl>
         <details class="mt-4"><summary class="cursor-pointer font-semibold focus-visible:outline focus-visible:outline-primary">Runtime, effective limits, interpretation and lineage</summary>
             <pre class="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-xs">{{ json_encode(['runtime' => $run->runtime, 'configuration' => $run->configuration, 'statistics' => $run->statistics], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>

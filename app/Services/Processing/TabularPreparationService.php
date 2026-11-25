@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -304,6 +305,8 @@ class TabularPreparationService
         };
         $result = ['sample_only' => $preview, 'scan_complete' => false, 'bound_reached' => false, 'scanned' => 0, 'included' => 0,
             'rows' => [], 'findings' => [], 'issue_counts' => [], 'findings_truncated' => false,
+            'source_columns' => [], 'excluded_records' => [],
+            'structural_assurance' => $settings['parser']['header_record'] === null ? 'HEADERLESS_ACKNOWLEDGED' : 'EXPECTED_HEADERS',
             'metadata_assurance' => $settings['source_metadata'] === [] ? 'UNVERIFIED' : 'VERIFIED'];
         $source = null;
         $stream = null;
@@ -337,28 +340,49 @@ class TabularPreparationService
                 throw new \RuntimeException('checksum: Original checksum differs from the pinned version.');
             }
             rewind($stream);
-            $prefix = fread($stream, 3);
-            rewind($stream);
-            if ($prefix === "\xEF\xBB\xBF") {
-                fseek($stream, 3);
-            }
             $header = null;
-            foreach ($this->reader->strictCsv($stream, $limits, $guard) as $record) {
+            $headerRecord = $settings['parser']['header_record'];
+            $width = $settings['expected_width'] ?? count($settings['expected_headers']);
+            if ($headerRecord === null) {
+                $result['source_columns'] = array_map(fn (int $position): array => ['position' => $position, 'label' => null], range(1, $width));
+            }
+            foreach ($this->reader->strictCsv($stream, $limits, $guard, $settings['parser']['delimiter'], $settings['parser']['encoding']) as $record) {
                 $guard();
-                if ($header === null) {
-                    $header = $record['values'];
-                    if ($header !== $settings['expected_headers']) {
-                        throw new \RuntimeException('headers: Source headers differ from the expected positional labels. Ask a manager for a new revision.');
-                    }
-
-                    continue;
+                if ($preview && $result['scanned'] >= 1000) {
+                    $result['bound_reached'] = true;
+                    break;
                 }
                 if ($result['scanned'] >= $limits['records']) {
                     throw new \RuntimeException('record_limit: The source exceeds the scanned-record limit.');
                 }
                 $result['scanned']++;
-                if (count($record['values']) !== count($header)) {
-                    throw new \RuntimeException('width: Record '.$record['record'].' does not match the header width.');
+                if ($headerRecord !== null && $record['record'] <= $headerRecord) {
+                    $result['excluded_records'][] = ['record' => $record['record'], 'offset' => $record['offset'], 'line' => $record['line'],
+                        'reason' => $record['record'] === $headerRecord ? 'header' : 'before_header', 'rule' => 'parser.header_record'];
+                    if ($record['record'] < $headerRecord) {
+                        if ($preview && $result['scanned'] >= 1000) {
+                            $result['bound_reached'] = true;
+                            break;
+                        }
+
+                        continue;
+                    }
+                    $header = $record['values'];
+                    if ($header !== $settings['expected_headers']) {
+                        throw new \RuntimeException('headers: Source headers differ from the expected positional labels. Ask a manager for a new revision.');
+                    }
+                    foreach ($header as $index => $label) {
+                        $result['source_columns'][] = ['position' => $index + 1, 'label' => $label];
+                    }
+                    if ($preview && $result['scanned'] >= 1000) {
+                        $result['bound_reached'] = true;
+                        break;
+                    }
+
+                    continue;
+                }
+                if (count($record['values']) !== $width) {
+                    throw new \RuntimeException('width: Record '.$record['record']." does not match the declared width of {$width}. Check the delimiter and source record.");
                 }
                 $data = [];
                 $states = [];
@@ -378,13 +402,16 @@ class TabularPreparationService
                     }
                 }
                 $result['rows'][] = ['data' => $data, 'source_states' => $states,
-                    'lineage' => ['version_id' => $input->id, 'record' => $record['record'], 'offset' => $record['offset']],
+                    'lineage' => ['version_id' => $input->id, 'record' => $record['record'], 'offset' => $record['offset'], 'line' => $record['line']],
                     ...($preview ? ['source' => $record['values']] : [])];
                 $result['included']++;
                 if ($preview && ($result['included'] >= 100 || $result['scanned'] >= 1000)) {
                     $result['bound_reached'] = true;
                     break;
                 }
+            }
+            if ($headerRecord !== null && $header === null && ! $result['bound_reached']) {
+                throw new \RuntimeException('headers: The selected header record is missing. Select an existing single header record in a new revision.');
             }
             $result['scan_complete'] = ! $result['bound_reached'];
             if (! $preview && $result['included'] === 0) {
@@ -417,22 +444,39 @@ class TabularPreparationService
         $this->authorizeManager($actor);
         $input = WarehouseDatasetVersion::findOrFail($versionId);
         $this->authorizeInput($actor, $input);
+        $parser = is_array($configuration['parser'] ?? null) ? $configuration['parser'] : [];
+        $headerless = array_key_exists('header_record', $parser) && $parser['header_record'] === null;
+        $width = $headerless ? ($configuration['expected_width'] ?? 0) : count(is_array($configuration['expected_headers'] ?? null) ? $configuration['expected_headers'] : []);
         $settings = Validator::make($configuration, [
+            'parser' => ['sometimes', 'array:format,encoding,delimiter,header_record'],
+            'parser.format' => ['required_with:parser', 'in:CSV'],
+            'parser.encoding' => ['required_with:parser', 'in:UTF-8,UTF-16LE,UTF-16BE,Windows-1252,ISO-8859-1'],
+            'parser.delimiter' => ['present_with:parser', Rule::in([',', ';', "\t", '|'])],
+            'parser.header_record' => ['present_with:parser', 'nullable', 'integer', 'min:1', 'max:10000'],
             'name' => ['required', 'string', 'max:255'],
             'target_series' => ['required', 'alpha_dash:ascii', 'lowercase', 'max:100'],
             'description' => ['required', 'string', 'max:2000'],
-            'expected_headers' => ['required', 'array', 'min:1', 'max:1000'],
+            'expected_headers' => ['present', 'array', $headerless ? 'size:0' : 'min:1', 'max:1000'],
             'expected_headers.*' => ['present', 'nullable', 'string', 'max:65536'],
+            'expected_width' => [$headerless ? 'required' : 'sometimes', 'integer', 'min:1', 'max:1000'],
+            'headerless_acknowledged' => [$headerless ? 'accepted' : 'sometimes', 'boolean'],
             'coverage' => ['present', 'nullable', 'string', 'max:255'],
             'requires_review' => ['required', 'boolean'],
             'fields' => ['required', 'array', 'min:1', 'max:100'],
             'fields.*' => ['required', 'array:position,name,meaning,required'],
-            'fields.*.position' => ['required', 'integer', 'min:1', 'max:'.count($configuration['expected_headers'] ?? [])],
+            'fields.*.position' => ['required', 'integer', 'min:1', 'max:'.(is_numeric($width) ? $width : 0)],
             'fields.*.name' => ['required', 'regex:/^[a-zA-Z_][a-zA-Z0-9_]*$/D', 'max:100', 'distinct:strict'],
             'fields.*.meaning' => ['required', 'string', 'max:1000'],
             'fields.*.required' => ['required', 'boolean'],
         ])->validate();
-        $settings['parser'] = ['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',', 'header_record' => 1];
+        $settings['parser'] ??= ['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',', 'header_record' => 1];
+        if (! in_array($settings['parser']['delimiter'], [',', ';', "\t", '|'], true)) {
+            throw ValidationException::withMessages(['parser.delimiter' => 'Select comma, semicolon, tab or pipe explicitly.']);
+        }
+        $settings['parser']['header_record'] = $headerless ? null : (int) $settings['parser']['header_record'];
+        $settings['expected_headers'] = array_map(fn (?string $label): string => $label ?? '', $settings['expected_headers']);
+        $settings['expected_width'] = (int) $width;
+        $settings['headerless_acknowledged'] = $headerless;
         $settings['source_metadata'] = $input->getAttribute('pipeline_manifest')['field_descriptions'] ?? [];
         $settings['source_coverage'] = $input->edition->coverage;
 
@@ -491,7 +535,7 @@ class TabularPreparationService
             $this->lake->authorizeResultDisclosure($actor, $input);
         }
         if ($input->format !== 'CSV') {
-            throw ValidationException::withMessages(['input' => 'Select a headered UTF-8 comma-delimited CSV lake version.']);
+            throw ValidationException::withMessages(['input' => 'Select a CSV lake version and explicitly configure its interpretation.']);
         }
     }
 }

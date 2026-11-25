@@ -18,6 +18,8 @@ new class extends Component {
     public function inputs(): \Illuminate\Support\Collection { return app(BuiltInPipelineService::class)->inputs(auth()->user()); }
     public function addField(): void { $this->form->addField(); }
     public function removeField(): void { $this->form->removeField(); }
+    public function addHeader(): void { $this->form->addHeader(); }
+    public function removeHeader(): void { $this->form->removeHeader(); }
     public function save(): void {
         $revision = $this->form->save();
         $this->redirectRoute('processing.tabular.edit', ['revision' => $revision->id]);

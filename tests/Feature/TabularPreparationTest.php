@@ -50,6 +50,164 @@ function tabularScenario(string $bytes = "id,name\n0007,Clinic\n", bool $review 
     return [$actor, $input, $revision, $service, $grant];
 }
 
+test('explicit CSV dialects preserve decoded values and original coordinates through admission', function (string $encoding, string $delimiter, string $bom) {
+    $text = "id{$delimiter}name\r\n0007{$delimiter}\"Café\r\n\"\"Clinic\"\"\"\r\n0008{$delimiter}Next\r\n";
+    $bytes = $bom.mb_convert_encoding($text, $encoding, 'UTF-8');
+    [$actor, $input, $original, $service] = tabularScenario($bytes);
+    $settings = $original->configuration;
+    $settings['parser'] = ['format' => 'CSV', 'encoding' => $encoding, 'delimiter' => $delimiter, 'header_record' => 1];
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'])->toBe([])
+        ->and($preview['rows'][0]['data'])->toBe(['identifier' => '0007', 'label' => "Café\r\n\"Clinic\""])
+        ->and($preview['rows'][0]['lineage']['offset'])->toBe(strlen($bom.mb_convert_encoding("id{$delimiter}name\r\n", $encoding, 'UTF-8')))
+        ->and($preview['rows'][1]['lineage']['record'])->toBe(3)
+        ->and($preview['rows'][1]['lineage']['line'])->toBe(4);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($run->configuration['parser'])->toBe($settings['parser']);
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    expect($dataset->records)->toBe($run->output)
+        ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($bytes)
+        ->and($original->fresh()->configuration['parser']['encoding'])->toBe('UTF-8');
+})->with([
+    ['UTF-8', ',', ''], ['UTF-8', ';', "\xEF\xBB\xBF"],
+    ['UTF-16LE', "\t", "\xFF\xFE"], ['UTF-16BE', '|', "\xFE\xFF"],
+    ['UTF-16LE', ';', ''], ['UTF-16BE', ',', ''],
+    ['Windows-1252', ';', ''], ['ISO-8859-1', '|', ''],
+]);
+
+test('later and irregular headers retain positional labels and explicit output names', function () {
+    [$actor, $input, $old, $service] = tabularScenario("Report title\n,,name,name\n0007,A,B,C\n");
+    $settings = $old->configuration;
+    $settings['parser']['header_record'] = 2;
+    $settings['expected_headers'] = ['', '', 'name', 'name'];
+    $settings['fields'][1]['position'] = 4;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'])->toBe([])
+        ->and($preview['rows'][0]['data'])->toBe(['identifier' => '0007', 'label' => 'C'])
+        ->and($preview['rows'][0]['lineage']['record'])->toBe(3)
+        ->and($preview['source_columns'])->toBe([
+            ['position' => 1, 'label' => ''], ['position' => 2, 'label' => ''],
+            ['position' => 3, 'label' => 'name'], ['position' => 4, 'label' => 'name'],
+        ])
+        ->and($preview['excluded_records'][0])->toMatchArray(['record' => 1, 'reason' => 'before_header']);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('SUCCEEDED');
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    expect($dataset->records[0]['data']['label'])->toBe('C');
+    $settings['fields'][1]['name'] = 'identifier';
+    expect(fn () => $service->saveDraft($actor, $input->id, $settings))->toThrow(ValidationException::class);
+});
+
+test('explicit dialect failures block preview and admission without fallback or changing originals', function (string $bytes, string $encoding, string $delimiter, string $code) {
+    [$actor, $input, $old, $service] = tabularScenario($bytes);
+    $settings = $old->configuration;
+    $settings['parser']['encoding'] = $encoding;
+    $settings['parser']['delimiter'] = $delimiter;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['scan_complete'])->toBeFalse()->and(array_column($preview['findings'], 'code'))->toContain($code);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('FAILED')->and($run->output)->toBe([])
+        ->and(array_column($run->findings, 'code'))->toContain($code)
+        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class)
+        ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($bytes);
+})->with([
+    ["\xFF\xFEi\0d\0", 'UTF-8', ',', 'bom'],
+    ["\xEF\xBB\xBFid,name\n", 'Windows-1252', ',', 'bom'],
+    ["\xFE\xFF\0i\0d", 'UTF-16LE', ',', 'bom'],
+    ["\xFF\xFE\x00\x00", 'UTF-16LE', ',', 'bom'],
+    ["id,name\n7,\xC3\n", 'UTF-8', ',', 'encoding'],
+    ["i\0d\0,\0n\0a\0m\0e\0\n\0\x00\xD8", 'UTF-16LE', ',', 'encoding'],
+    ["\0i\0d\0,\0n\0a\0m\0e\0\n\xDC\x00", 'UTF-16BE', ',', 'encoding'],
+    ["i\0d", 'UTF-16LE', ',', 'encoding'],
+    ["id;name\n7;\x81\n", 'Windows-1252', ';', 'encoding'],
+    ["id;name\n7;\"bad\"tail\n", 'UTF-8', ';', 'quoting'],
+    ["id|name\n7|un\"quoted\n", 'UTF-8', '|', 'quoting'],
+    ["id\tname\n7\t\"unterminated", 'UTF-8', "\t", 'quoting'],
+    ["id;name\n7;A;extra\n", 'UTF-8', ';', 'width'],
+    ["id;name\n7;A\n", 'UTF-8', ',', 'headers'],
+]);
+
+test('CSV header and decoded cell limits bound reading without truncating originals', function () {
+    [$actor, $input, $old, $service] = tabularScenario(str_repeat("Title\n", 1000)."id,name\n7,Clinic\n");
+    $settings = $old->configuration;
+    $settings['parser']['header_record'] = 1001;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['bound_reached'])->toBeTrue()->and($preview['scanned'])->toBe(1000)
+        ->and($preview['findings'])->toBe([])->and($preview['rows'])->toBe([]);
+    config(['tabular.limits.records' => 1000]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    expect($run->fresh()->status)->toBe('FAILED')->and(array_column($run->fresh()->findings, 'code'))->toContain('record_limit');
+});
+
+test('decoded legacy cells enforce UTF-8 byte limits rather than encoded source length', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id;name\n7;\xE9\xE9\xE9\n");
+    $settings = $old->configuration;
+    $settings['parser']['encoding'] = 'ISO-8859-1';
+    $settings['parser']['delimiter'] = ';';
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    config(['tabular.limits.cell_bytes' => 6]);
+    expect($service->preview($actor, $input->id, $revision)['findings'])->toBe([]);
+    config(['tabular.limits.cell_bytes' => 5]);
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect(array_column($preview['findings'], 'code'))->toContain('cell_limit');
+});
+
+test('a preview stops at its scan bound even when all sampled records precede the header', function () {
+    [$actor, $input, $old, $service] = tabularScenario(str_repeat("Title\n", 1000).'"unterminated');
+    $settings = $old->configuration;
+    $settings['parser']['header_record'] = 1001;
+    $revision = $service->saveDraft($actor, $input->id, $settings);
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['bound_reached'])->toBeTrue()->and($preview['findings'])->toBe([])
+        ->and($preview['scanned'])->toBe(1000);
+});
+
+test('unsupported or incomplete CSV declarations cannot become revisions', function (array $parser) {
+    [$actor, $input, $old, $service] = tabularScenario();
+    $settings = $old->configuration;
+    $settings['parser'] = $parser;
+    expect(fn () => $service->saveDraft($actor, $input->id, $settings))->toThrow(ValidationException::class);
+})->with([
+    [['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => '', 'header_record' => 1]],
+    [['format' => 'CSV', 'encoding' => 'auto', 'delimiter' => ',', 'header_record' => 1]],
+    [['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ' ', 'header_record' => 1]],
+    [['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',', 'header_record' => [1, 2]]],
+    [['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',']],
+]);
+
+test('headerless preparation requires acknowledged weaker assurance and retains the first record', function () {
+    [$actor, $input, $old, $service] = tabularScenario("0007,Clinic\n0008,Next\n");
+    $settings = $old->configuration;
+    $settings['parser']['header_record'] = null;
+    $settings['expected_headers'] = [];
+    $settings['expected_width'] = 2;
+    expect(fn () => $service->saveDraft($actor, $input->id, $settings))->toThrow(ValidationException::class);
+    $settings['headerless_acknowledged'] = true;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'])->toBe([])
+        ->and($preview['structural_assurance'])->toBe('HEADERLESS_ACKNOWLEDGED')
+        ->and($preview['rows'][0]['data']['identifier'])->toBe('0007')
+        ->and($preview['rows'][0]['lineage'])->toMatchArray(['record' => 1, 'offset' => 0, 'line' => 1]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('SUCCEEDED');
+    expect(app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run)->records)->toHaveCount(2);
+});
+
 test('a manager makes an immutable series scoped text preparation revision available', function () {
     Storage::fake('local');
     $manager = User::factory()->create();
@@ -279,3 +437,61 @@ test('manager and executor screens expose explicit configuration preview executi
     $this->get(route('processing.tabular.create'))->assertSuccessful()->assertSee('Expected source headers');
     $this->get(route('processing.tabular.edit', $revision))->assertSuccessful()->assertSee('Immutable available revision');
 });
+
+test('managers configure dialects and headerless assurance through the accessible form', function () {
+    [$actor, $input] = tabularScenario("0007;Café\n");
+    $this->actingAs($actor);
+    $page = Livewire::test('pages::processing.tabular.create')
+        ->assertSee('CSV encoding')->assertSee('CSV delimiter')
+        ->set('form.versionId', $input->id)->set('form.name', 'Legacy CSV')
+        ->set('form.targetSeries', 'legacy-csv')->set('form.description', 'Legacy names')
+        ->set('form.delimiter', ';')->set('form.encoding', 'UTF-8')
+        ->set('form.headerMode', 'none')->set('form.expectedWidth', 2)
+        ->set('form.fields.0.name', 'identifier')->set('form.fields.0.meaning', 'Identifier')
+        ->call('save')->assertHasErrors();
+    $page->set('form.headerlessAcknowledged', true)->call('save')->assertHasNoErrors();
+    $draft = app(TabularPreparationService::class)->revisions($actor)->first();
+    expect($draft->configuration['parser'])->toBe(['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ';', 'header_record' => null]);
+    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
+        ->assertSet('form.headerMode', 'none')->assertSet('form.expectedWidth', 2)
+        ->assertSet('form.headerlessAcknowledged', true)->assertSet('form.delimiter', ';');
+    Livewire::test('pages::processing.tabular.start')
+        ->set('versionId', $input->id)->set('revisionId', $draft->id)
+        ->call('preview')->assertHasNoErrors()->assertSee('weaker structural assurance')->assertSee('0007');
+});
+
+test('a manager can round trip multiline and blank header labels without changing their positions', function () {
+    [$actor, $input, $old, $service] = tabularScenario("\"Facility\nname\",,id\nClinic,,0007\n");
+    $this->actingAs($actor);
+    $settings = $old->configuration;
+    $settings['expected_headers'] = ["Facility\nname", '', 'id'];
+    $settings['fields'][0]['position'] = 3;
+    $settings['fields'][1]['position'] = 1;
+    $draft = $service->saveDraft($actor, $input->id, $settings);
+    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
+        ->assertSet('form.headers', ["Facility\nname", '', 'id'])
+        ->call('save')->assertHasNoErrors()->call('makeAvailable')->assertHasNoErrors();
+    expect($service->preview($actor, $input->id, $draft->fresh())['rows'][0]['data'])
+        ->toBe(['identifier' => '0007', 'label' => 'Clinic']);
+});
+
+test('the record limit stops before decoding an excess malformed record', function () {
+    [$actor, $input, $revision, $service] = tabularScenario("id,name\n7,Clinic\n\"unterminated");
+    config(['tabular.limits.records' => 2]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    expect(array_column($run->fresh()->findings, 'code'))->toBe(['record_limit']);
+});
+
+test('an exact record limit accepts UTF-16 surrogate pairs and all CSV record endings', function (string $ending) {
+    $bytes = mb_convert_encoding("id,name{$ending}0007,Clinic 🏥{$ending}", 'UTF-16LE', 'UTF-8');
+    [$actor, $input, $old, $service] = tabularScenario($bytes);
+    $settings = $old->configuration;
+    $settings['parser']['encoding'] = 'UTF-16LE';
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    config(['tabular.limits.records' => 2]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    expect($run->fresh()->status)->toBe('SUCCEEDED')
+        ->and($run->fresh()->output[0]['data']['label'])->toBe('Clinic 🏥');
+})->with(["\n", "\r\n", "\r"]);

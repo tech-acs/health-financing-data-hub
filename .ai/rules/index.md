@@ -14,5 +14,6 @@ Before planning or editing, find the row whose globs match the file's path and r
 | resources/views/pages/** | .ai/rules/pages.md |
 | resources/views/** | .ai/rules/resources-views.md |
 | app/Services/CrossWalkService.php, app/Services/ShaAccountService.php | .ai/rules/services.md |
+| app/Services/Processing/Tabular*.php,resources/views/pages/processing/tabular/** | .ai/rules/tabular.md |
 | resources/views/components/ui/**, resources/views/components/ui/*.php | .ai/rules/ui.md |
 | resources/views/pages/**,resources/views/welcome.blade.php | .ai/rules/views.md |

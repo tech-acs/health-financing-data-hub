@@ -35,13 +35,41 @@ class TabularPreparationForm extends Form
 
     public bool $requiresReview = false;
 
-    /** @var list<array{position: int, name: string, meaning: string, required: bool}> */
-    public array $fields = [['position' => 1, 'name' => '', 'meaning' => '', 'required' => true]];
+    public bool $excludeBlankRows = false;
+
+    public string $uniqueKey = '';
+
+    /** @var list<array{from: int, to: int, reason: string}> */
+    public array $exclusions = [];
+
+    /** @var array<int, string> */
+    public array $missingTokens = [];
+
+    /** @var array<int, string> */
+    public array $trueTokens = [];
+
+    /** @var array<int, string> */
+    public array $falseTokens = [];
+
+    /** @var list<array<string, mixed>> */
+    public array $fields = [['position' => 1, 'name' => '', 'meaning' => '', 'required' => true, 'type' => 'text', 'group_separator' => '']];
+
+    public function addExclusion(): void
+    {
+        if (count($this->exclusions) < 1000) {
+            $this->exclusions[] = ['from' => 1, 'to' => 1, 'reason' => ''];
+        }
+    }
+
+    public function removeExclusion(): void
+    {
+        array_pop($this->exclusions);
+    }
 
     public function addField(): void
     {
         if (count($this->fields) < 100) {
-            $this->fields[] = ['position' => 1, 'name' => '', 'meaning' => '', 'required' => false];
+            $this->fields[] = ['position' => 1, 'name' => '', 'meaning' => '', 'required' => false, 'type' => 'text', 'group_separator' => ''];
         }
     }
 
@@ -62,6 +90,8 @@ class TabularPreparationForm extends Form
     public function removeField(): void
     {
         if (count($this->fields) > 1) {
+            $index = array_key_last($this->fields);
+            unset($this->missingTokens[$index], $this->trueTokens[$index], $this->falseTokens[$index]);
             array_pop($this->fields);
         }
     }
@@ -83,11 +113,28 @@ class TabularPreparationForm extends Form
         $this->coverage = $settings['coverage'] ?? '';
         $this->requiresReview = $settings['requires_review'];
         $this->fields = $settings['fields'];
+        $this->excludeBlankRows = $settings['exclude_blank_rows'] ?? false;
+        $this->uniqueKey = implode("\n", $settings['unique_key'] ?? []);
+        $this->exclusions = $settings['exclusions'] ?? [];
+        foreach ($this->fields as $index => $field) {
+            $this->missingTokens[$index] = implode("\n", $field['missing_tokens'] ?? []);
+            $this->trueTokens[$index] = implode("\n", $field['true_tokens'] ?? []);
+            $this->falseTokens[$index] = implode("\n", $field['false_tokens'] ?? []);
+        }
     }
 
     public function save(?TabularPreparationRevision $draft = null): TabularPreparationRevision
     {
         $this->validate(['versionId' => ['required', 'integer'], 'headerMode' => ['required', 'in:row,none']]);
+        $fields = $this->fields;
+        foreach ($fields as $index => &$field) {
+            $field['missing_tokens'] = $this->tokens($this->missingTokens[$index] ?? '');
+            if (($field['type'] ?? 'text') === 'boolean') {
+                $field['true_tokens'] = $this->tokens($this->trueTokens[$index] ?? '');
+                $field['false_tokens'] = $this->tokens($this->falseTokens[$index] ?? '');
+            }
+        }
+        unset($field);
 
         return app(TabularPreparationService::class)->saveDraft(auth()->user(), $this->versionId, [
             'name' => $this->name, 'target_series' => $this->targetSeries, 'description' => $this->description,
@@ -96,7 +143,14 @@ class TabularPreparationForm extends Form
             'expected_headers' => $this->headerMode === 'none' ? [] : $this->headers,
             'expected_width' => $this->expectedWidth, 'headerless_acknowledged' => $this->headerlessAcknowledged,
             'coverage' => $this->coverage === '' ? null : $this->coverage, 'requires_review' => $this->requiresReview,
-            'fields' => $this->fields,
+            'fields' => $fields, 'exclusions' => $this->exclusions, 'exclude_blank_rows' => $this->excludeBlankRows,
+            'unique_key' => $this->tokens($this->uniqueKey),
         ], $draft);
+    }
+
+    /** @return list<string> */
+    private function tokens(string $text): array
+    {
+        return $text === '' ? [] : explode("\n", str_replace("\r\n", "\n", $text));
     }
 }

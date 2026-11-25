@@ -22,7 +22,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class TabularPreparationService
 {
-    public function __construct(private readonly WarehouseCollectionService $lake, private readonly RawRecordReader $reader) {}
+    public function __construct(private readonly WarehouseCollectionService $lake, private readonly RawRecordReader $reader, private readonly TabularValueConverter $values) {}
 
     /** @return Collection<int, TabularPreparationRevision> */
     public function revisions(User $actor): Collection
@@ -142,6 +142,9 @@ class TabularPreparationService
             $successful = $result['scan_complete'] && $result['issue_counts'] === [] && $result['rows'] !== [];
             $statistics = $result;
             unset($statistics['rows'], $statistics['findings']);
+            if (! $successful) {
+                $statistics['diagnostic_sample'] = array_slice($result['rows'], 0, 100);
+            }
             BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
                 'status' => $successful ? 'SUCCEEDED' : 'FAILED', 'completed_at' => now(),
                 'output' => json_encode($successful ? $result['rows'] : [], JSON_THROW_ON_ERROR),
@@ -293,6 +296,7 @@ class TabularPreparationService
     private function prepare(WarehouseDatasetVersion $input, array $settings, array $limits, bool $preview, callable $checkpoint): array
     {
         $started = microtime(true);
+        $limits['findings'] = min(1000, max(0, $limits['findings']));
         $startedMemory = memory_get_usage(false);
         $guard = static function () use ($started, $startedMemory, $limits, $checkpoint): void {
             $checkpoint();
@@ -305,11 +309,23 @@ class TabularPreparationService
         };
         $result = ['sample_only' => $preview, 'scan_complete' => false, 'bound_reached' => false, 'scanned' => 0, 'included' => 0,
             'rows' => [], 'findings' => [], 'issue_counts' => [], 'findings_truncated' => false,
-            'source_columns' => [], 'excluded_records' => [],
+            'source_columns' => [], 'excluded_columns' => [], 'excluded_records' => [], 'rule_counts' => [],
+            'field_mappings' => $settings['fields'], 'rules' => $settings,
             'structural_assurance' => $settings['parser']['header_record'] === null ? 'HEADERLESS_ACKNOWLEDGED' : 'EXPECTED_HEADERS',
             'metadata_assurance' => $settings['source_metadata'] === [] ? 'UNVERIFIED' : 'VERIFIED'];
         $source = null;
         $stream = null;
+        foreach ($settings['fields'] as $field) {
+            foreach (['trim', 'type', 'missing', 'required'] as $rule) {
+                $result['rule_counts']['fields.'.$field['name'].'.'.$rule] = 0;
+            }
+        }
+        foreach ($settings['exclusions'] ?? [] as $index => $exclusion) {
+            $result['rule_counts']['exclusions.'.$index] = 0;
+        }
+        if (($settings['unique_key'] ?? []) !== []) {
+            $result['rule_counts']['unique_key'] = 0;
+        }
         try {
             if (count($settings['fields']) > $limits['selected_columns']) {
                 throw new \RuntimeException('selected_column_limit: Too many selected columns.');
@@ -341,6 +357,7 @@ class TabularPreparationService
             }
             rewind($stream);
             $header = null;
+            $seenKeys = [];
             $headerRecord = $settings['parser']['header_record'];
             $width = $settings['expected_width'] ?? count($settings['expected_headers']);
             if ($headerRecord === null) {
@@ -356,9 +373,22 @@ class TabularPreparationService
                     throw new \RuntimeException('record_limit: The source exceeds the scanned-record limit.');
                 }
                 $result['scanned']++;
+                $reasons = [];
+                foreach ($settings['exclusions'] ?? [] as $index => $exclusion) {
+                    if ($record['record'] >= $exclusion['from'] && $record['record'] <= $exclusion['to']) {
+                        $reasons[] = ['rule' => 'exclusions.'.$index, 'reason' => $exclusion['reason']];
+                    }
+                }
+                if (($settings['exclude_blank_rows'] ?? false) && count(array_filter($record['values'], fn ($value) => $value !== '')) === 0) {
+                    $reasons[] = ['rule' => 'exclude_blank_rows', 'reason' => 'blank'];
+                }
                 if ($headerRecord !== null && $record['record'] <= $headerRecord) {
+                    $reasons[] = ['reason' => $record['record'] === $headerRecord ? 'header' : 'before_header', 'rule' => 'parser.header_record'];
                     $result['excluded_records'][] = ['record' => $record['record'], 'offset' => $record['offset'], 'line' => $record['line'],
-                        'reason' => $record['record'] === $headerRecord ? 'header' : 'before_header', 'rule' => 'parser.header_record'];
+                        'reason' => $record['record'] === $headerRecord ? 'header' : 'before_header', 'rule' => 'parser.header_record', 'reasons' => $reasons];
+                    foreach ($reasons as $reason) {
+                        $result['rule_counts'][$reason['rule']] = ($result['rule_counts'][$reason['rule']] ?? 0) + 1;
+                    }
                     if ($record['record'] < $headerRecord) {
                         if ($preview && $result['scanned'] >= 1000) {
                             $result['bound_reached'] = true;
@@ -381,6 +411,19 @@ class TabularPreparationService
 
                     continue;
                 }
+                if ($reasons !== []) {
+                    $result['excluded_records'][] = ['record' => $record['record'], 'offset' => $record['offset'], 'line' => $record['line'],
+                        'reason' => $reasons[0]['reason'], 'rule' => $reasons[0]['rule'], 'reasons' => $reasons];
+                    foreach ($reasons as $reason) {
+                        $result['rule_counts'][$reason['rule']] = ($result['rule_counts'][$reason['rule']] ?? 0) + 1;
+                    }
+                    if ($preview && $result['scanned'] >= 1000) {
+                        $result['bound_reached'] = true;
+                        break;
+                    }
+
+                    continue;
+                }
                 if (count($record['values']) !== $width) {
                     throw new \RuntimeException('width: Record '.$record['record']." does not match the declared width of {$width}. Check the delimiter and source record.");
                 }
@@ -388,22 +431,46 @@ class TabularPreparationService
                 $states = [];
                 foreach ($settings['fields'] as $field) {
                     $value = $record['values'][$field['position'] - 1];
-                    $data[$field['name']] = $value === '' ? null : $value;
-                    $states[$field['name']] = $value === '' ? 'empty' : 'present';
-                    if ($field['required'] && $value === '') {
-                        $result['issue_counts']['required'] = ($result['issue_counts']['required'] ?? 0) + 1;
-                        if (count($result['findings']) < $limits['findings']) {
-                            $result['findings'][] = ['code' => 'required', 'severity' => 'blocking', 'rule' => 'required',
-                                'record' => $record['record'], 'source_column' => $field['position'], 'output_column' => $field['name'],
-                                'state' => 'empty', 'message' => 'Supply the required text value in the source and collect a correction.'];
-                        } else {
-                            $result['findings_truncated'] = true;
-                        }
+                    $converted = $this->values->convert($value, true, $field);
+                    $result['rule_counts']['fields.'.$field['name'].'.type']++;
+                    if ($field['required']) {
+                        $result['rule_counts']['fields.'.$field['name'].'.required']++;
+                    }
+                    if (! in_array($converted['state'], ['present', 'invalid'], true)) {
+                        $result['rule_counts']['fields.'.$field['name'].'.missing']++;
+                    }
+                    if ($converted['trimmed']) {
+                        $rule = 'fields.'.$field['name'].'.trim';
+                        $result['rule_counts'][$rule] = ($result['rule_counts'][$rule] ?? 0) + 1;
+                    }
+                    $data[$field['name']] = $converted['value'];
+                    $states[$field['name']] = $converted['state'];
+                    if ($converted['state'] === 'invalid' || ($field['required'] && $converted['value'] === null)) {
+                        $code = $converted['state'] === 'invalid' ? 'invalid_type' : 'required';
+                        $this->addFinding($result, $limits['findings'], ['code' => $code, 'severity' => 'blocking', 'rule' => 'fields.'.$field['name'].'.'.$code,
+                            'record' => $record['record'], 'source_column' => $field['position'], 'output_column' => $field['name'],
+                            'line' => $record['line'], 'offset' => $record['offset'], 'evidence' => mb_substr($value, 0, 200),
+                            'state' => $converted['state'], 'message' => 'Supply a valid '.($field['type'] ?? 'text').' value using the declared format and tokens, or ask a manager for a new revision.']);
                     }
                 }
                 $result['rows'][] = ['data' => $data, 'source_states' => $states,
                     'lineage' => ['version_id' => $input->id, 'record' => $record['record'], 'offset' => $record['offset'], 'line' => $record['line']],
                     ...($preview ? ['source' => $record['values']] : [])];
+                if (($settings['unique_key'] ?? []) !== []) {
+                    $result['rule_counts']['unique_key']++;
+                    $keyValues = array_map(fn (string $name) => $data[$name], $settings['unique_key']);
+                    $key = json_encode($keyValues, JSON_THROW_ON_ERROR);
+                    $code = in_array(null, $keyValues, true) ? 'missing_key' : (isset($seenKeys[$key]) ? 'duplicate_key' : null);
+                    if ($code !== null) {
+                        $this->addFinding($result, $limits['findings'], ['code' => $code, 'severity' => 'blocking', 'rule' => 'unique_key',
+                            'record' => $record['record'], 'line' => $record['line'], 'offset' => $record['offset'],
+                            'output_columns' => $settings['unique_key'], 'first_record' => $seenKeys[$key] ?? null,
+                            'state' => $code === 'missing_key' ? 'missing' : 'duplicate',
+                            'message' => 'Supply a complete unique key in the original and collect a correction. No records have been removed.']);
+                    } else {
+                        $seenKeys[$key] = $record['record'];
+                    }
+                }
                 $result['included']++;
                 if ($preview && ($result['included'] >= 100 || $result['scanned'] >= 1000)) {
                     $result['bound_reached'] = true;
@@ -415,17 +482,15 @@ class TabularPreparationService
             }
             $result['scan_complete'] = ! $result['bound_reached'];
             if (! $preview && $result['included'] === 0) {
-                throw new \RuntimeException('empty_output: The complete input produced no records.');
+                $this->addFinding($result, $limits['findings'], ['code' => 'empty_output', 'severity' => 'blocking', 'rule' => 'nonempty',
+                    'message' => 'The complete input produced no records. Check exclusions and collect data or request a new revision.']);
             }
         } catch (\RuntimeException $exception) {
             $result['scan_complete'] = false;
             [$code, $message] = array_pad(explode(': ', $exception->getMessage(), 2), 2, 'Preparation failed.');
-            $result['issue_counts'][$code] = ($result['issue_counts'][$code] ?? 0) + 1;
-            if (count($result['findings']) < $limits['findings']) {
-                $result['findings'][] = ['code' => $code, 'severity' => 'blocking', 'rule' => $code, 'message' => $message];
-            } else {
-                $result['findings_truncated'] = true;
-            }
+            $this->addFinding($result, $limits['findings'], ['code' => $code, 'severity' => 'blocking', 'rule' => $code, 'message' => $message,
+                ...($exception instanceof RawRecordException ? $exception->location
+                    : (isset($record) && in_array($code, ['width', 'headers'], true) ? ['record' => $record['record'], 'line' => $record['line'], 'offset' => $record['offset']] : []))]);
         } finally {
             if (is_resource($source)) {
                 fclose($source);
@@ -435,7 +500,22 @@ class TabularPreparationService
             }
         }
 
+        $selected = array_column($settings['fields'], 'position');
+        $result['excluded_columns'] = array_values(array_filter($result['source_columns'], fn (array $column): bool => ! in_array($column['position'], $selected)));
+
         return $result;
+    }
+
+    /** @param array<string, mixed> $result @param array<string, mixed> $finding */
+    private function addFinding(array &$result, int $limit, array $finding): void
+    {
+        $code = $finding['code'];
+        $result['issue_counts'][$code] = ($result['issue_counts'][$code] ?? 0) + 1;
+        if (count($result['findings']) < $limit) {
+            $result['findings'][] = $finding;
+        } else {
+            $result['findings_truncated'] = true;
+        }
     }
 
     /** @param array<string, mixed> $configuration */
@@ -462,13 +542,54 @@ class TabularPreparationService
             'headerless_acknowledged' => [$headerless ? 'accepted' : 'sometimes', 'boolean'],
             'coverage' => ['present', 'nullable', 'string', 'max:255'],
             'requires_review' => ['required', 'boolean'],
+            'unique_key' => ['sometimes', 'array', 'max:100'],
+            'unique_key.*' => ['required', 'string', 'distinct:strict'],
+            'exclude_blank_rows' => ['sometimes', 'boolean'],
+            'exclusions' => ['sometimes', 'array', 'max:1000'],
+            'exclusions.*' => ['required', 'array:from,to,reason'],
+            'exclusions.*.from' => ['required', 'integer', 'min:1', 'max:10000'],
+            'exclusions.*.to' => ['required', 'integer', 'gte:exclusions.*.from', 'max:10000'],
+            'exclusions.*.reason' => ['required', 'string', 'max:200'],
             'fields' => ['required', 'array', 'min:1', 'max:100'],
-            'fields.*' => ['required', 'array:position,name,meaning,required'],
+            'fields.*' => ['required', 'array:position,name,meaning,required,type,trim,missing_tokens,decimal_separator,group_separator,precision,scale,true_tokens,false_tokens,date_format,unit'],
             'fields.*.position' => ['required', 'integer', 'min:1', 'max:'.(is_numeric($width) ? $width : 0)],
             'fields.*.name' => ['required', 'regex:/^[a-zA-Z_][a-zA-Z0-9_]*$/D', 'max:100', 'distinct:strict'],
             'fields.*.meaning' => ['required', 'string', 'max:1000'],
             'fields.*.required' => ['required', 'boolean'],
+            'fields.*.type' => ['sometimes', 'in:text,integer,decimal,boolean,date'],
+            'fields.*.trim' => ['sometimes', 'boolean'],
+            'fields.*.unit' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'fields.*.missing_tokens' => ['sometimes', 'array', 'max:100'],
+            'fields.*.missing_tokens.*' => ['required', 'string', 'max:200'],
+            'fields.*.group_separator' => ['sometimes', 'nullable', Rule::in(['', '.', ',', ' '])],
+            'fields.*.decimal_separator' => ['required_if:fields.*.type,decimal', Rule::in(['.', ','])],
+            'fields.*.precision' => ['required_if:fields.*.type,decimal', 'integer', 'min:1', 'max:1000'],
+            'fields.*.scale' => ['required_if:fields.*.type,decimal', 'integer', 'min:0', 'max:1000'],
+            'fields.*.true_tokens' => ['required_if:fields.*.type,boolean', 'array', 'min:1', 'max:100'],
+            'fields.*.false_tokens' => ['required_if:fields.*.type,boolean', 'array', 'min:1', 'max:100'],
+            'fields.*.true_tokens.*' => ['required', 'string', 'max:200'],
+            'fields.*.false_tokens.*' => ['required', 'string', 'max:200'],
+            'fields.*.date_format' => ['required_if:fields.*.type,date', Rule::in(['Y-m-d', 'd/m/Y', 'm/d/Y', 'd.m.Y', 'Y/m/d', 'Ymd'])],
         ])->validate();
+        if (array_diff($settings['unique_key'] ?? [], array_column($settings['fields'], 'name')) !== []) {
+            throw ValidationException::withMessages(['unique_key' => 'Select existing output field names for the key.']);
+        }
+        foreach ($settings['fields'] as $index => &$field) {
+            if (in_array($field['type'] ?? 'text', ['integer', 'decimal'], true) && ! array_key_exists('group_separator', $field)) {
+                throw ValidationException::withMessages(["fields.$index.group_separator" => 'Declare a grouping separator, or an empty string for none.']);
+            }
+            $field['group_separator'] = $field['group_separator'] ?? '';
+            if (($field['type'] ?? 'text') === 'decimal'
+                && ($field['scale'] > $field['precision'] || $field['decimal_separator'] === $field['group_separator'])) {
+                throw ValidationException::withMessages(["fields.$index" => 'Use distinct separators and a scale no larger than precision.']);
+            }
+            if (($field['type'] ?? 'text') === 'boolean'
+                && (array_intersect($field['true_tokens'], $field['false_tokens']) !== []
+                    || array_intersect([...$field['true_tokens'], ...$field['false_tokens']], $field['missing_tokens'] ?? []) !== [])) {
+                throw ValidationException::withMessages(["fields.$index" => 'True, false and missing tokens must not overlap.']);
+            }
+        }
+        unset($field);
         $settings['parser'] ??= ['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ',', 'header_record' => 1];
         if (! in_array($settings['parser']['delimiter'], [',', ';', "\t", '|'], true)) {
             throw ValidationException::withMessages(['parser.delimiter' => 'Select comma, semicolon, tab or pipe explicitly.']);

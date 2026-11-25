@@ -22,6 +22,8 @@ new class extends Component {
     public function removeField(): void { $this->form->removeField(); }
     public function addHeader(): void { $this->form->addHeader(); }
     public function removeHeader(): void { $this->form->removeHeader(); }
+    public function addExclusion(): void { $this->form->addExclusion(); }
+    public function removeExclusion(): void { $this->form->removeExclusion(); }
     public function save(): void { $this->form->save($this->revision); unset($this->revision); }
     public function makeAvailable(TabularPreparationService $service): void {
         $service->makeAvailable(auth()->user(), $this->revision);

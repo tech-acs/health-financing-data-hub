@@ -69,6 +69,7 @@ new class extends Component {
             <pre class="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-xs">{{ json_encode(['source_columns' => $sample['source_columns'], 'excluded_records' => $sample['excluded_records']], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
         </details>
         @include('pages.processing.tabular._findings', ['findings' => $sample['findings']])
+        @if ($sample['findings_truncated'])<p class="text-sm text-warning">Detailed findings were truncated. Counts apply only to scanned records: {{ json_encode($sample['issue_counts']) }}</p>@endif
         @include('pages.processing.tabular._table', ['rows' => $sample['rows']])
     @endif
 </div>

@@ -50,40 +50,81 @@ class RawRecordReader
 
             return;
         }
-        foreach ($this->csvCharacters($stream, $encoding) as $character) {
-            $position = ftell($stream);
-            if ($character === "\r" || ($character === "\n" && ! $previousCr)) {
-                $line++;
-            }
-            $previousCr = $character === "\r";
-            if ($skipLf) {
-                $skipLf = false;
-                if ($character === "\n") {
-                    $offset = $position;
-                    $recordLine = $line;
-
-                    continue;
+        try {
+            foreach ($this->csvCharacters($stream, $encoding) as $character) {
+                $position = ftell($stream);
+                if ($character === "\r" || ($character === "\n" && ! $previousCr)) {
+                    $line++;
                 }
-            }
-            $recordBytes += strlen($character);
-            $sinceCheckpoint += strlen($character);
-            if ($recordBytes === strlen($character) || $sinceCheckpoint >= 4096) {
-                $checkpoint();
-                $sinceCheckpoint = 0;
-            }
-            if ($recordBytes > $limits['record_bytes']) {
-                throw new RuntimeException("record_limit: CSV record {$record} exceeds the logical-record byte limit.");
-            }
-            if ($state === 'quoted') {
-                if ($character === '"') {
-                    $state = 'closed';
+                $previousCr = $character === "\r";
+                if ($skipLf) {
+                    $skipLf = false;
+                    if ($character === "\n") {
+                        $offset = $position;
+                        $recordLine = $line;
+
+                        continue;
+                    }
+                }
+                $recordBytes += strlen($character);
+                $sinceCheckpoint += strlen($character);
+                if ($recordBytes === strlen($character) || $sinceCheckpoint >= 4096) {
+                    $checkpoint();
+                    $sinceCheckpoint = 0;
+                }
+                if ($recordBytes > $limits['record_bytes']) {
+                    throw new RuntimeException("record_limit: CSV record {$record} exceeds the logical-record byte limit.");
+                }
+                if ($state === 'quoted') {
+                    if ($character === '"') {
+                        $state = 'closed';
+                    } else {
+                        $cell .= $character;
+                    }
+                } elseif ($state === 'closed' && $character === '"') {
+                    $cell .= '"';
+                    $state = 'quoted';
+                } elseif ($character === $delimiter || $character === "\r" || $character === "\n") {
+                    if (! mb_check_encoding($cell, 'UTF-8')) {
+                        throw new RuntimeException("encoding: CSV record {$record} contains invalid UTF-8.");
+                    }
+                    $values[] = $cell;
+                    if (count($values) > $limits['columns']) {
+                        throw new RuntimeException("column_limit: CSV record {$record} exceeds the source-column limit.");
+                    }
+                    $cell = '';
+                    $state = 'start';
+                    if ($character !== $delimiter) {
+                        yield ['values' => $values, 'record' => $record++, 'offset' => $offset, 'line' => $recordLine];
+                        $offset = $position;
+                        $recordLine = $line;
+                        $recordBytes = 0;
+                        $values = [];
+                        $skipLf = $character === "\r";
+                        if ($record > $limits['records']) {
+                            $this->assertCsvEnd($stream, $encoding, $skipLf);
+                            break;
+                        }
+                    }
+                } elseif ($state === 'closed' || ($character === '"' && $state !== 'start')) {
+                    throw new RuntimeException("quoting: CSV record {$record} has malformed quoting.");
+                } elseif ($character === '"') {
+                    $state = 'quoted';
                 } else {
                     $cell .= $character;
+                    $state = 'unquoted';
                 }
-            } elseif ($state === 'closed' && $character === '"') {
-                $cell .= '"';
-                $state = 'quoted';
-            } elseif ($character === $delimiter || $character === "\r" || $character === "\n") {
+                if (strlen($cell) > $limits['cell_bytes']) {
+                    throw new RuntimeException("cell_limit: CSV record {$record} exceeds the decoded cell byte limit.");
+                }
+            }
+            if (! feof($stream)) {
+                throw new RuntimeException('read_failed: The original could not be read completely.');
+            }
+            if ($state === 'quoted') {
+                throw new RuntimeException("quoting: CSV record {$record} has an unterminated quoted field.");
+            }
+            if ($recordBytes > 0) {
                 if (! mb_check_encoding($cell, 'UTF-8')) {
                     throw new RuntimeException("encoding: CSV record {$record} contains invalid UTF-8.");
                 }
@@ -91,47 +132,10 @@ class RawRecordReader
                 if (count($values) > $limits['columns']) {
                     throw new RuntimeException("column_limit: CSV record {$record} exceeds the source-column limit.");
                 }
-                $cell = '';
-                $state = 'start';
-                if ($character !== $delimiter) {
-                    yield ['values' => $values, 'record' => $record++, 'offset' => $offset, 'line' => $recordLine];
-                    $offset = $position;
-                    $recordLine = $line;
-                    $recordBytes = 0;
-                    $values = [];
-                    $skipLf = $character === "\r";
-                    if ($record > $limits['records']) {
-                        $this->assertCsvEnd($stream, $encoding, $skipLf);
-                        break;
-                    }
-                }
-            } elseif ($state === 'closed' || ($character === '"' && $state !== 'start')) {
-                throw new RuntimeException("quoting: CSV record {$record} has malformed quoting.");
-            } elseif ($character === '"') {
-                $state = 'quoted';
-            } else {
-                $cell .= $character;
-                $state = 'unquoted';
+                yield ['values' => $values, 'record' => $record, 'offset' => $offset, 'line' => $recordLine];
             }
-            if (strlen($cell) > $limits['cell_bytes']) {
-                throw new RuntimeException("cell_limit: CSV record {$record} exceeds the decoded cell byte limit.");
-            }
-        }
-        if (! feof($stream)) {
-            throw new RuntimeException('read_failed: The original could not be read completely.');
-        }
-        if ($state === 'quoted') {
-            throw new RuntimeException("quoting: CSV record {$record} has an unterminated quoted field.");
-        }
-        if ($recordBytes > 0) {
-            if (! mb_check_encoding($cell, 'UTF-8')) {
-                throw new RuntimeException("encoding: CSV record {$record} contains invalid UTF-8.");
-            }
-            $values[] = $cell;
-            if (count($values) > $limits['columns']) {
-                throw new RuntimeException("column_limit: CSV record {$record} exceeds the source-column limit.");
-            }
-            yield ['values' => $values, 'record' => $record, 'offset' => $offset, 'line' => $recordLine];
+        } catch (RuntimeException $exception) {
+            throw new RawRecordException($exception, ['record' => $record, 'line' => $recordLine, 'offset' => $offset]);
         }
     }
 

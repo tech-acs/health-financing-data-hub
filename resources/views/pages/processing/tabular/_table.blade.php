@@ -1,5 +1,5 @@
 @if ($rows !== [])
-    <x-ui.panel title="Prepared text values" description="Source order and configured field order are preserved. Scroll horizontally for wide tables. Missing values are labelled and are distinct from zero.">
+    <x-ui.panel title="Prepared values" description="Source order and configured field order are preserved. Scroll horizontally for wide tables. Missing values are labelled and are distinct from zero.">
         <x-data.table>
             <table class="min-w-full divide-y divide-border text-left text-sm">
                 <caption class="sr-only">Prepared values and original source record coordinates</caption>
@@ -11,7 +11,9 @@
                 <tbody class="divide-y divide-border">
                     @foreach ($rows as $row)
                         <tr><th scope="row" class="px-4 py-3">{{ $row['lineage']['record'] }}<span class="block text-xs font-normal text-muted">Byte {{ $row['lineage']['offset'] }}@if (isset($row['lineage']['line'])) · Line {{ $row['lineage']['line'] }}@endif</span></th>
-                            @foreach ($row['data'] as $value)<td class="whitespace-pre-wrap px-4 py-3">{{ $value === null ? 'Missing (empty source cell)' : $value }}</td>@endforeach
+                            @foreach ($row['data'] as $name => $value)
+                                <td class="whitespace-pre-wrap px-4 py-3">{{ $value === null ? (($row['source_states'][$name] ?? '') === 'invalid' ? 'Invalid' : 'Missing ('.($row['source_states'][$name] ?? 'unknown').')') : (is_bool($value) ? ($value ? 'true' : 'false') : $value) }}</td>
+                            @endforeach
                             @if (isset($row['source']))<td class="px-4 py-3">{{ json_encode($row['source'], JSON_UNESCAPED_UNICODE) }}</td>@endif
                         </tr>
                     @endforeach

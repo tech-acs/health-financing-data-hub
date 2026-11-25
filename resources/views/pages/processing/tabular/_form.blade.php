@@ -49,12 +49,39 @@
     <x-ui.input id="coverage" label="Manager-declared output coverage" wire:model="form.coverage" hint="Leave empty to inherit the lake edition coverage." />
     <fieldset class="space-y-4">
         <legend class="font-semibold text-foreground">Ordered output fields</legend>
+        <p class="text-sm text-muted">Fields appear in the order below. Select source positions in any order to reorder output; unselected columns are excluded. Required columns must exist even when missing values are allowed.</p>
         @foreach ($form->fields as $index => $field)
             <div wire:key="field-{{ $index }}" class="grid gap-3 rounded-md border border-border p-4 md:grid-cols-2">
                 <x-ui.input :id="'position-'.$index" label="Source column position (1-based)" type="number" min="1" wire:model="form.fields.{{ $index }}.position" required />
                 <x-ui.input :id="'field-name-'.$index" label="Unique output name" wire:model="form.fields.{{ $index }}.name" required />
                 <x-ui.input :id="'meaning-'.$index" label="Field meaning" wire:model="form.fields.{{ $index }}.meaning" required />
-                <x-ui.checkbox :id="'required-'.$index" label="Require a nonempty text value" wire:model="form.fields.{{ $index }}.required" />
+                <x-ui.checkbox :id="'required-'.$index" label="Require a value" wire:model="form.fields.{{ $index }}.required" />
+                <x-ui.select :id="'type-'.$index" label="Declared type" wire:model.live="form.fields.{{ $index }}.type">
+                    @foreach (['text', 'integer', 'decimal', 'boolean', 'date'] as $type)<option value="{{ $type }}">{{ ucfirst($type) }}</option>@endforeach
+                </x-ui.select>
+                <x-ui.input :id="'unit-'.$index" label="Unit (if applicable)" wire:model="form.fields.{{ $index }}.unit" />
+                <x-ui.checkbox :id="'trim-'.$index" label="Trim surrounding whitespace before interpretation" wire:model="form.fields.{{ $index }}.trim" />
+                <x-ui.textarea :id="'missing-'.$index" label="Missing tokens (one exact token per line)" wire:model="form.missingTokens.{{ $index }}" hint="Empty cells are missing. Tokens are case-sensitive and matched after configured trimming." />
+                @if (in_array($field['type'] ?? 'text', ['integer', 'decimal'], true))
+                    <x-ui.select :id="'group-'.$index" label="Grouping separator" wire:model="form.fields.{{ $index }}.group_separator">
+                        <option value="">None</option><option value=",">Comma</option><option value=".">Period</option><option value=" ">Space</option>
+                    </x-ui.select>
+                @endif
+                @if (($field['type'] ?? 'text') === 'decimal')
+                    <x-ui.select :id="'decimal-'.$index" label="Decimal separator" wire:model="form.fields.{{ $index }}.decimal_separator">
+                        <option value="">Select explicitly</option><option value=".">Period</option><option value=",">Comma</option>
+                    </x-ui.select>
+                    <x-ui.input :id="'precision-'.$index" label="Precision (total digits)" type="number" min="1" max="1000" wire:model="form.fields.{{ $index }}.precision" required />
+                    <x-ui.input :id="'scale-'.$index" label="Scale (fraction digits)" type="number" min="0" max="1000" wire:model="form.fields.{{ $index }}.scale" required />
+                @elseif (($field['type'] ?? 'text') === 'boolean')
+                    <x-ui.textarea :id="'true-'.$index" label="True tokens (one per line)" wire:model="form.trueTokens.{{ $index }}" required />
+                    <x-ui.textarea :id="'false-'.$index" label="False tokens (one per line)" wire:model="form.falseTokens.{{ $index }}" required />
+                @elseif (($field['type'] ?? 'text') === 'date')
+                    <x-ui.select :id="'date-'.$index" label="Exact date format" wire:model="form.fields.{{ $index }}.date_format" required>
+                        <option value="">Select explicitly</option>
+                        @foreach (['Y-m-d', 'd/m/Y', 'm/d/Y', 'd.m.Y', 'Y/m/d', 'Ymd'] as $format)<option value="{{ $format }}">{{ $format }}</option>@endforeach
+                    </x-ui.select>
+                @endif
             </div>
         @endforeach
     </fieldset>
@@ -62,8 +89,25 @@
         <x-ui.button type="button" variant="secondary" wire:click="addField">Add output field</x-ui.button>
         <x-ui.button type="button" variant="secondary" wire:click="removeField" :disabled="count($form->fields) <= 1">Remove last field</x-ui.button>
     </div>
+    <details class="space-y-4">
+        <summary class="cursor-pointer font-semibold focus-visible:outline focus-visible:outline-primary">Exclusions and composite key</summary>
+        <p class="text-sm text-muted">Exclusions use original logical records, including headers. Ranges are inclusive; use the same start and end for one record. Blank means every original cell is empty, before trimming or column selection.</p>
+        <x-ui.checkbox id="exclude-blank" label="Exclude entirely blank records" wire:model="form.excludeBlankRows" />
+        @foreach ($form->exclusions as $index => $exclusion)
+            <div wire:key="exclusion-{{ $index }}" class="grid gap-3 md:grid-cols-3">
+                <x-ui.input :id="'exclude-from-'.$index" label="First original record" type="number" min="1" max="10000" wire:model="form.exclusions.{{ $index }}.from" required />
+                <x-ui.input :id="'exclude-to-'.$index" label="Last original record" type="number" min="1" max="10000" wire:model="form.exclusions.{{ $index }}.to" required />
+                <x-ui.input :id="'exclude-reason-'.$index" label="Exclusion reason" wire:model="form.exclusions.{{ $index }}.reason" required />
+            </div>
+        @endforeach
+        <div class="flex flex-wrap gap-3">
+            <x-ui.button type="button" variant="secondary" wire:click="addExclusion">Add exclusion</x-ui.button>
+            <x-ui.button type="button" variant="secondary" wire:click="removeExclusion" :disabled="$form->exclusions === []">Remove last exclusion</x-ui.button>
+        </div>
+        <x-ui.textarea id="unique-key" label="Unique key output names (one per line; optional)" wire:model="form.uniqueKey" hint="Every key must be complete and unique after conversion. Any missing or duplicate key blocks the whole candidate." />
+    </details>
     <x-ui.checkbox id="requires-review" label="Require independent admission review (admission remains blocked until review support is available)" wire:model="form.requiresReview" />
-    <p class="text-sm text-muted">Values remain text; empty cells become null with an explicit empty source state. No trimming or type inference is applied.</p>
+    <p class="text-sm text-muted">Numbers remain exact, dates become ISO dates and booleans become true or false. Missing states remain distinct from zero. No inference, rounding or partial admission.</p>
     <x-ui.button type="submit" wire:loading.attr="disabled">Save draft</x-ui.button>
     <p wire:loading role="status" class="text-sm text-muted">Saving configuration…</p>
 </form>

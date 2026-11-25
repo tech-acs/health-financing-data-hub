@@ -189,7 +189,13 @@ new class extends Component
         <x-ui.panel title="Contents" description="Browse the admitted records, 25 rows per page.">
             <div wire:loading><x-ui.skeleton class="h-24 w-full" /></div>
             @foreach ($this->preview as $row)
-                <dl class="mb-3 grid gap-3 rounded border border-border p-3 sm:grid-cols-2 lg:grid-cols-3" wire:key="exchange-row-{{ $dataset->id }}-{{ $loop->index }}">@foreach ($metadata['fields'] as $field)<div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field['name'] }}</dt><dd class="break-words text-sm text-foreground">{{ $row['data'][$field['name']] }}</dd></div>@endforeach<div class="min-w-0 sm:col-span-2 lg:col-span-3"><dt class="text-xs font-semibold text-muted">Source row lineage</dt><dd class="break-all text-xs text-foreground">{{ json_encode($row['lineage']) }}</dd></div></dl>
+                <dl class="mb-3 grid gap-3 rounded border border-border p-3 sm:grid-cols-2 lg:grid-cols-3" wire:key="exchange-row-{{ $dataset->id }}-{{ $loop->index }}">
+                    @foreach ($metadata['fields'] as $field)
+                        @php($value = $row['data'][$field['name']])
+                        <div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field['name'] }}</dt><dd class="whitespace-pre-wrap break-words text-sm text-foreground">{{ $value === null ? 'Missing ('.($row['source_states'][$field['name']] ?? 'unknown').')' : (is_bool($value) ? ($value ? 'true' : 'false') : $value) }}</dd></div>
+                    @endforeach
+                    <div class="min-w-0 sm:col-span-2 lg:col-span-3"><dt class="text-xs font-semibold text-muted">Source row lineage</dt><dd class="break-all text-xs text-foreground">{{ json_encode($row['lineage']) }}</dd></div>
+                </dl>
             @endforeach
             <div class="mt-4 flex flex-wrap items-center gap-3">
                 <x-ui.button type="button" variant="secondary" wire:click="changePreviewPage({{ $previewPage - 1 }})" :disabled="$previewPage <= 1">Previous</x-ui.button>

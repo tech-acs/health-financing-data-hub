@@ -103,15 +103,19 @@ class ExchangeDatasetService
             if ($existing !== null) {
                 return $existing;
             }
-            $fields = array_map(fn (array $field): array => ['name' => $field['name'], 'type' => 'string', 'meaning' => $field['meaning'], 'required' => $field['required']], $settings['fields']);
+            $fields = array_map(fn (array $field): array => [
+                'name' => $field['name'], 'type' => $field['type'] ?? 'string', 'meaning' => $field['meaning'], 'required' => $field['required'],
+                ...array_intersect_key($field, array_flip(['unit', 'precision', 'scale'])),
+            ], $settings['fields']);
             foreach ($run->output as $row) {
                 if (array_keys($row['data']) !== array_column($fields, 'name')) {
                     throw ValidationException::withMessages(['admission' => 'The candidate does not match its ordered contract.']);
                 }
                 foreach ($fields as $field) {
                     $value = $row['data'][$field['name']];
-                    if ((! is_string($value) && $value !== null) || ($field['required'] && ($value === null || $value === ''))) {
-                        throw ValidationException::withMessages(['admission' => 'The candidate violates its text contract.']);
+                    $validType = $field['type'] === 'boolean' ? is_bool($value) : is_string($value);
+                    if ((! $validType && $value !== null) || ($field['required'] && ($value === null || $value === ''))) {
+                        throw ValidationException::withMessages(['admission' => 'The candidate violates its typed contract.']);
                     }
                 }
             }
@@ -555,7 +559,11 @@ class ExchangeDatasetService
             $stream = fopen('php://output', 'w');
             fputcsv($stream, array_column($dataset->metadata['fields'], 'name'));
             foreach ($dataset->records as $row) {
-                fputcsv($stream, array_map(fn (array $field): string => (string) $row['data'][$field['name']], $dataset->metadata['fields']));
+                fputcsv($stream, array_map(function (array $field) use ($row): string {
+                    $value = $row['data'][$field['name']];
+
+                    return is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+                }, $dataset->metadata['fields']));
             }
             fclose($stream);
         }, 'warehouse-dataset-'.$dataset->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

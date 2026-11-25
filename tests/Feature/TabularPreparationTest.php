@@ -20,6 +20,198 @@ beforeEach(function (): void {
     config(['tabular' => require base_path('config/tabular.php')]);
 });
 
+test('managers configure typed fields and users inspect boolean and missing states with escaped evidence', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,NA\n0009,<script>alert(1)</script>\n");
+    $this->actingAs($actor);
+    $draft = $service->saveDraft($actor, $input->id, $old->configuration);
+    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
+        ->assertSee('Declared type')
+        ->set('form.fields.1.type', 'boolean')
+        ->set('form.trueTokens.1', 'yes')->set('form.falseTokens.1', 'no')->set('form.missingTokens.1', 'NA')
+        ->set('form.excludeBlankRows', true)
+        ->call('save')->assertHasNoErrors()->call('makeAvailable')->assertHasNoErrors();
+    Livewire::test('pages::processing.tabular.start')
+        ->set('versionId', $input->id)->set('revisionId', $draft->id)->call('preview')
+        ->assertHasNoErrors()->assertSee('false')->assertSee('Missing (missing_token)')->assertSee('Invalid')
+        ->assertSee('&lt;script&gt;', false)->assertDontSee('<script>alert(1)</script>', false);
+    $run = $service->execute($actor, $input->id, $draft->fresh());
+    $service->process($run->id);
+    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
+        ->assertSee('FAILED')->assertSee('invalid_type')->assertSee('&lt;script&gt;', false);
+});
+
+test('replacement fields do not inherit removed token rules', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n7,NA\n");
+    $this->actingAs($actor);
+    $draft = $service->saveDraft($actor, $input->id, $old->configuration);
+    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
+        ->set('form.missingTokens.1', 'NA')->set('form.trueTokens.1', 'yes')->set('form.falseTokens.1', 'no')
+        ->call('removeField')->call('addField')
+        ->set('form.fields.1.position', 2)->set('form.fields.1.name', 'replacement')->set('form.fields.1.meaning', 'Name')
+        ->call('save')->assertHasNoErrors();
+    expect($service->preview($actor, $input->id, $draft->fresh())['rows'][0]['data']['replacement'])->toBe('NA');
+});
+
+test('managers cannot save ambiguous or lossy type contracts', function (array $rules) {
+    [$actor, $input, $old, $service] = tabularScenario();
+    $settings = $old->configuration;
+    $settings['fields'][1] = array_merge($settings['fields'][1], $rules);
+    expect(fn () => $service->saveDraft($actor, $input->id, $settings))->toThrow(ValidationException::class);
+})->with([
+    [['type' => 'decimal', 'decimal_separator' => ',', 'group_separator' => ',', 'precision' => 10, 'scale' => 2]],
+    [['type' => 'decimal', 'decimal_separator' => '.', 'group_separator' => '', 'precision' => 2, 'scale' => 3]],
+    [['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['yes']]],
+    [['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no'], 'missing_tokens' => ['no']]],
+    [['type' => 'date', 'date_format' => 'guess']],
+]);
+
+test('parser findings locate the failing record rather than the preceding valid row', function () {
+    [$actor, $input, $revision, $service] = tabularScenario("id,name\n7,Clinic\n8,\"broken");
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'][0])->toMatchArray(['code' => 'quoting', 'record' => 3, 'line' => 3, 'offset' => 17]);
+});
+
+test('admitted typed detail and downloads preserve false and exact identifiers', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,\n");
+    $settings = $old->configuration;
+    $settings['fields'][1] += ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no']];
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $this->actingAs($actor);
+    $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()->assertSee('false')->assertSee('Missing (empty)');
+    $this->get(route('exchange.datasets.export', $dataset))->assertSuccessful()->assertStreamedContent("identifier,label\n0007,false\n0008,\n");
+});
+
+test('findings are capped while totals remain complete and structural failure marks partial totals', function (bool $malformed) {
+    [$actor, $input, $revision, $service] = tabularScenario("id,name\n".str_repeat(",Name\n", 1005).($malformed ? '"broken' : ''));
+    config(['tabular.limits.findings' => 2000]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('FAILED')->and($run->findings)->toHaveCount(1000)
+        ->and($run->statistics['findings_truncated'])->toBeTrue()
+        ->and($run->statistics['issue_counts']['required'])->toBe(1005)
+        ->and($run->statistics['scan_complete'])->toBe(! $malformed)
+        ->and($run->output)->toBe([]);
+})->with([false, true]);
+
+test('all excluded output blocks admission with complete counts and a bounded preview never claims emptiness', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n".str_repeat("7,Name\n", 1001));
+    $settings = $old->configuration;
+    $settings['exclusions'] = [['from' => 2, 'to' => 1002, 'reason' => 'Excluded source material']];
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['scanned'])->toBe(1000)->and($preview['rows'])->toBe([])
+        ->and($preview['bound_reached'])->toBeTrue()->and($preview['findings'])->toBe([]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('FAILED')->and($run->statistics['scan_complete'])->toBeTrue()
+        ->and($run->statistics['issue_counts'])->toBe(['empty_output' => 1])
+        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class);
+});
+
+test('strict conversion distinguishes missing invalid and zero without numeric loss', function (string $source, array $rules, mixed $expected, string $state) {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,\"".str_replace('"', '""', $source)."\"\n");
+    $settings = $old->configuration;
+    $settings['fields'][1] = array_merge($settings['fields'][1], $rules);
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['rows'][0]['data']['label'])->toBe($expected)
+        ->and($preview['rows'][0]['source_states']['label'])->toBe($state);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe($state === 'invalid' ? 'FAILED' : 'SUCCEEDED');
+    if ($state === 'invalid') {
+        expect($run->output)->toBe([])->and($run->statistics['scan_complete'])->toBeTrue()
+            ->and($run->findings[0])->toMatchArray(['code' => 'invalid_type', 'record' => 2, 'source_column' => 2, 'state' => 'invalid'])
+            ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class);
+    } else {
+        expect(app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run)->records[0]['data']['label'])->toBe($expected);
+    }
+})->with([
+    ['922337203685477580812345', ['type' => 'integer', 'group_separator' => ''], '922337203685477580812345', 'present'],
+    ['0', ['type' => 'integer', 'group_separator' => ''], '0', 'present'],
+    ['', ['type' => 'integer', 'group_separator' => ''], null, 'empty'],
+    [' NA ', ['type' => 'integer', 'group_separator' => '', 'trim' => true, 'missing_tokens' => ['NA']], null, 'missing_token'],
+    ['1e3', ['type' => 'integer', 'group_separator' => ''], null, 'invalid'],
+    ['12,34', ['type' => 'integer', 'group_separator' => ','], null, 'invalid'],
+    ['9007199254740993.01', ['type' => 'decimal', 'group_separator' => '', 'decimal_separator' => '.', 'precision' => 18, 'scale' => 2], '9007199254740993.01', 'present'],
+    ['1.001', ['type' => 'decimal', 'group_separator' => '', 'decimal_separator' => '.', 'precision' => 18, 'scale' => 2], null, 'invalid'],
+    ['1000.00', ['type' => 'decimal', 'group_separator' => '', 'decimal_separator' => '.', 'precision' => 5, 'scale' => 2], null, 'invalid'],
+    ['29/02/2024', ['type' => 'date', 'date_format' => 'd/m/Y'], '2024-02-29', 'present'],
+    ['29/02/2023', ['type' => 'date', 'date_format' => 'd/m/Y'], null, 'invalid'],
+    ['2024-01-01 12:00:00', ['type' => 'date', 'date_format' => 'Y-m-d'], null, 'invalid'],
+    ['no', ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no']], false, 'present'],
+    ['yes', ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no']], true, 'present'],
+    ['1', ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no']], null, 'invalid'],
+]);
+
+test('composite keys block duplicate or missing keys after conversion including beyond preview', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n".implode('', array_map(fn ($id) => "$id,A\n", range(1, 100)))."01,A\n102,\n");
+    $settings = $old->configuration;
+    $settings['fields'][0] += ['type' => 'integer', 'group_separator' => ''];
+    $settings['unique_key'] = ['identifier', 'label'];
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    expect($service->preview($actor, $input->id, $revision)['findings'])->toBe([]);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('FAILED')->and($run->output)->toBe([])
+        ->and($run->statistics['included'])->toBe(102)->and($run->statistics['scan_complete'])->toBeTrue()
+        ->and($run->statistics['issue_counts'])->toBe(['duplicate_key' => 1, 'missing_key' => 1])
+        ->and($run->statistics['rule_counts']['unique_key'])->toBe(102)
+        ->and($run->findings[0])->toMatchArray(['record' => 102, 'first_record' => 2, 'rule' => 'unique_key']);
+    $this->actingAs($actor);
+    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
+        ->assertSee('Key fields: identifier, label')->assertSee('First conflicting source record: 2');
+});
+
+test('coordinate and blank exclusions preserve overlaps and trimming counts without renumbering rows', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\nTitle\n,\n0007, Clinic \nFooter\n");
+    $settings = $old->configuration;
+    $settings['exclusions'] = [['from' => 2, 'to' => 3, 'reason' => 'title'], ['from' => 3, 'to' => 3, 'reason' => 'separator'], ['from' => 5, 'to' => 5, 'reason' => 'footer']];
+    $settings['exclude_blank_rows'] = true;
+    $settings['fields'][1]['trim'] = true;
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'])->toBe([])
+        ->and($preview['rows'][0]['data'])->toBe(['identifier' => '0007', 'label' => 'Clinic'])
+        ->and($preview['rows'][0]['lineage']['record'])->toBe(4)
+        ->and($preview['excluded_records'][2]['reasons'])->toHaveCount(3)
+        ->and($preview['rule_counts']['fields.label.trim'])->toBe(1)
+        ->and($preview['rule_counts']['exclusions.0'])->toBe(2);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('SUCCEEDED')->and($run->statistics['excluded_records'])->toBe($preview['excluded_records']);
+});
+
+test('declared types preserve exact values and configured order through preview execution and admission', function () {
+    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,\"1.234,50\"\n0008,\"0,00\"\n");
+    $settings = $old->configuration;
+    $settings['fields'] = [
+        ['position' => 2, 'name' => 'amount', 'meaning' => 'Amount', 'required' => true, 'type' => 'decimal',
+            'decimal_separator' => ',', 'group_separator' => '.', 'precision' => 24, 'scale' => 2, 'unit' => 'ETB'],
+        ['position' => 1, 'name' => 'identifier', 'meaning' => 'Identifier', 'required' => true, 'type' => 'text'],
+    ];
+    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
+    $preview = $service->preview($actor, $input->id, $revision);
+    expect($preview['findings'])->toBe([])
+        ->and($preview['rows'][0]['data'])->toBe(['amount' => '1234.50', 'identifier' => '0007'])
+        ->and($preview['rows'][1]['data']['amount'])->toBe('0.00');
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $run = $service->view($actor, $run);
+    expect($run->status)->toBe('SUCCEEDED')->and($run->output[0]['data'])->toBe($preview['rows'][0]['data']);
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    expect($dataset->records)->toBe($run->output)
+        ->and($dataset->metadata['fields'][0])->toMatchArray(['type' => 'decimal', 'unit' => 'ETB', 'precision' => 24, 'scale' => 2]);
+});
+
 function tabularScenario(string $bytes = "id,name\n0007,Clinic\n", bool $review = false, bool $governed = false): array
 {
     Storage::fake('local');

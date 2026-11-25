@@ -24,6 +24,12 @@ class WarehouseDatasetVersion extends Model
         return ['preview' => 'array', 'findings' => 'array', 'pipeline_manifest' => 'array', 'authorized_scope' => 'array'];
     }
 
+    public function storageDisk(): string
+    {
+        return $this->getAttribute('pipeline_manifest')['storage_disk']
+            ?? ($this->source_authorization_grant_id === null ? 'local' : config('filesystems.default'));
+    }
+
     /** @return BelongsTo<WarehouseDatasetEdition, $this> */
     public function edition(): BelongsTo
     {

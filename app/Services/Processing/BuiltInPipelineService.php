@@ -19,7 +19,10 @@ class BuiltInPipelineService
 {
     private const EXECUTION_DEADLINE_MINUTES = 15;
 
-    public function __construct(private readonly WarehouseCollectionService $lake) {}
+    public function __construct(
+        private readonly WarehouseCollectionService $lake,
+        private readonly RawRecordReader $reader,
+    ) {}
 
     /** @return Collection<int, WarehouseDatasetVersion> */
     public function inputs(User $actor): Collection
@@ -122,7 +125,7 @@ class BuiltInPipelineService
                 throw ValidationException::withMessages(['input' => 'Provider register preparation requires a CSV input.']);
             }
             $this->authorizeInput($actor, $version);
-            $disk = Storage::disk($version->source_authorization_grant_id === null ? 'local' : config('filesystems.default'));
+            $disk = Storage::disk($version->storageDisk());
             if (! $disk->exists($version->file_path) || $disk->size($version->file_path) > 10 * 1024 * 1024) {
                 throw ValidationException::withMessages(['input' => 'The original file is missing or exceeds the 10 MB processing limit.']);
             }
@@ -133,10 +136,8 @@ class BuiltInPipelineService
             if (! mb_check_encoding($bytes, 'UTF-8')) {
                 throw ValidationException::withMessages(['input' => 'The CSV must use UTF-8 encoding.']);
             }
-            $stream = fopen('php://temp', 'r+');
-            fwrite($stream, $bytes);
-            rewind($stream);
-            $header = fgetcsv($stream, escape: '');
+            $records = $this->reader->csv($bytes);
+            $header = $records->valid() ? $records->current()['values'] : false;
             if ($header === false || count(array_unique($header)) !== count($header)) {
                 throw ValidationException::withMessages(['input' => 'The CSV needs a header with unique column names.']);
             }
@@ -146,7 +147,9 @@ class BuiltInPipelineService
                 throw ValidationException::withMessages(['mapping' => 'The configured columns must exist in the CSV header.']);
             }
             $rows = [];
-            while (($row = fgetcsv($stream, escape: '')) !== false) {
+            $records->next();
+            while ($records->valid()) {
+                $row = $records->current()['values'];
                 $line = count($rows) + 1;
                 if (count($row) !== count($header) || trim($row[$idIndex] ?? '') === '' || trim($row[$nameIndex] ?? '') === '') {
                     throw ValidationException::withMessages(['input' => "Record {$line} must have the expected columns and a provider ID and name."]);
@@ -155,8 +158,8 @@ class BuiltInPipelineService
                 if (count($rows) > 10000) {
                     throw ValidationException::withMessages(['input' => 'The CSV exceeds the 10,000 row processing limit.']);
                 }
+                $records->next();
             }
-            fclose($stream);
             if ($rows === []) {
                 throw ValidationException::withMessages(['input' => 'The CSV contains no provider records.']);
             }

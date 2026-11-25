@@ -406,6 +406,38 @@ test('multiline fields retain logical source record numbers', function () {
         ->and($run->output[1]['data']['provider_name'])->toBe('Clinic B');
 });
 
+test('preparation and admission use the originals disk even when the default disk changes', function (bool $private) {
+    Storage::fake('local');
+    Storage::fake('source-originals');
+    Storage::fake('other-default');
+    config(['filesystems.default' => 'source-originals']);
+    $user = User::factory()->create();
+    $user->assignRole('exchange-analyst');
+    $lake = app(WarehouseCollectionService::class);
+    $bytes = "id,name\n0007,\" Clinic\nA \"\n";
+    $file = UploadedFile::fake()->createWithContent('register.csv', $bytes);
+    if ($private) {
+        $version = $lake->collectOriginal($user, ['source_name' => 'Private source', 'series_name' => 'Providers', 'coverage' => '2024'], $file);
+    } else {
+        $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+        $grant->authorizedUsers()->attach($user);
+        $version = $lake->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Providers', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], $file);
+    }
+    config(['filesystems.default' => 'other-default']);
+    Storage::disk('other-default')->put($version->file_path, "id,name\n9,Wrong disk\n");
+
+    $service = app(BuiltInPipelineService::class);
+    $run = $service->execute($user, 'provider-register', $version->id, ['id_column' => 'id', 'name_column' => 'name']);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($service->view($user, $run)->output)->toBe([
+            ['data' => ['provider_id' => '0007', 'provider_name' => "Clinic\nA"], 'lineage' => ['version_id' => $version->id, 'record' => 1]],
+        ]);
+    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($user, $run);
+    expect($dataset->records[0]['data'])->toBe(['provider_id' => '0007', 'provider_name' => "Clinic\nA"])
+        ->and(Storage::disk($private ? 'local' : 'source-originals')->get($version->file_path))->toBe($bytes);
+    $this->actingAs($user)->get(route('warehouse.datasets.download', $version))->assertDownload('register.csv');
+})->with(['private original' => true, 'grant-backed original' => false]);
+
 test('authorized users can process grant-backed lake inputs and lose access when authorization changes', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();

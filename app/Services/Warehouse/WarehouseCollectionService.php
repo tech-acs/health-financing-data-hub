@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\WarehouseDatasetEdition;
 use App\Models\WarehouseDatasetSeries;
 use App\Models\WarehouseDatasetVersion;
+use App\Services\Processing\LegacyTabularPreparation;
 use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
@@ -24,7 +25,6 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Spatie\SimpleExcel\SimpleExcelReader;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
@@ -34,6 +34,7 @@ class WarehouseCollectionService
     public function __construct(
         private readonly SourceAuthorizationGrantService $grants,
         private readonly SourceIngestionPipelineRunner $runner,
+        private readonly LegacyTabularPreparation $preparation,
     ) {}
 
     /** @param array<string, mixed> $attributes */
@@ -128,7 +129,7 @@ class WarehouseCollectionService
                     'provenance_uri' => $input['provenance_uri'] ?? null, 'file_path' => $path,
                     'checksum' => hash('sha256', $payload), 'preview' => $context === null ? [] : $context->records,
                     'findings' => $context?->manifest['structural_findings'] ?? [],
-                    'pipeline_manifest' => ['collection' => 'original', ...($context === null ? [] : $context->manifest)],
+                    'pipeline_manifest' => ['collection' => 'original', ...($context === null ? [] : $context->manifest), 'storage_disk' => 'local'],
                 ]);
             });
         } catch (Throwable $exception) {
@@ -272,7 +273,7 @@ class WarehouseCollectionService
         Storage::disk($disk)->put($path, $context->payload);
 
         try {
-            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $preview, $findings, $status): WarehouseDatasetVersion {
+            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $preview, $findings, $status, $disk): WarehouseDatasetVersion {
                 $series = WarehouseDatasetSeries::query()->firstOrCreate(
                     ['data_source_id' => $grant->data_source_id, 'name' => $input['series_name']],
                     ['country_code' => $grant->country_code],
@@ -304,7 +305,7 @@ class WarehouseCollectionService
                     'checksum' => hash('sha256', $context->payload),
                     'preview' => $preview,
                     'findings' => $findings,
-                    'pipeline_manifest' => [...$context->manifest, 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
+                    'pipeline_manifest' => [...$context->manifest, 'storage_disk' => $disk, 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
                         'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
                     'authorized_scope' => ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']],
                 ]);
@@ -432,7 +433,7 @@ class WarehouseCollectionService
         $this->view($actor, $version);
         abort_if($version->getAttribute('audit_redacted') === true, 403);
 
-        $disk = $version->source_authorization_grant_id === null ? 'local' : config('filesystems.default');
+        $disk = $version->storageDisk();
 
         return Storage::disk($disk)->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
@@ -444,10 +445,10 @@ class WarehouseCollectionService
         if ($version->status !== 'READY') {
             throw ValidationException::withMessages(['inputs' => 'Only ready Warehouse versions can be processed. '.implode(' ', $version->findings ?? [])]);
         }
-        if (! Storage::disk(config('filesystems.default'))->exists($version->file_path)) {
+        if (! Storage::disk($version->storageDisk())->exists($version->file_path)) {
             throw ValidationException::withMessages(['inputs' => 'The preserved source file is missing. Restore the Warehouse original before retrying.']);
         }
-        $payload = Storage::disk(config('filesystems.default'))->get($version->file_path);
+        $payload = Storage::disk($version->storageDisk())->get($version->file_path);
         if (hash('sha256', $payload) !== $version->checksum) {
             throw ValidationException::withMessages(['inputs' => 'The preserved input checksum does not match its recorded version. Restore the Warehouse original before retrying.']);
         }
@@ -543,139 +544,6 @@ class WarehouseCollectionService
     /** @param array<string, mixed> $configuration @return array{array<int, array<string, mixed>>, array<int, string>, array<int, string>} */
     private function preview(string $payload, string $format, array $configuration, ?int $limit = 10, bool $bounded = false): array
     {
-        $locators = [];
-        if ($format === 'JSON') {
-            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
-            $records = data_get($decoded, $configuration['records_path'] ?? 'records') ?? $decoded;
-            if (! is_array($records) || ! array_is_list($records)) {
-                return [[], ['JSON must contain a list of records.'], []];
-            }
-            if ($limit === null) {
-                foreach ($records as $index => $record) {
-                    $locators[] = 'json:'.($configuration['records_path'] ?? 'records').':'.$index;
-                }
-            }
-        } elseif ($format === 'CSV') {
-            $stream = fopen('php://temp', 'w+');
-            if ($stream === false) {
-                throw new \RuntimeException('Unable to read CSV.');
-            }
-            fwrite($stream, $payload);
-            rewind($stream);
-            $records = [];
-            $findings = [];
-            try {
-                $headerRow = max(1, (int) ($configuration['header_row'] ?? 1));
-                for ($line = 1; $line < $headerRow; $line++) {
-                    fgetcsv($stream);
-                }
-                $headers = fgetcsv($stream) ?: [];
-                if (in_array('', $headers, true) || count(array_unique($headers)) !== count($headers)) {
-                    $findings[] = 'Header contains empty or duplicate column names.';
-                }
-                $row = $headerRow;
-                while (true) {
-                    if ($bounded && (count($records) >= 10 || count($findings) >= 10)) {
-                        break;
-                    }
-                    $offset = ftell($stream);
-                    $values = fgetcsv($stream);
-                    if ($values === false) {
-                        break;
-                    }
-                    $row++;
-                    if ($values === [null]) {
-                        continue;
-                    }
-                    if (count($values) !== count($headers)) {
-                        $findings[] = 'Row '.$row.' has a different column count.';
-
-                        continue;
-                    }
-                    if ($limit === null || count($records) < $limit) {
-                        if ($limit === null) {
-                            $locators[] = 'csv:byte:'.$offset;
-                        }
-                        $records[] = array_combine($headers, $values);
-                    }
-                }
-            } finally {
-                fclose($stream);
-            }
-        } else {
-            $path = tempnam(sys_get_temp_dir(), 'warehouse-');
-            if ($path === false) {
-                throw new \RuntimeException('Unable to prepare spreadsheet.');
-            }
-            $xlsx = $path.'.xlsx';
-            file_put_contents($xlsx, $payload);
-            @unlink($path);
-            try {
-                $reader = SimpleExcelReader::create($xlsx);
-                if (! $bounded) {
-                    $reader = $reader->trimHeaderRow()->trimValues();
-                }
-                if (filled($configuration['sheet_name'] ?? null)) {
-                    $reader = $reader->fromSheetName($configuration['sheet_name']);
-                }
-                if (($configuration['header_row'] ?? 1) > 1) {
-                    $reader = $reader->headerOnRow((int) $configuration['header_row'] - 1);
-                }
-                $records = [];
-                $findings = [];
-                $headers = [];
-                foreach ($reader->getRows() as $index => $row) {
-                    if ($bounded && (count($records) >= 10 || count($findings) >= 10)) {
-                        break;
-                    }
-                    if ($headers === []) {
-                        $headers = array_keys($row);
-                    } elseif (array_keys($row) !== $headers) {
-                        $findings[] = 'Row '.($index + 2).' has different columns from the first row.';
-                    }
-                    if ($limit === null || count($records) < $limit) {
-                        if ($limit === null) {
-                            $locators[] = 'xlsx:'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.($index + (int) ($configuration['header_row'] ?? 1) + 1);
-                        }
-                        $records[] = $row;
-                    }
-                }
-            } finally {
-                @unlink($xlsx);
-            }
-        }
-        $findings ??= [];
-        if ($records === []) {
-            $findings[] = 'No data rows were found. Check the configured sheet and header row.';
-        }
-        $headers = [];
-        foreach ($records as $index => $record) {
-            if (! is_array($record) || array_is_list($record)) {
-                $findings[] = 'Row '.($index + 1).' is not a keyed record.';
-
-                continue;
-            }
-            if ($headers === []) {
-                $headers = array_keys($record);
-            } elseif (array_keys($record) !== $headers) {
-                $findings[] = 'Row '.($index + 1).' has different columns from the first row.';
-            }
-        }
-
-        $mapping = $configuration['field_mapping'] ?? [];
-        $preview = array_slice(array_values(array_filter($records, 'is_array')), 0, $limit);
-        if (is_array($mapping)) {
-            $preview = array_map(function (array $record) use ($mapping): array {
-                foreach ($mapping as $target => $source) {
-                    if (is_string($target) && is_string($source) && data_get($record, $source) !== null) {
-                        $record[$target] = data_get($record, $source);
-                    }
-                }
-
-                return $record;
-            }, $preview);
-        }
-
-        return [$preview, array_values(array_unique($findings)), $locators];
+        return $this->preparation->prepare($payload, $format, $configuration, $limit, $bounded);
     }
 }

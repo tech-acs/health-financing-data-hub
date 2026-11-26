@@ -1024,6 +1024,27 @@ test('cancelled expired and interrupted jobs cannot create late output', functio
         ->and($run->fresh()->output)->toBe([]);
 })->with(['cancel', 'timeout', 'interruption']);
 
+test('an executor can cancel queued work after losing permissions', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($actor, $input->id, $revision);
+    $actor->syncRoles([]);
+
+    $service->cancel($actor->fresh(), $run);
+
+    expect($run->fresh()->status)->toBe('CANCELLED');
+});
+
+test('a queued timeout records its deadline issue count', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($actor, $input->id, $revision);
+    DB::table('built_in_pipeline_runs')->where('id', $run->id)->update(['deadline_at' => now()->subSecond()]);
+
+    $service->expire();
+
+    expect($run->fresh()->status)->toBe('TIMED_OUT')
+        ->and($run->fresh()->statistics['issue_counts']['deadline'])->toBe(1);
+});
+
 test('a stopped scan retains incomplete diagnostics without creating a candidate', function (string $stop) {
     [$actor, $input, $revision, $service] = tabularScenario("id,name\n,Invalid\n".str_repeat("0007,Clinic\n", 30));
     $run = $service->execute($actor, $input->id, $revision);

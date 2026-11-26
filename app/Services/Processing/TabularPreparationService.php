@@ -243,10 +243,19 @@ class TabularPreparationService
 
     public function expire(): void
     {
-        BuiltInPipelineRun::query()->where('pipeline', 'tabular')->whereIn('status', ['QUEUED', 'RUNNING'])->where('deadline_at', '<=', now())->update([
-            'status' => 'TIMED_OUT', 'completed_at' => now(), 'output' => '[]',
-            'findings' => json_encode([['code' => 'deadline', 'severity' => 'blocking', 'message' => 'The execution deadline expired. Explicitly start a new run to retry.']], JSON_THROW_ON_ERROR),
-        ]);
+        BuiltInPipelineRun::query()->where('pipeline', 'tabular')->whereIn('status', ['QUEUED', 'RUNNING'])
+            ->where('deadline_at', '<=', now())->lazyById()->each(function (BuiltInPipelineRun $run): void {
+                $statistics = $run->getAttribute('statistics');
+                $statistics = is_array($statistics) ? $statistics : [];
+                $statistics['scan_complete'] = false;
+                $statistics['issue_counts']['deadline'] = ($statistics['issue_counts']['deadline'] ?? 0) + 1;
+                BuiltInPipelineRun::query()->whereKey($run->id)->whereIn('status', ['QUEUED', 'RUNNING'])
+                    ->where('deadline_at', '<=', now())->update([
+                        'status' => 'TIMED_OUT', 'completed_at' => now(), 'output' => '[]',
+                        'findings' => json_encode([['code' => 'deadline', 'severity' => 'blocking', 'message' => 'The execution deadline expired. Explicitly start a new run to retry.']], JSON_THROW_ON_ERROR),
+                        'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
+                    ]);
+            });
     }
 
     public function view(User $actor, BuiltInPipelineRun $run): BuiltInPipelineRun
@@ -263,9 +272,12 @@ class TabularPreparationService
 
     public function cancel(User $actor, BuiltInPipelineRun $run): void
     {
-        $run = $this->view($actor, $run);
-        Gate::forUser($actor)->authorize('execute:tabular-preparation');
+        $run = $run->fresh();
+        abort_unless($actor->country_code === config('health_financing.instance.country_code')
+            && $run->country_code === $actor->country_code && $run->pipeline === 'tabular', 403);
         if ($run->executed_by_user_id !== $actor->id) {
+            $run = $this->view($actor, $run);
+            Gate::forUser($actor)->authorize('execute:tabular-preparation');
             $this->authorizeInput($actor, $run->input);
             $this->authorizeRunReference($actor, $run);
         }

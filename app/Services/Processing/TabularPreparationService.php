@@ -780,6 +780,7 @@ class TabularPreparationService
         }, attempts: 5);
     }
 
+    /** SQLite ignores FOR UPDATE, so reserve the writer before reading the draft. */
     private function reserveSqliteRevisionWrite(User $actor, int $revisionId): void
     {
         if (DB::connection()->getDriverName() === 'sqlite') {

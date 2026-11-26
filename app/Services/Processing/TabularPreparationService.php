@@ -103,13 +103,13 @@ class TabularPreparationService
 
         return BuiltInPipelineRun::query()->where('pipeline', 'tabular')->where('country_code', $actor->country_code)
             ->when(! Gate::forUser($actor)->allows('manage:ingestion-pipelines'), fn ($query) => $query->where('executed_by_user_id', $actor->id))
-            ->latest('id')->limit(50)->get()->map(function (BuiltInPipelineRun $run) use ($actor): ?BuiltInPipelineRun {
+            ->lazyByIdDesc(100)->map(function (BuiltInPipelineRun $run) use ($actor): ?BuiltInPipelineRun {
                 try {
                     return $this->view($actor, $run);
                 } catch (AuthorizationException|HttpException|ValidationException) {
                     return null;
                 }
-            })->filter()->values();
+            })->filter()->take(50)->collect()->values();
     }
 
     public function execute(User $actor, int $versionId, TabularPreparationRevision $revision): BuiltInPipelineRun

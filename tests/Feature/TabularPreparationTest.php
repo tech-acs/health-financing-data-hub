@@ -229,6 +229,16 @@ test('managers see only safe metadata for governed runs without disclosure right
     expect($service->view($manager, $run)->output[0]['data']['label'])->toBe('Secret clinic');
     $grant->authorizedUsers()->detach($manager);
     expect($service->view($manager, $run)->getAttribute('audit_redacted'))->toBeTrue();
+    $privateInput = $input->replicate();
+    $privateInput->source_authorization_grant_id = null;
+    $privateInput->version_number = 2;
+    $privateInput->save();
+    for ($index = 0; $index < 51; $index++) {
+        $privateRun = $run->fresh()->replicate();
+        $privateRun->warehouse_dataset_version_id = $privateInput->id;
+        $privateRun->save();
+    }
+    expect($service->runs($manager)->pluck('id')->all())->toContain($run->id);
     $manager->update(['country_code' => 'KEN']);
     expect(fn () => $service->view($manager->fresh(), $run))->toThrow(HttpException::class);
 });

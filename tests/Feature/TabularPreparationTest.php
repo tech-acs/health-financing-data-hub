@@ -1121,7 +1121,7 @@ test('queued work rechecks current operation authority and preserves no output o
     $grant->update(['operations' => ['access']]);
     $service->process($run->id);
     expect($run->fresh()->status)->toBe('FAILED')->and($run->fresh()->output)->toBe([]);
-    expect(fn () => $service->view($actor, $run))->toThrow(AuthorizationException::class);
+    expect($service->view($actor, $run)->status)->toBe('FAILED');
 });
 
 test('a source-authorized manager can inspect a run without transformation authority', function () {
@@ -1134,10 +1134,15 @@ test('a source-authorized manager can inspect a run without transformation autho
     $grant->update(['operations' => ['access', 'reuse']]);
 
     expect($service->view($manager, $run)->output[0]['data']['identifier'])->toBe('0007')
+        ->and($service->view($actor, $run)->output[0]['data']['identifier'])->toBe('0007')
+        ->and(fn () => $service->cancel($manager, $run))->toThrow(AuthorizationException::class)
         ->and(fn () => $service->execute($manager, $input->id, $revision))->toThrow(AuthorizationException::class);
 
+    $grant->update(['concepts' => ['another-concept']]);
+    expect(fn () => $service->view($manager, $run))->toThrow(AuthorizationException::class);
+    $grant->update(['concepts' => ['budget']]);
     $grant->authorizedUsers()->detach($manager);
-    expect(fn () => $service->view($manager, $run))->toThrow(HttpException::class);
+    expect(fn () => $service->view($manager, $run))->toThrow(AuthorizationException::class);
 });
 
 test('preparation reads the pinned originals disk even if the default disk changes', function () {

@@ -9,6 +9,7 @@ use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Exchange\ExchangeDatasetService;
+use App\Services\SourceAuthorizationGrantService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Composer\InstalledVersions;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -24,7 +25,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class TabularPreparationService
 {
-    public function __construct(private readonly WarehouseCollectionService $lake, private readonly RawRecordReader $reader, private readonly TabularValueConverter $values) {}
+    public function __construct(private readonly WarehouseCollectionService $lake, private readonly RawRecordReader $reader, private readonly TabularValueConverter $values, private readonly SourceAuthorizationGrantService $grants) {}
 
     /** @return Collection<int, TabularPreparationRevision> */
     public function revisions(User $actor): Collection
@@ -202,6 +203,7 @@ class TabularPreparationService
                 if ($terminal !== null) {
                     $existingFindings = $terminal->getAttribute('findings');
                     $existingFindings = is_array($existingFindings) ? $existingFindings : [];
+                    $statistics['findings_truncated'] = $statistics['findings_truncated'] || count($existingFindings) + count($result['findings']) > 1000;
                     BuiltInPipelineRun::query()->whereKey($runId)->where('status', $terminal->status)->update([
                         'findings' => json_encode(array_slice([...$existingFindings, ...$result['findings']], 0, 1000), JSON_THROW_ON_ERROR),
                         'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
@@ -246,9 +248,8 @@ class TabularPreparationService
         $run = $run->fresh();
         abort_unless($run->pipeline === 'tabular' && $actor->country_code === $run->country_code
             && ($run->executed_by_user_id === $actor->id || Gate::forUser($actor)->allows('manage:ingestion-pipelines')), 403);
-        $disclosureOnly = $run->executed_by_user_id !== $actor->id;
-        $this->authorizeInput($actor, $run->input, $disclosureOnly);
-        $this->authorizeRunReference($actor, $run, $disclosureOnly);
+        $this->authorizeInput($actor, $run->input, disclosureOnly: true);
+        $this->authorizeRunReference($actor, $run, disclosureOnly: true);
         $this->expire();
 
         return $run->refresh();
@@ -258,6 +259,8 @@ class TabularPreparationService
     {
         $run = $this->view($actor, $run);
         Gate::forUser($actor)->authorize('execute:tabular-preparation');
+        $this->authorizeInput($actor, $run->input);
+        $this->authorizeRunReference($actor, $run);
         BuiltInPipelineRun::query()->whereKey($run->id)->whereIn('status', ['QUEUED', 'RUNNING'])->update([
             'status' => 'CANCELLED', 'completed_at' => now(), 'output' => '[]',
         ]);
@@ -818,7 +821,14 @@ class TabularPreparationService
             $this->lake->view($actor, $input);
         } else {
             if ($disclosureOnly) {
-                abort_unless($input->grant?->authorizedUsers()->whereKey($actor->id)->exists(), 403);
+                $scope = $input->authorized_scope;
+                if (! is_array($scope) || ! isset($scope['concept'], $scope['period'], $scope['geography'])) {
+                    throw ValidationException::withMessages(['inputs' => 'The collected version has no recorded authorization scope.']);
+                }
+                $this->grants->authorize($actor, [
+                    'grant_id' => $input->source_authorization_grant_id, 'concept' => $scope['concept'],
+                    'period' => $scope['period'], 'geography' => $scope['geography'], 'operation' => 'access',
+                ]);
             } else {
                 $this->lake->authorizeProcessing($actor, $input);
             }

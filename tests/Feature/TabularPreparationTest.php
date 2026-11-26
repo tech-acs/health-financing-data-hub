@@ -1053,7 +1053,8 @@ test('a stopped scan retains incomplete diagnostics without creating a candidate
         ->and($result->statistics['included'])->toBeGreaterThan(0)
         ->and(collect($result->findings)->pluck('code')->all())->toContain('required');
     if ($stop === 'TIMED_OUT') {
-        expect(collect($result->findings)->pluck('code')->all())->toContain('deadline');
+        expect(collect($result->findings)->pluck('code')->all())->toContain('deadline')
+            ->and($result->statistics['issue_counts']['deadline'])->toBe(1);
     }
 })->with(['CANCELLED', 'TIMED_OUT']);
 
@@ -1131,12 +1132,15 @@ test('a source-authorized manager can inspect a run without transformation autho
     $manager = User::factory()->create();
     $manager->assignRole('administrator');
     $grant->authorizedUsers()->attach($manager);
+    $queued = $service->execute($actor, $input->id, $revision);
     $grant->update(['operations' => ['access', 'reuse']]);
 
     expect($service->view($manager, $run)->output[0]['data']['identifier'])->toBe('0007')
         ->and($service->view($actor, $run)->output[0]['data']['identifier'])->toBe('0007')
-        ->and(fn () => $service->cancel($manager, $run))->toThrow(AuthorizationException::class)
+        ->and(fn () => $service->cancel($manager, $queued))->toThrow(AuthorizationException::class)
         ->and(fn () => $service->execute($manager, $input->id, $revision))->toThrow(AuthorizationException::class);
+    $service->cancel($actor, $queued);
+    expect($queued->fresh()->status)->toBe('CANCELLED');
 
     $grant->update(['concepts' => ['another-concept']]);
     expect(fn () => $service->view($manager, $run))->toThrow(AuthorizationException::class);

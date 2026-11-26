@@ -203,6 +203,12 @@ class TabularPreparationService
                 if ($terminal !== null) {
                     $existingFindings = $terminal->getAttribute('findings');
                     $existingFindings = is_array($existingFindings) ? $existingFindings : [];
+                    foreach ($existingFindings as $finding) {
+                        if (isset($finding['code'])) {
+                            $code = $finding['code'];
+                            $statistics['issue_counts'][$code] = ($statistics['issue_counts'][$code] ?? 0) + 1;
+                        }
+                    }
                     $statistics['findings_truncated'] = $statistics['findings_truncated'] || count($existingFindings) + count($result['findings']) > 1000;
                     BuiltInPipelineRun::query()->whereKey($runId)->where('status', $terminal->status)->update([
                         'findings' => json_encode(array_slice([...$existingFindings, ...$result['findings']], 0, 1000), JSON_THROW_ON_ERROR),
@@ -259,8 +265,10 @@ class TabularPreparationService
     {
         $run = $this->view($actor, $run);
         Gate::forUser($actor)->authorize('execute:tabular-preparation');
-        $this->authorizeInput($actor, $run->input);
-        $this->authorizeRunReference($actor, $run);
+        if ($run->executed_by_user_id !== $actor->id) {
+            $this->authorizeInput($actor, $run->input);
+            $this->authorizeRunReference($actor, $run);
+        }
         BuiltInPipelineRun::query()->whereKey($run->id)->whereIn('status', ['QUEUED', 'RUNNING'])->update([
             'status' => 'CANCELLED', 'completed_at' => now(), 'output' => '[]',
         ]);

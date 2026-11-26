@@ -4,6 +4,7 @@ use App\Jobs\PrepareTabularDataset;
 use App\Models\BuiltInPipelineRun;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\BuiltInPipelineService;
@@ -13,6 +14,8 @@ use App\Services\SourceAuthorizationGrantService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +24,80 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function (): void {
     config(['tabular' => require base_path('config/tabular.php')]);
+});
+
+test('concurrent managers allocate distinct immutable revisions on sqlite', function () {
+    if (! function_exists('pcntl_fork')) {
+        $this->markTestSkipped('This concurrency test requires pcntl.');
+    }
+
+    $path = tempnam(is_dir('/tmp/opencode') ? '/tmp/opencode' : sys_get_temp_dir(), 'tabular-concurrency-');
+    $originalConnection = DB::getDefaultConnection();
+    $children = [];
+
+    try {
+        config(['database.connections.tabular_concurrency' => [
+            ...config('database.connections.sqlite'), 'database' => $path,
+        ]]);
+        DB::setDefaultConnection('tabular_concurrency');
+        Artisan::call('migrate', ['--database' => 'tabular_concurrency', '--force' => true]);
+        Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\TestSeeder', '--force' => true]);
+        [$actor, $input, $revision] = tabularScenario();
+        $settings = $revision->configuration;
+        DB::disconnect('tabular_concurrency');
+
+        for ($index = 0; $index < 2; $index++) {
+            $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+            $pid = pcntl_fork();
+            if ($pid === 0) {
+                fclose($sockets[0]);
+                fread($sockets[1], 1);
+                try {
+                    DB::disconnect('tabular_concurrency');
+                    $created = app(TabularPreparationService::class)->saveDraft($actor, $input->id, $settings);
+                    $available = app(TabularPreparationService::class)->makeAvailable($actor, $created);
+                    fwrite($sockets[1], json_encode(['id' => $available->id, 'status' => $available->status], JSON_THROW_ON_ERROR));
+                } catch (Throwable $exception) {
+                    fwrite($sockets[1], json_encode(['error' => $exception->getMessage()], JSON_THROW_ON_ERROR));
+                }
+                fclose($sockets[1]);
+                exit(0);
+            }
+            fclose($sockets[1]);
+            $children[] = ['pid' => $pid, 'socket' => $sockets[0]];
+        }
+
+        foreach ($children as $child) {
+            fwrite($child['socket'], '1');
+        }
+        $results = [];
+        foreach ($children as $child) {
+            $results[] = json_decode(stream_get_contents($child['socket']), true, flags: JSON_THROW_ON_ERROR);
+            fclose($child['socket']);
+            pcntl_waitpid($child['pid'], $status);
+            expect(pcntl_wexitstatus($status))->toBe(0);
+        }
+
+        foreach ($results as $result) {
+            if (isset($result['error'])) {
+                throw new RuntimeException($result['error']);
+            }
+        }
+        expect(array_column($results, 'status'))->toBe(['AVAILABLE', 'AVAILABLE'])
+            ->and(array_unique(array_column($results, 'id')))->toHaveCount(2);
+        foreach ($results as $result) {
+            $saved = app(TabularPreparationService::class)->revision($actor, TabularPreparationRevision::findOrFail($result['id']));
+            expect($saved->content_hash)->toBe(hash('sha256', json_encode($saved->configuration, JSON_THROW_ON_ERROR)))
+                ->and($saved->configuration['fields'])->toBe($revision->configuration['fields'])
+                ->and(fn () => $saved->update(['name' => 'Changed']))->toThrow(LogicException::class);
+        }
+    } finally {
+        DB::disconnect('tabular_concurrency');
+        DB::setDefaultConnection($originalConnection);
+        if (is_string($path)) {
+            unlink($path);
+        }
+    }
 });
 
 test('a manager cannot use or overwrite a draft based on another users private input', function () {

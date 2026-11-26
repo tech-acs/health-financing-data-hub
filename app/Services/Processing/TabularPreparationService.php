@@ -759,7 +759,7 @@ class TabularPreparationService
             $draft->update($attributes);
 
             return $draft->refresh();
-        });
+        }, attempts: 5);
     }
 
     public function makeAvailable(User $actor, TabularPreparationRevision $revision): TabularPreparationRevision
@@ -775,7 +775,7 @@ class TabularPreparationService
             }
 
             return $revision->refresh();
-        });
+        }, attempts: 5);
     }
 
     private function authorizeManager(User $actor): void

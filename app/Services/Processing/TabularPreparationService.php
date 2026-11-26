@@ -55,7 +55,7 @@ class TabularPreparationService
     }
 
     /** @return Collection<int, WarehouseDatasetVersion> */
-    public function referenceVersions(User $actor, TabularPreparationRevision $revision): Collection
+    public function referenceVersions(User $actor, TabularPreparationRevision $revision, bool $disclosureOnly = false): Collection
     {
         $references = collect();
         $visited = [];
@@ -63,7 +63,7 @@ class TabularPreparationService
             abort_unless($revision->country_code === $actor->country_code && $revision->status !== 'PURGED' && ! isset($visited[$revision->id]), 403);
             $visited[$revision->id] = true;
             $input = WarehouseDatasetVersion::findOrFail($revision->reference_version_id);
-            $this->authorizeInput($actor, $input);
+            $this->authorizeInput($actor, $input, $disclosureOnly);
             $references->put($input->id, $input);
             $parent = $revision->configuration['copied_from_revision_id'] ?? null;
             if ($parent === null) {
@@ -188,12 +188,26 @@ class TabularPreparationService
             if (! $successful) {
                 $statistics['diagnostic_sample'] = array_slice($result['rows'], 0, 100);
             }
-            BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
+            $updated = BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
                 'status' => $successful ? 'SUCCEEDED' : 'FAILED', 'completed_at' => now(),
                 'output' => json_encode($successful ? $result['rows'] : [], JSON_THROW_ON_ERROR),
                 'findings' => json_encode($result['findings'], JSON_THROW_ON_ERROR),
                 'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
             ]);
+            if ($updated === 0) {
+                $this->expire();
+                $statistics['scan_complete'] = false;
+                $statistics['diagnostic_sample'] = array_slice($result['rows'], 0, 100);
+                $terminal = BuiltInPipelineRun::query()->whereKey($runId)->whereIn('status', ['CANCELLED', 'TIMED_OUT'])->first();
+                if ($terminal !== null) {
+                    $existingFindings = $terminal->getAttribute('findings');
+                    $existingFindings = is_array($existingFindings) ? $existingFindings : [];
+                    BuiltInPipelineRun::query()->whereKey($runId)->where('status', $terminal->status)->update([
+                        'findings' => json_encode(array_slice([...$existingFindings, ...$result['findings']], 0, 1000), JSON_THROW_ON_ERROR),
+                        'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
+                    ]);
+                }
+            }
         } catch (\RuntimeException|ValidationException $exception) {
             $this->fail($runId, $exception->getMessage());
         } catch (\Throwable $exception) {
@@ -232,8 +246,9 @@ class TabularPreparationService
         $run = $run->fresh();
         abort_unless($run->pipeline === 'tabular' && $actor->country_code === $run->country_code
             && ($run->executed_by_user_id === $actor->id || Gate::forUser($actor)->allows('manage:ingestion-pipelines')), 403);
-        $this->authorizeInput($actor, $run->input);
-        $this->authorizeRunReference($actor, $run);
+        $disclosureOnly = $run->executed_by_user_id !== $actor->id;
+        $this->authorizeInput($actor, $run->input, $disclosureOnly);
+        $this->authorizeRunReference($actor, $run, $disclosureOnly);
         $this->expire();
 
         return $run->refresh();
@@ -289,9 +304,9 @@ class TabularPreparationService
         }
     }
 
-    private function authorizeRunReference(User $actor, BuiltInPipelineRun $run): void
+    private function authorizeRunReference(User $actor, BuiltInPipelineRun $run, bool $disclosureOnly = false): void
     {
-        $this->referenceVersions($actor, TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id));
+        $this->referenceVersions($actor, TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id), $disclosureOnly);
     }
 
     /** @return array<string, mixed> */
@@ -796,13 +811,17 @@ class TabularPreparationService
         Gate::forUser($actor)->authorize('manage:ingestion-pipelines');
     }
 
-    private function authorizeInput(User $actor, WarehouseDatasetVersion $input): void
+    private function authorizeInput(User $actor, WarehouseDatasetVersion $input, bool $disclosureOnly = false): void
     {
         abort_unless($actor->country_code === config('health_financing.instance.country_code') && $input->country_code === $actor->country_code, 403);
         if ($input->source_authorization_grant_id === null) {
             $this->lake->view($actor, $input);
         } else {
-            $this->lake->authorizeProcessing($actor, $input);
+            if ($disclosureOnly) {
+                abort_unless($input->grant?->authorizedUsers()->whereKey($actor->id)->exists(), 403);
+            } else {
+                $this->lake->authorizeProcessing($actor, $input);
+            }
             $this->lake->authorizeResultDisclosure($actor, $input);
         }
         if ($input->format !== 'CSV') {

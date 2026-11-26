@@ -1024,6 +1024,39 @@ test('cancelled expired and interrupted jobs cannot create late output', functio
         ->and($run->fresh()->output)->toBe([]);
 })->with(['cancel', 'timeout', 'interruption']);
 
+test('a stopped scan retains incomplete diagnostics without creating a candidate', function (string $stop) {
+    [$actor, $input, $revision, $service] = tabularScenario("id,name\n,Invalid\n".str_repeat("0007,Clinic\n", 30));
+    $run = $service->execute($actor, $input->id, $revision);
+    $checks = 0;
+    $cancelled = false;
+    DB::listen(function ($query) use (&$checks, &$cancelled, $service, $actor, $run, $stop): void {
+        if ($cancelled || ! str_contains(strtolower($query->sql), 'select * from "built_in_pipeline_runs"')) {
+            return;
+        }
+        if (++$checks === 16) {
+            $cancelled = true;
+            if ($stop === 'CANCELLED') {
+                $service->cancel($actor, $run);
+            } else {
+                DB::table('built_in_pipeline_runs')->where('id', $run->id)->update(['deadline_at' => now()->subSecond()]);
+                $service->expire();
+            }
+        }
+    });
+
+    $service->process($run->id);
+    $result = $service->view($actor, $run);
+    expect($cancelled)->toBeTrue()
+        ->and($result->status)->toBe($stop)
+        ->and($result->output)->toBe([])
+        ->and($result->statistics['scan_complete'])->toBeFalse()
+        ->and($result->statistics['included'])->toBeGreaterThan(0)
+        ->and(collect($result->findings)->pluck('code')->all())->toContain('required');
+    if ($stop === 'TIMED_OUT') {
+        expect(collect($result->findings)->pluck('code')->all())->toContain('deadline');
+    }
+})->with(['CANCELLED', 'TIMED_OUT']);
+
 test('duplicate delivery does not cancel a worker that already claimed its run', function () {
     [$actor, $input, $revision, $service] = tabularScenario();
     $run = $service->execute($actor, $input->id, $revision);
@@ -1089,6 +1122,22 @@ test('queued work rechecks current operation authority and preserves no output o
     $service->process($run->id);
     expect($run->fresh()->status)->toBe('FAILED')->and($run->fresh()->output)->toBe([]);
     expect(fn () => $service->view($actor, $run))->toThrow(AuthorizationException::class);
+});
+
+test('a source-authorized manager can inspect a run without transformation authority', function () {
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+    $grant->authorizedUsers()->attach($manager);
+    $grant->update(['operations' => ['access', 'reuse']]);
+
+    expect($service->view($manager, $run)->output[0]['data']['identifier'])->toBe('0007')
+        ->and(fn () => $service->execute($manager, $input->id, $revision))->toThrow(AuthorizationException::class);
+
+    $grant->authorizedUsers()->detach($manager);
+    expect(fn () => $service->view($manager, $run))->toThrow(HttpException::class);
 });
 
 test('preparation reads the pinned originals disk even if the default disk changes', function () {

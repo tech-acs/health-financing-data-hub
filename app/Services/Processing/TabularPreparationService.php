@@ -737,6 +737,7 @@ class TabularPreparationService
 
         return DB::transaction(function () use ($actor, $input, $settings, $draft): TabularPreparationRevision {
             if ($draft !== null) {
+                $this->reserveSqliteRevisionWrite($actor, $draft->id);
                 $draft = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($draft->id);
                 abort_unless($draft->country_code === $actor->country_code && $draft->warehouse_dataset_series_id === $input->edition->warehouse_dataset_series_id, 403);
                 $this->referenceVersions($actor, $draft);
@@ -767,6 +768,7 @@ class TabularPreparationService
         $this->authorizeManager($actor);
 
         return DB::transaction(function () use ($actor, $revision): TabularPreparationRevision {
+            $this->reserveSqliteRevisionWrite($actor, $revision->id);
             $revision = TabularPreparationRevision::query()->lockForUpdate()->findOrFail($revision->id);
             abort_unless($revision->country_code === $actor->country_code, 403);
             $this->referenceVersions($actor, $revision);
@@ -776,6 +778,15 @@ class TabularPreparationService
 
             return $revision->refresh();
         }, attempts: 5);
+    }
+
+    private function reserveSqliteRevisionWrite(User $actor, int $revisionId): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            DB::table((new TabularPreparationRevision)->getTable())
+                ->where('country_code', $actor->country_code)->where('id', $revisionId)
+                ->update(['id' => DB::raw('id')]);
+        }
     }
 
     private function authorizeManager(User $actor): void

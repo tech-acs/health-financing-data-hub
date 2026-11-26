@@ -91,6 +91,60 @@ test('concurrent managers allocate distinct immutable revisions on sqlite', func
                 ->and($saved->configuration['fields'])->toBe($revision->configuration['fields'])
                 ->and(fn () => $saved->update(['name' => 'Changed']))->toThrow(LogicException::class);
         }
+        $draft = app(TabularPreparationService::class)->saveDraft($actor, $input->id, $settings);
+        DB::disconnect('tabular_concurrency');
+        $children = [];
+        foreach (['edit', 'publish'] as $action) {
+            $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+            $pid = pcntl_fork();
+            if ($pid === 0) {
+                fclose($sockets[0]);
+                fread($sockets[1], 1);
+                fwrite($sockets[1], 'r');
+                try {
+                    DB::disconnect('tabular_concurrency');
+                    $service = app(TabularPreparationService::class);
+                    if ($action === 'edit') {
+                        $service->saveDraft($actor, $input->id, [...$settings, 'name' => 'Edited safely'], $draft);
+                    } else {
+                        $service->makeAvailable($actor, $draft);
+                    }
+                    fwrite($sockets[1], 'success');
+                } catch (ValidationException $exception) {
+                    fwrite($sockets[1], 'rejected');
+                } catch (Throwable $exception) {
+                    fwrite($sockets[1], 'error: '.$exception->getMessage());
+                }
+                fclose($sockets[1]);
+                exit(0);
+            }
+            fclose($sockets[1]);
+            $children[$action] = ['pid' => $pid, 'socket' => $sockets[0]];
+        }
+        $blockingConnection = new PDO('sqlite:'.$path);
+        $blockingConnection->exec('BEGIN IMMEDIATE');
+        foreach ($children as $child) {
+            fwrite($child['socket'], '1');
+        }
+        foreach ($children as $child) {
+            expect(fread($child['socket'], 1))->toBe('r');
+        }
+        usleep(100000);
+        $blockingConnection->exec('COMMIT');
+        $blockingConnection = null;
+        $outcomes = [];
+        foreach ($children as $action => $child) {
+            $outcomes[$action] = stream_get_contents($child['socket']);
+            fclose($child['socket']);
+            pcntl_waitpid($child['pid'], $status);
+            expect(pcntl_wexitstatus($status))->toBe(0);
+        }
+        $published = $draft->fresh();
+        expect($outcomes['publish'])->toBe('success')
+            ->and($outcomes['edit'])->toBeIn(['success', 'rejected'])
+            ->and($published->status)->toBe('AVAILABLE')
+            ->and($published->name)->toBe($outcomes['edit'] === 'success' ? 'Edited safely' : $draft->name)
+            ->and($published->content_hash)->toBe(hash('sha256', json_encode($published->configuration, JSON_THROW_ON_ERROR)));
     } finally {
         DB::disconnect('tabular_concurrency');
         DB::setDefaultConnection($originalConnection);

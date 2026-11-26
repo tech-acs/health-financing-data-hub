@@ -103,6 +103,13 @@ test('concurrent managers allocate distinct immutable revisions on sqlite', func
                 fwrite($sockets[1], 'r');
                 try {
                     DB::disconnect('tabular_concurrency');
+                    $notified = false;
+                    DB::connection('tabular_concurrency')->beforeExecuting(function (string $query) use (&$notified, $sockets): void {
+                        if (! $notified && str_starts_with(strtolower($query), 'update "tabular_preparation_revisions"')) {
+                            $notified = true;
+                            fwrite($sockets[1], 'a');
+                        }
+                    });
                     $service = app(TabularPreparationService::class);
                     if ($action === 'edit') {
                         $service->saveDraft($actor, $input->id, [...$settings, 'name' => 'Edited safely'], $draft);
@@ -129,7 +136,14 @@ test('concurrent managers allocate distinct immutable revisions on sqlite', func
         foreach ($children as $child) {
             expect(fread($child['socket'], 1))->toBe('r');
         }
-        usleep(100000);
+        foreach ($children as $child) {
+            stream_set_timeout($child['socket'], 5);
+            expect(fread($child['socket'], 1))->toBe('a');
+        }
+        $read = array_column($children, 'socket');
+        $write = null;
+        $except = null;
+        expect(stream_select($read, $write, $except, 0, 200000))->toBe(0);
         $blockingConnection->exec('COMMIT');
         $blockingConnection = null;
         $outcomes = [];

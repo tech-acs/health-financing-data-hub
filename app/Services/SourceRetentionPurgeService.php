@@ -228,6 +228,12 @@ class SourceRetentionPurgeService
         return $references;
     }
 
+    /** @param array<int, int> $versions @return list<int> */
+    public function affectedRevisionIds(string $country, array $versions): array
+    {
+        return array_keys(array_filter($this->revisionReferences($country), fn (array $ids): bool => array_intersect($ids, $versions) !== []));
+    }
+
     private function removeFile(string $disk, ?string $path): void
     {
         if ($path !== null && $path !== '' && Storage::disk($disk)->exists($path) && ! Storage::disk($disk)->delete($path)) {

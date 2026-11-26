@@ -103,15 +103,13 @@ class TabularPreparationService
 
         return BuiltInPipelineRun::query()->where('pipeline', 'tabular')->where('country_code', $actor->country_code)
             ->when(! Gate::forUser($actor)->allows('manage:ingestion-pipelines'), fn ($query) => $query->where('executed_by_user_id', $actor->id))
-            ->latest('id')->limit(50)->get()->filter(function (BuiltInPipelineRun $run) use ($actor): bool {
+            ->latest('id')->limit(50)->get()->map(function (BuiltInPipelineRun $run) use ($actor): ?BuiltInPipelineRun {
                 try {
-                    $this->view($actor, $run);
-
-                    return true;
+                    return $this->view($actor, $run);
                 } catch (AuthorizationException|HttpException|ValidationException) {
-                    return false;
+                    return null;
                 }
-            })->values();
+            })->filter()->values();
     }
 
     public function execute(User $actor, int $versionId, TabularPreparationRevision $revision): BuiltInPipelineRun
@@ -261,13 +259,50 @@ class TabularPreparationService
     public function view(User $actor, BuiltInPipelineRun $run): BuiltInPipelineRun
     {
         $run = $run->fresh();
-        abort_unless($run->pipeline === 'tabular' && $actor->country_code === $run->country_code
+        abort_unless($actor->country_code === config('health_financing.instance.country_code')
+            && $run->pipeline === 'tabular' && $actor->country_code === $run->country_code
             && ($run->executed_by_user_id === $actor->id || Gate::forUser($actor)->allows('manage:ingestion-pipelines')), 403);
-        $this->authorizeInput($actor, $run->input, disclosureOnly: true);
-        $this->authorizeRunReference($actor, $run, disclosureOnly: true);
         $this->expire();
 
-        return $run->refresh();
+        try {
+            $this->authorizeInput($actor, $run->input, disclosureOnly: true);
+            $this->authorizeRunReference($actor, $run, disclosureOnly: true);
+
+            return $run->refresh()->setAttribute('audit_redacted', false);
+        } catch (AuthorizationException|HttpException|ValidationException $exception) {
+            if ($run->executed_by_user_id === $actor->id || ! Gate::forUser($actor)->allows('manage:ingestion-pipelines')) {
+                throw $exception;
+            }
+            $this->authorizePrivateRunMetadata($actor, $run);
+            $safe = new BuiltInPipelineRun;
+            $safe->setRawAttributes(collect($run->fresh()->getAttributes())->only([
+                'id', 'country_code', 'executed_by_user_id', 'pipeline', 'status', 'created_at', 'updated_at', 'started_at', 'completed_at',
+            ])->all());
+            $safe->exists = true;
+
+            return $safe->setAttribute('audit_redacted', true);
+        }
+    }
+
+    private function authorizePrivateRunMetadata(User $actor, BuiltInPipelineRun $run): void
+    {
+        $input = $run->input;
+        abort_if($input === null || ($input->source_authorization_grant_id === null && $input->collected_by_user_id !== $actor->id), 403);
+        $revision = TabularPreparationRevision::findOrFail($run->tabular_preparation_revision_id);
+        $visited = [];
+        do {
+            abort_unless($revision->country_code === $actor->country_code && $revision->status !== 'PURGED' && ! isset($visited[$revision->id]), 403);
+            $visited[$revision->id] = true;
+            $reference = WarehouseDatasetVersion::findOrFail($revision->reference_version_id);
+            abort_if($reference->country_code !== $actor->country_code
+                || ($reference->source_authorization_grant_id === null && $reference->collected_by_user_id !== $actor->id), 403);
+            $parent = $revision->configuration['copied_from_revision_id'] ?? null;
+            if ($parent === null) {
+                break;
+            }
+            abort_unless(is_int($parent) && $parent < $revision->id, 403);
+            $revision = TabularPreparationRevision::findOrFail($parent);
+        } while (true);
     }
 
     public function cancel(User $actor, BuiltInPipelineRun $run): void
@@ -277,6 +312,7 @@ class TabularPreparationService
             && $run->country_code === $actor->country_code && $run->pipeline === 'tabular', 403);
         if ($run->executed_by_user_id !== $actor->id) {
             $run = $this->view($actor, $run);
+            abort_if($run->getAttribute('audit_redacted'), 403);
             Gate::forUser($actor)->authorize('execute:tabular-preparation');
             $this->authorizeInput($actor, $run->input);
             $this->authorizeRunReference($actor, $run);

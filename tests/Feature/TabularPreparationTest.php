@@ -201,7 +201,36 @@ test('run history and admission do not disclose a private reference to another m
     $run->save();
 
     expect(fn () => $service->view($manager, $run))->toThrow(HttpException::class)
-        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run))->toThrow(HttpException::class);
+        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run))->toThrow(HttpException::class)
+        ->and($service->runs($manager)->pluck('id')->all())->not->toContain($run->id);
+});
+
+test('managers see only safe metadata for governed runs without disclosure rights', function () {
+    [$actor, $input, $revision, $service, $grant] = tabularScenario("id,name\n0007,Secret clinic\n", governed: true);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    $manager = User::factory()->create();
+    $manager->assignRole('administrator');
+
+    $visible = $service->view($manager, $run);
+    expect($visible->getAttribute('audit_redacted'))->toBeTrue()
+        ->and($visible->getAttribute('configuration'))->toBeNull()
+        ->and($visible->getAttribute('output'))->toBeNull()
+        ->and($service->runs($manager)->pluck('id')->all())->toContain($run->id)
+        ->and($service->runs($manager)->first()->getAttribute('output'))->toBeNull();
+
+    $this->actingAs($manager);
+    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
+        ->assertSee('Metadata only')
+        ->assertDontSee('Secret clinic')
+        ->assertDontSee('Request warehouse admission');
+
+    $grant->authorizedUsers()->attach($manager);
+    expect($service->view($manager, $run)->output[0]['data']['label'])->toBe('Secret clinic');
+    $grant->authorizedUsers()->detach($manager);
+    expect($service->view($manager, $run)->getAttribute('audit_redacted'))->toBeTrue();
+    $manager->update(['country_code' => 'KEN']);
+    expect(fn () => $service->view($manager->fresh(), $run))->toThrow(HttpException::class);
 });
 
 test('a copied revision does not disclose an inaccessible private origin', function () {
@@ -250,6 +279,7 @@ test('retention review refuses to purge a reference used by a mixed-source run',
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
     $authorization = app(SourceAuthorizationGrantService::class);
+    expect($authorization->impact($actor, $grant)['built_in_run'])->toContain($run->id);
     $withdrawal = $authorization->withdraw($actor, $grant, [
         'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['retention'],
     ], 'Withdraw the retained source material.');
@@ -1164,10 +1194,10 @@ test('a source-authorized manager can inspect a run without transformation autho
     expect($queued->fresh()->status)->toBe('CANCELLED');
 
     $grant->update(['concepts' => ['another-concept']]);
-    expect(fn () => $service->view($manager, $run))->toThrow(AuthorizationException::class);
+    expect($service->view($manager, $run)->getAttribute('audit_redacted'))->toBeTrue();
     $grant->update(['concepts' => ['budget']]);
     $grant->authorizedUsers()->detach($manager);
-    expect(fn () => $service->view($manager, $run))->toThrow(AuthorizationException::class);
+    expect($service->view($manager, $run)->getAttribute('audit_redacted'))->toBeTrue();
 });
 
 test('preparation reads the pinned originals disk even if the default disk changes', function () {

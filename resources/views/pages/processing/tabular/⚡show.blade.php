@@ -29,6 +29,16 @@ new class extends Component {
     <x-layout.breadcrumbs :items="[['label' => 'Tabular dataset preparation', 'url' => route('processing.tabular.index')], ['label' => 'Run #'.$run->id]]" />
     <x-layout.page-header eyebrow="Data processing" :title="'Preparation run #'.$run->id" :description="'Status: '.$run->status" />
     @if ($errors->any())<x-ui.alert variant="danger" title="Action needs attention"><ul>@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></x-ui.alert>@endif
+    @if ($run->getAttribute('audit_redacted'))
+        <x-ui.alert variant="warning" title="Metadata only">Source disclosure is not authorized. Input details, findings, configuration and output are hidden.</x-ui.alert>
+        <x-ui.panel title="Run metadata">
+            <dl class="space-y-2 text-sm">
+                <div><dt class="font-semibold">Actor</dt><dd>User #{{ $run->executed_by_user_id }}</dd></div>
+                <div><dt class="font-semibold">Started</dt><dd>{{ $run->started_at ?? 'Not started' }}</dd></div>
+                <div><dt class="font-semibold">Completed</dt><dd>{{ $run->completed_at ?? 'Not completed' }}</dd></div>
+            </dl>
+        </x-ui.panel>
+    @else
     @if (in_array($run->status, ['QUEUED', 'RUNNING'], true))
         <div wire:poll.3s role="status"><x-ui.alert variant="info" :title="$run->status">Background execution is pending or in progress. This page refreshes automatically.</x-ui.alert></div>
         @can('execute:tabular-preparation')<x-ui.button variant="danger" wire:click="cancel" wire:loading.attr="disabled">Cancel run</x-ui.button>@endcan
@@ -68,5 +78,6 @@ new class extends Component {
             <span>Page {{ $page }} of {{ (int) ceil(count($run->output) / 100) }}</span>
             <x-ui.button variant="secondary" wire:click="changePage({{ $page + 1 }})" :disabled="$page >= ceil(count($run->output) / 100)">Next</x-ui.button>
         </div>
+    @endif
     @endif
 </div>

@@ -62,8 +62,13 @@ class SourceAuthorizationGrantService
                 }
             }
         }
-        $impact['built_in_run'] = BuiltInPipelineRun::query()->where('country_code', $grant->country_code)
-            ->whereIn('warehouse_dataset_version_id', $impact['warehouse'])->pluck('id')->all();
+        $affectedRevisions = $this->retentionPurge->affectedRevisionIds($grant->country_code, $impact['warehouse']);
+        $impact['built_in_run'] = [
+            ...$impact['built_in_run'],
+            ...BuiltInPipelineRun::query()->where('country_code', $grant->country_code)
+                ->where(fn ($query) => $query->whereIn('warehouse_dataset_version_id', $impact['warehouse'])
+                    ->orWhereIn('tabular_preparation_revision_id', $affectedRevisions))->pluck('id')->all(),
+        ];
         foreach (ExchangeDataset::query()->select(['id', 'country_code', 'processing_run_id', 'metadata'])->where('country_code', $grant->country_code)->lazyById(200) as $dataset) {
             if (collect($dataset->metadata['access_conditions'] ?? [])->contains(fn ($condition): bool => is_array($condition)
                 && ($condition['grant_id'] ?? null) === $grant->id

@@ -7,7 +7,7 @@ test('the sidebar presents the reorganized navigation for administrators', funct
         ->get(route('dashboard'))
         ->assertSuccessful()
         ->assertSeeInOrder([
-            'Data lake', 'Collected datasets', 'Data processing', 'Workflows & runs',
+            'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines',
             'Data warehouse', 'Catalogue', 'Applications', 'NHA', 'HSA', 'Unavailable',
             'System', 'Access control', 'Users', 'Roles', 'Authorization & audit',
             'Reference catalogues', 'Domain concepts', 'Geographies', 'Sources',
@@ -30,10 +30,10 @@ test('sidebar navigation respects existing permissions', function () {
 
 test('direct navigation marks the current workspace as active', function () {
     $response = $this->actingAs(User::factory()->administrator()->create())
-        ->get(route('processing.workflows.index'))
+        ->get(route('processing.pipelines.index'))
         ->assertSuccessful();
 
-    expect($response->getContent())->toMatch('~href="'.preg_quote(route('processing.workflows.index', [], false), '~').'"[^>]*data-sidebar-direct-link[^>]*aria-current="page"~');
+    expect($response->getContent())->toMatch('~href="'.preg_quote(route('processing.pipelines.index', [], false), '~').'"[^>]*data-sidebar-direct-link[^>]*aria-current="page"~');
 });
 
 test('data foundation pages use the canonical layer names', function () {

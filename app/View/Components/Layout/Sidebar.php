@@ -43,8 +43,7 @@ class Sidebar extends Component
             [
                 'label' => 'Data processing',
                 'items' => [
-                    $this->child('Built-in pipelines', 'processing.pipelines.index', activeRoutes: ['processing.pipelines.index', 'processing.pipelines.runs.show', 'processing.tabular.index', 'processing.tabular.create', 'processing.tabular.edit', 'processing.tabular.start', 'processing.tabular.show']) + ['icon' => 'sources'],
-                    $this->child('Workflows & runs', 'processing.workflows.index', activeRoutes: ['processing.workflows.index', 'processing.runs.show']) + ['icon' => 'sources'],
+                    $this->child('Built-in pipelines', 'processing.pipelines.index', activeRoutes: ['processing.pipelines.index', 'processing.tabular.index', 'processing.tabular.start', 'processing.tabular.show', 'processing.geography.index', 'processing.geography.start', 'processing.geography.show', 'processing.hapt.index', 'processing.hapt.start', 'processing.hapt.show']) + ['icon' => 'sources'],
                 ],
             ],
             [

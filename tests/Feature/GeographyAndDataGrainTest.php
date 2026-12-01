@@ -7,10 +7,12 @@ use App\Models\Geography;
 use App\Models\GeographyImport;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceOwner;
+use App\Models\SourceSubmission;
 use App\Models\User;
 use App\Services\GeographyImportService;
 use App\Services\SourceAuthorizationGrantService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -89,6 +91,174 @@ test('geography import column presets tolerate header formatting and require con
         'zone' => ['code' => '', 'name' => ''],
         'woreda' => ['code' => 'zone-id', 'name' => 'Zone'],
     ]))->toThrow(ValidationException::class);
+});
+
+test('geography edit links select the record and populate its form', function () {
+    $administrator = User::factory()->administrator()->create();
+    $national = Geography::query()->where('level', 'national')->firstOrFail();
+    $region = Geography::factory()->create([
+        'code' => 'et01',
+        'name' => 'Tigray',
+        'level' => 'region',
+        'parent_id' => $national->id,
+    ]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::administration.geographies.index')
+        ->assertSee(route('administration.geographies', ['modal' => 'edit', 'geography' => $region->id]));
+
+    Livewire::withQueryParams(['modal' => 'edit', 'geography' => $region->id])
+        ->actingAs($administrator)
+        ->test('pages::administration.geographies.index')
+        ->assertSet('geographyId', $region->id)
+        ->assertSet('name', 'Tigray')
+        ->assertSet('code', 'et01')
+        ->assertSet('level', 'region')
+        ->assertSet('parentId', (string) $national->id)
+        ->assertSet('isActive', true);
+});
+
+test('an administrator can delete all subnational geographies without removing the national geography or import history', function () {
+    $administrator = User::factory()->administrator()->create();
+    $national = Geography::query()->where('level', 'national')->firstOrFail();
+    $region = Geography::factory()->create(['code' => 'et01', 'level' => 'region', 'parent_id' => $national->id]);
+    $zone = Geography::factory()->create(['code' => 'et0101', 'level' => 'zone', 'parent_id' => $region->id]);
+    Geography::factory()->create(['code' => 'et010101', 'level' => 'woreda', 'parent_id' => $zone->id]);
+    $import = GeographyImport::factory()->create(['status' => GeographyImportStatus::Failed]);
+
+    Livewire::withQueryParams(['modal' => 'delete-all'])
+        ->actingAs($administrator)
+        ->test('pages::administration.geographies.index')
+        ->assertSee('Delete all subnational geographies')
+        ->call('deleteAllSubnationalGeographies')
+        ->assertHasErrors('deleteConfirmation');
+
+    Livewire::withQueryParams(['modal' => 'delete-all'])
+        ->actingAs($administrator)
+        ->test('pages::administration.geographies.index')
+        ->set('deleteConfirmation', 'DELETE')
+        ->call('deleteAllSubnationalGeographies')
+        ->assertHasNoErrors()
+        ->assertRedirect('/administration/geographies?deleted=1');
+
+    expect(Geography::query()->count())->toBe(1)
+        ->and($national->fresh())->not->toBeNull()
+        ->and(GeographyImport::query()->whereKey($import->id)->exists())->toBeTrue();
+});
+
+test('bulk geography deletion refuses pending imports and referenced geographies', function () {
+    $administrator = User::factory()->administrator()->create();
+    $national = Geography::query()->where('level', 'national')->firstOrFail();
+    $region = Geography::factory()->create(['code' => 'et01', 'level' => 'region', 'parent_id' => $national->id]);
+    $import = GeographyImport::factory()->create(['status' => GeographyImportStatus::Processing]);
+
+    Livewire::actingAs($administrator)->test('pages::administration.geographies.index')
+        ->set('deleteConfirmation', 'DELETE')
+        ->call('deleteAllSubnationalGeographies')
+        ->assertHasErrors('deleteConfirmation');
+
+    $import->update(['status' => GeographyImportStatus::Failed]);
+    SourceSubmission::factory()->create(['geography' => 'et01']);
+
+    Livewire::actingAs($administrator)->test('pages::administration.geographies.index')
+        ->set('deleteConfirmation', 'DELETE')
+        ->call('deleteAllSubnationalGeographies')
+        ->assertHasErrors('deleteConfirmation');
+
+    expect($region->fresh())->not->toBeNull();
+});
+
+test('bulk geography deletion is limited to the current country and authorized administrators', function () {
+    $administrator = User::factory()->administrator()->create();
+    $national = Geography::query()->where('level', 'national')->firstOrFail();
+    $region = Geography::factory()->create(['code' => 'et01', 'level' => 'region', 'parent_id' => $national->id]);
+    $otherCountry = Geography::query()->withoutInstanceScope()->create([
+        'country_code' => 'KEN',
+        'code' => 'ke01',
+        'name' => 'Other country region',
+        'level' => 'region',
+        'parent_id' => null,
+        'is_active' => true,
+    ]);
+
+    expect(User::factory()->create()->can('deleteAny', Geography::class))->toBeFalse();
+
+    Livewire::actingAs($administrator)->test('pages::administration.geographies.index')
+        ->set('deleteConfirmation', 'DELETE')
+        ->call('deleteAllSubnationalGeographies')
+        ->assertHasNoErrors();
+
+    expect($region->fresh())->toBeNull()
+        ->and($national->fresh())->not->toBeNull()
+        ->and(Geography::query()->withoutInstanceScope()->find($otherCountry->id))->not->toBeNull();
+});
+
+test('sqlite geography imports wait for concurrent writers', function () {
+    expect(config('database.connections.sqlite.busy_timeout'))->toBeGreaterThan(0);
+});
+
+test('geography import acquires a sqlite write lock before reading geography parents', function () {
+    Storage::fake('local');
+    $path = 'geography-imports/write-first.csv';
+    Storage::disk('local')->put($path, "Region Code,Region Name\nET01,Tigray\n");
+    $import = GeographyImport::factory()->create([
+        'file_path' => $path,
+        'column_mapping' => ['region' => ['code' => 'Region Code', 'name' => 'Region Name']],
+    ]);
+    $queries = [];
+    DB::listen(function ($query) use (&$queries): void {
+        $queries[] = strtolower($query->sql);
+    });
+
+    (new ImportGeographies($import->id))->handle(app(GeographyImportService::class));
+
+    $firstWrite = array_find_key($queries, fn (string $sql): bool => str_starts_with($sql, 'update "geography_imports" set "rows_processed"'));
+    $firstInsert = array_find_key($queries, fn (string $sql): bool => str_starts_with($sql, 'insert into "geographies"'));
+
+    expect($import->refresh()->status)->toBe(GeographyImportStatus::Completed)
+        ->and($firstWrite)->not->toBeNull()
+        ->and($firstInsert)->not->toBeNull()
+        ->and($firstWrite)->toBeLessThan($firstInsert);
+});
+
+test('reimporting after a partial geography import reuses existing codes', function () {
+    Storage::fake('local');
+    $mapping = [
+        'region' => ['code' => 'Region Code', 'name' => 'Region Name'],
+        'zone' => ['code' => 'Zone Code', 'name' => 'Zone Name'],
+    ];
+    $firstPath = 'geography-imports/partial.csv';
+    Storage::disk('local')->put($firstPath, "Region Code,Region Name,Zone Code,Zone Name\nET01,Tigray,ET0101,North Western\n");
+    $firstImport = GeographyImport::factory()->create(['file_path' => $firstPath, 'column_mapping' => $mapping]);
+    (new ImportGeographies($firstImport->id))->handle(app(GeographyImportService::class));
+
+    $secondPath = 'geography-imports/complete.csv';
+    Storage::disk('local')->put($secondPath, "Region Code,Region Name,Zone Code,Zone Name\nET01,Tigray,ET0101,North Western\nET01,Tigray,ET0102,Central\n");
+    $secondImport = GeographyImport::factory()->create(['file_path' => $secondPath, 'column_mapping' => $mapping]);
+    (new ImportGeographies($secondImport->id))->handle(app(GeographyImportService::class));
+
+    expect($secondImport->refresh()->status)->toBe(GeographyImportStatus::Completed)
+        ->and($secondImport->rows_imported)->toBe(2)
+        ->and($secondImport->geographies_unchanged)->toBe(2)
+        ->and($secondImport->geographies_inserted)->toBe(1)
+        ->and(Geography::query()->where('code', 'et01')->count())->toBe(1)
+        ->and(Geography::query()->where('code', 'et0102')->count())->toBe(1);
+});
+
+test('failed geography imports show partial progress and recovery guidance', function () {
+    $administrator = User::factory()->administrator()->create();
+    GeographyImport::factory()->create([
+        'submitted_by_user_id' => $administrator->id,
+        'status' => GeographyImportStatus::Failed,
+        'rows_processed' => 125,
+        'rows_imported' => 124,
+        'failure_reason' => 'The geography spreadsheet could not be imported.',
+    ]);
+
+    Livewire::actingAs($administrator)
+        ->test('pages::administration.geographies.index')
+        ->assertSee('Only 124 rows were imported before the failure.')
+        ->assertSee('Upload the spreadsheet again to complete the remaining rows');
 });
 
 test('geography import reads xlsx headers', function () {

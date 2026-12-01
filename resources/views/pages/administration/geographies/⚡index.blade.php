@@ -3,10 +3,21 @@
 use App\Enums\GeographyImportStatus;
 use App\Enums\GeographyLevel;
 use App\Jobs\ImportGeographies;
+use App\Models\CanonicalShaFact;
+use App\Models\DerivedIndicator;
 use App\Models\Geography;
 use App\Models\GeographyImport;
+use App\Models\ReleasePackageItem;
+use App\Models\ShaAccount;
+use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceAuthorizationWithdrawal;
+use App\Models\SourceDecision;
+use App\Models\SourceRow;
+use App\Models\SourceSubmission;
 use App\Services\GeographyImportService;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\File;
@@ -41,6 +52,8 @@ new class extends Component
     public string $parentId = '';
 
     public bool $isActive = true;
+
+    public string $deleteConfirmation = '';
 
     public mixed $importFile = null;
 
@@ -209,6 +222,50 @@ new class extends Component
         $this->redirectRoute('administration.geographies', ['reactivated' => '1']);
     }
 
+    public function deleteAllSubnationalGeographies(): void
+    {
+        $this->authorize('deleteAny', Geography::class);
+        if ($this->deleteConfirmation !== 'DELETE') {
+            throw ValidationException::withMessages(['deleteConfirmation' => 'Type DELETE to confirm this action.']);
+        }
+
+        try {
+            DB::transaction(function (): void {
+                if (GeographyImport::query()->whereIn('status', [GeographyImportStatus::Queued->value, GeographyImportStatus::Processing->value])->exists()) {
+                    throw ValidationException::withMessages(['deleteConfirmation' => 'Wait for the current geography import to finish before deleting.']);
+                }
+
+                $subnational = fn () => Geography::query()->select('code')->where('level', '!=', GeographyLevel::National->value);
+                foreach ([
+                    SourceSubmission::class, SourceRow::class, CanonicalShaFact::class,
+                    SourceDecision::class, ShaAccount::class, DerivedIndicator::class,
+                    SourceAuthorizationWithdrawal::class, ReleasePackageItem::class,
+                ] as $model) {
+                    if ($model::query()->whereIn('geography', $subnational())->exists()) {
+                        throw ValidationException::withMessages(['deleteConfirmation' => 'Some geographies are referenced by existing data and cannot be deleted.']);
+                    }
+                }
+
+                if (DerivedIndicator::query()->whereIn('geography_id', Geography::query()->select('id')->where('level', '!=', GeographyLevel::National->value))->exists()
+                    || SourceAuthorizationGrant::query()->where('source_wide', false)->whereJsonLength('geographies', '>', 0)->exists()) {
+                    throw ValidationException::withMessages(['deleteConfirmation' => 'Some geographies are referenced by existing data or grants and cannot be deleted.']);
+                }
+
+                foreach ([GeographyLevel::Kebele, GeographyLevel::Woreda, GeographyLevel::Zone, GeographyLevel::Region] as $level) {
+                    Geography::query()->where('level', $level->value)->delete();
+                }
+            });
+        } catch (QueryException $exception) {
+            if (! str_contains(strtolower($exception->getMessage()), 'foreign key')) {
+                throw $exception;
+            }
+
+            throw ValidationException::withMessages(['deleteConfirmation' => 'Some geographies are still referenced and cannot be deleted.']);
+        }
+
+        $this->redirectRoute('administration.geographies', ['deleted' => '1']);
+    }
+
     #[Computed]
     public function geographies(): mixed
     {
@@ -237,6 +294,12 @@ new class extends Component
             ->where('level', GeographyLevel::National->value)
             ->where('is_active', true)
             ->exists();
+    }
+
+    #[Computed]
+    public function subnationalGeographyCount(): int
+    {
+        return Geography::query()->where('level', '!=', GeographyLevel::National->value)->count();
     }
 
     #[Computed]
@@ -297,6 +360,11 @@ new class extends Component
     <x-layout.page-header eyebrow="System" title="Geographies" description="Maintain the places available for source authorization and data ingestion.">
         <x-slot name="actions">
             <div class="flex flex-wrap justify-end gap-2">
+                @can('deleteAny', Geography::class)
+                    @if ($this->subnationalGeographyCount > 0)
+                        <x-ui.button :href="route('administration.geographies', ['modal' => 'delete-all'])" variant="danger">Delete all subnational</x-ui.button>
+                    @endif
+                @endcan
                 @if ($this->nationalGeographyExists)
                     <x-ui.button :href="route('administration.geographies', ['modal' => 'import'])" variant="secondary">
                         <x-ui.icon name="upload" size="4" /> Import geographies
@@ -323,6 +391,9 @@ new class extends Component
     @endif
     @if (request()->query('import_queued'))
         <x-ui.alert variant="success" title="Import queued">The spreadsheet will be processed in the background. Valid rows will be imported and rejected rows will be reported below.</x-ui.alert>
+    @endif
+    @if (request()->query('deleted'))
+        <x-ui.alert variant="success" title="Subnational geographies deleted">The national geography and import history were preserved.</x-ui.alert>
     @endif
 
     <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_16rem]">
@@ -360,7 +431,7 @@ new class extends Component
                                 <td class="px-5 py-4"><x-ui.badge :variant="$geography->is_active ? 'success' : 'neutral'">{{ $geography->is_active ? 'Active' : 'Archived' }}</x-ui.badge></td>
                                 <td class="whitespace-nowrap px-5 py-4 text-right">
                                     <div class="flex items-center justify-end gap-2">
-                                        <x-ui.button size="compact" variant="secondary" type="button" wire:click="$set('modal', 'edit')">Edit</x-ui.button>
+                                        <x-ui.button size="compact" variant="secondary" :href="route('administration.geographies', ['modal' => 'edit', 'geography' => $geography->id])">Edit</x-ui.button>
                                         <x-ui.action-menu label="More actions for {{ $geography->name }}">
                                             @if ($geography->is_active)
                                                 <button type="button" role="menuitem" wire:click="archiveGeography({{ $geography->id }})" wire:confirm="Archive this geography?" class="block w-full rounded px-3 py-2 text-left text-sm text-danger">Archive</button>
@@ -382,6 +453,7 @@ new class extends Component
                         <div class="flex items-start justify-between gap-3"><div><h2 class="text-sm font-semibold text-foreground">{{ $geography->name }}</h2><p class="mt-1 font-mono text-xs text-muted">{{ $geography->code }}</p></div><x-ui.badge :variant="$geography->is_active ? 'success' : 'neutral'">{{ $geography->is_active ? 'Active' : 'Archived' }}</x-ui.badge></div>
                         <p class="text-sm text-muted">{{ str($geography->level->value)->lower()->headline() }} · {{ $geography->parent?->name ?? 'No parent' }}</p>
                         <x-ui.action-menu label="More actions for {{ $geography->name }}">
+                            <a role="menuitem" href="{{ route('administration.geographies', ['modal' => 'edit', 'geography' => $geography->id]) }}" class="block w-full rounded px-3 py-2 text-left text-sm text-foreground">Edit</a>
                             @if ($geography->is_active)
                                 <button type="button" role="menuitem" wire:click="archiveGeography({{ $geography->id }})" class="block w-full rounded px-3 py-2 text-left text-sm text-danger">Archive</button>
                             @else
@@ -435,6 +507,9 @@ new class extends Component
 
                             @if ($import->failure_reason)
                                 <p class="mt-3 text-sm text-danger">{{ $import->failure_reason }}</p>
+                                @if ($import->rows_imported > 0)
+                                    <p class="mt-1 text-sm text-muted">Only {{ $import->rows_imported }} rows were imported before the failure. Upload the spreadsheet again to complete the remaining rows; existing geography codes will be reused.</p>
+                                @endif
                             @endif
                             @if ($import->row_errors)
                                 <details class="mt-3 text-sm"><summary class="cursor-pointer font-semibold text-foreground">Review rejected rows</summary><ul class="mt-2 space-y-2 text-muted">@foreach ($import->row_errors as $error)<li><span class="font-semibold text-foreground">Row {{ $error['row'] }}:</span> {{ implode(' ', $error['messages']) }}</li>@endforeach</ul></details>
@@ -448,6 +523,21 @@ new class extends Component
             @endif
         </x-ui.panel>
     </div>
+
+    @if ($modal === 'delete-all')
+        <x-ui.modal title="Delete all subnational geographies" description="This permanently removes every region, zone, woreda, and kebele in this country." :close-url="route('administration.geographies')">
+            <form wire:submit="deleteAllSubnationalGeographies" class="space-y-4">
+                <x-ui.alert variant="warning" title="This cannot be undone">{{ $this->subnationalGeographyCount }} subnational geographies will be deleted. The national geography and recent import history will remain. Deletion is blocked while an import is running or geographies are in use.</x-ui.alert>
+                <x-ui.validation-summary title="Deletion could not be completed" />
+                <x-ui.input id="geography-delete-confirmation" label="Type DELETE to confirm" wire:model="deleteConfirmation" autocomplete="off" required />
+                @error('deleteConfirmation')<p class="text-sm text-danger" role="alert">{{ $message }}</p>@enderror
+                <div class="flex justify-end gap-2">
+                    <x-ui.button :href="route('administration.geographies')" variant="secondary">Cancel</x-ui.button>
+                    <x-ui.button type="submit" variant="danger" wire:loading.attr="disabled" wire:target="deleteAllSubnationalGeographies">Delete all subnational</x-ui.button>
+                </div>
+            </form>
+        </x-ui.modal>
+    @endif
 
     @if (in_array($modal, ['create', 'edit'], true))
         <x-ui.modal :title="$modal === 'edit' ? 'Edit geography' : 'New geography'" description="Use a stable code and identify the place's level and parent." :close-url="route('administration.geographies')">

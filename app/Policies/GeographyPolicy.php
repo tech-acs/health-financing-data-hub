@@ -17,6 +17,11 @@ class GeographyPolicy
         return $this->canManage($user);
     }
 
+    public function deleteAny(User $user): bool
+    {
+        return $this->canManage($user);
+    }
+
     public function update(User $user, Geography $geography): bool
     {
         return $this->canManage($user) && $geography->country_code === config('health_financing.instance.country_code');

@@ -152,6 +152,13 @@ class GeographyImportService
                     $definitions = $this->rowDefinitions($row, $mapping, $national->code, $seen);
                     $pendingDefinitions = array_diff_key($definitions, $seen);
                     $changes = DB::transaction(function () use ($pendingDefinitions, $import, $counts): array {
+                        /** Acquire SQLite's writer lock before reading geography parents. */
+                        if (DB::connection()->getDriverName() === 'sqlite') {
+                            GeographyImport::query()->withoutInstanceScope()->whereKey($import->id)->update([
+                                'rows_processed' => $counts['rows_processed'],
+                            ]);
+                        }
+
                         $changes = $this->upsertDefinitions($pendingDefinitions, $import->country_code);
                         GeographyImport::query()->withoutInstanceScope()->whereKey($import->id)->update([
                             'rows_processed' => $counts['rows_processed'],
@@ -163,7 +170,7 @@ class GeographyImportService
                         ]);
 
                         return $changes;
-                    });
+                    }, 3);
                     $counts['rows_imported']++;
                     foreach ($changes as $key => $value) {
                         $counts[$key] += $value;

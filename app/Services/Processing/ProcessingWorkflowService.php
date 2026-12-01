@@ -57,6 +57,7 @@ class ProcessingWorkflowService
             'steps.*.group_by' => ['required_if:steps.*.type,aggregate', 'array', 'min:1', 'max:5'],
             'steps.*.group_by.*' => ['required', 'string', 'max:100'],
             'steps.*.value_field' => ['required_if:steps.*.type,aggregate', 'string', 'max:100'],
+            'steps.*.geography_field' => ['sometimes', 'string', 'max:100'],
             'steps.*.target_level' => ['nullable', Rule::enum(GeographyLevel::class)],
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*' => ['required', 'string', 'distinct'],
@@ -71,6 +72,13 @@ class ProcessingWorkflowService
             'exchange.*.fields.*.meaning' => ['required', 'string', 'max:500'],
             'exchange.*.fields.*.unit' => ['nullable', 'string', 'max:100'],
             'exchange.*.fields.*.currency' => ['nullable', 'string', 'max:20'],
+            'exchange.*.handoff' => ['sometimes', 'array:kind,source_id,source_name,data_type,collection_method,guide_status'],
+            'exchange.*.handoff.kind' => ['required_with:exchange.*.handoff', 'in:hapt'],
+            'exchange.*.handoff.source_id' => ['required_with:exchange.*.handoff', 'integer'],
+            'exchange.*.handoff.source_name' => ['required_with:exchange.*.handoff', 'string', 'max:255'],
+            'exchange.*.handoff.data_type' => ['required_with:exchange.*.handoff', 'string', 'max:100'],
+            'exchange.*.handoff.collection_method' => ['required_with:exchange.*.handoff', 'string', 'max:100'],
+            'exchange.*.handoff.guide_status' => ['required_with:exchange.*.handoff', 'in:unverified'],
         ])->validate();
         $available = [];
         foreach ($data['inputs'] as $input) {
@@ -91,6 +99,11 @@ class ProcessingWorkflowService
             }
             if ($step['type'] === 'aggregate' && (count(array_unique($step['group_by'])) !== count($step['group_by']) || in_array($step['value_field'], $step['group_by'], true))) {
                 throw ValidationException::withMessages(['steps' => 'Group fields must be distinct from the value field.']);
+            }
+            if (isset($step['geography_field']) && ($step['type'] !== 'aggregate' || ! isset($step['target_level']) ||
+                ! in_array('geography', $step['group_by'], true) || $step['geography_field'] === $step['value_field'] ||
+                ($step['geography_field'] !== 'geography' && in_array($step['geography_field'], $step['group_by'], true)))) {
+                throw ValidationException::withMessages(['steps' => 'A mapped geography column requires a geographic aggregate and cannot also be a value or group field.']);
             }
             if (! isset($available[$step['input']]) || (in_array($step['type'], ['union', 'join'], true) && ! isset($available[$step['with']])) || isset($available[$step['output']])) {
                 throw ValidationException::withMessages(['steps' => 'Each step needs an available input and a new output name.']);
@@ -559,15 +572,21 @@ class ProcessingWorkflowService
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
-     * @param  array{group_by: array<int, string>, value_field: string, target_level?: string}  $step
+     * @param  array{group_by: array<int, string>, value_field: string, target_level?: string, geography_field?: string}  $step
      * @return array<int, array<string, mixed>>
      */
     private function aggregate(array $rows, array $step): array
     {
         $groups = [];
+        $resolvedGeographies = [];
         foreach ($rows as $index => $row) {
             $data = $row['data'];
-            foreach ([...$step['group_by'], $step['value_field']] as $field) {
+            $geographyField = $step['geography_field'] ?? 'geography';
+            $requiredFields = array_values(array_filter([...$step['group_by'], $step['value_field']], fn (string $field): bool => ! isset($step['target_level']) || $field !== 'geography'));
+            if (isset($step['target_level'])) {
+                $requiredFields[] = $geographyField;
+            }
+            foreach ($requiredFields as $field) {
                 if (! array_key_exists($field, $data) || ! is_scalar($data[$field])) {
                     throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' is missing the configured field '.$field.'.']);
                 }
@@ -577,14 +596,15 @@ class ProcessingWorkflowService
                     throw ValidationException::withMessages(['steps' => 'Geographic rollup requires geography among the group fields.']);
                 }
                 try {
-                    $data['geography'] = $this->geographies->ancestorAtLevel((string) $data['geography'], GeographyLevel::from($step['target_level']))->code;
+                    $sourceCode = (string) $data[$geographyField];
+                    $data['geography'] = $resolvedGeographies[$sourceCode] ??= $this->geographies->ancestorAtLevel($sourceCode, GeographyLevel::from($step['target_level']))->code;
                 } catch (ModelNotFoundException) {
                     throw ValidationException::withMessages(['steps' => 'Row '.($index + 1).' cannot reach the configured geography level. Check the active geography hierarchy.']);
                 }
             }
             $key = json_encode(array_map(fn (string $field): mixed => $data[$field], $step['group_by']), JSON_THROW_ON_ERROR);
             if (! isset($groups[$key])) {
-                $groups[$key] = ['value' => BigDecimal::zero(), 'fields' => array_intersect_key($data, array_flip($step['group_by'])), 'lineage' => []];
+                $groups[$key] = ['value' => BigDecimal::zero(), 'fields' => array_combine($step['group_by'], array_map(fn (string $field): mixed => $data[$field], $step['group_by'])), 'lineage' => []];
             }
             try {
                 $groups[$key]['value'] = $groups[$key]['value']->plus(BigDecimal::of((string) $data[$step['value_field']]));

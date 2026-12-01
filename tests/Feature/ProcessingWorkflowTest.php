@@ -1,11 +1,14 @@
 <?php
 
+use App\Models\ExchangeAdmissionReview;
+use App\Models\ExchangeDataset;
 use App\Models\Geography;
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
 use App\Models\Role;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -247,6 +250,97 @@ test('processing rolls up descendant geographies without changing collected sour
         ->and($run->results['regions'][0]['lineage'])->toHaveCount(2)
         ->and($version->fresh()->preview)->toBe([])
         ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe("geography,amount\n{$one->code},10.25\n{$two->code},2.75");
+});
+
+test('a workflow rolls one lake version to multiple selected geography levels using a mapped source column', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'],
+        'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach([$user->id, $reviewer->id]);
+    $national = Geography::query()->where('code', 'national')->firstOrFail();
+    $region = Geography::factory()->create(['code' => 'et01', 'level' => 'region', 'parent_id' => $national->id]);
+    $zone = Geography::factory()->create(['code' => 'et0101', 'level' => 'zone', 'parent_id' => $region->id]);
+    $one = Geography::factory()->create(['code' => 'et010101', 'level' => 'woreda', 'parent_id' => $zone->id]);
+    $two = Geography::factory()->create(['code' => 'et010102', 'level' => 'woreda', 'parent_id' => $zone->id]);
+    $version = app(WarehouseCollectionService::class)->collect($user,
+        ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'],
+        UploadedFile::fake()->createWithContent('budget.csv', "place_code,year,amount\n{$one->code},2024,10.25\n{$two->code},2024,2.75\n{$one->code},2025,3"));
+    $contracts = [];
+    foreach (['region', 'zone'] as $level) {
+        $contracts['totals_'.$level] = ['dataset_key' => 'budget-'.$level, 'name' => 'Budget by '.$level,
+            'coverage' => '2024', 'requires_review' => true, 'fields' => [
+                ['name' => 'geography', 'type' => 'string', 'meaning' => 'Geography code at '.$level.' level'],
+                ['name' => 'year', 'type' => 'string', 'meaning' => 'Calendar year'],
+                ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount'],
+            ]];
+    }
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('name', 'Invalid roll-up')->set('multiLevelRollup', true)->call('configure')
+        ->assertHasErrors(['rollupLevels']);
+    expect(ProcessingWorkflow::count())->toBe(0);
+
+    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+        ->set('name', 'Geographic budget')->set('defaultVersionId', $version->id)
+        ->set('multiLevelRollup', true)->set('geographyField', 'place_code')
+        ->set('groupBy', 'year')->set('valueField', 'amount')
+        ->set('rollupLevels', ['region', 'zone'])->set('exchangeContract', json_encode($contracts))
+        ->call('configure')
+        ->assertHasNoErrors();
+
+    $workflow = app(ProcessingWorkflowService::class)->workflows($user)->firstOrFail();
+    expect($workflow->outputs)->toBe(['totals_region', 'totals_zone']);
+    $run = app(ProcessingWorkflowService::class)->execute($user, $workflow, []);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($run->results['totals_region'])->toHaveCount(2)
+        ->and($run->results['totals_region'][0]['data'])->toBe(['geography' => $region->code, 'year' => '2024', 'amount' => '13'])
+        ->and($run->results['totals_zone'][0]['data'])->toBe(['geography' => $zone->code, 'year' => '2024', 'amount' => '13'])
+        ->and($run->results['totals_region'][0]['lineage'])->toHaveCount(2)
+        ->and(ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->pluck('output_name')->sort()->values()->all())->toBe(['totals_region', 'totals_zone'])
+        ->and(ExchangeDataset::count())->toBe(0)
+        ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toContain('place_code,year,amount');
+    $regionReview = ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->where('output_name', 'totals_region')->sole();
+    app(ExchangeDatasetService::class)->decide($reviewer, $regionReview, 'APPROVED', 'Verified the regional budget aggregation.');
+    expect(ExchangeDataset::query()->sole()->output_name)->toBe('totals_region')
+        ->and(ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->where('status', 'PENDING')->sole()->output_name)->toBe('totals_zone');
+});
+
+test('an unreachable selected geography level fails the run before any output is submitted', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $user = User::factory()->create();
+    $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'],
+        'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse']]);
+    $grant->authorizedUsers()->attach($user);
+    $national = Geography::query()->where('code', 'national')->firstOrFail();
+    $region = Geography::factory()->create(['code' => 'et01', 'level' => 'region', 'parent_id' => $national->id]);
+    $version = app(WarehouseCollectionService::class)->collect($user,
+        ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'],
+        UploadedFile::fake()->createWithContent('budget.csv', "place_code,amount\n{$region->code},7"));
+    $workflow = app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Geographic budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [
+            ['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['geography'], 'geography_field' => 'place_code', 'target_level' => 'region', 'value_field' => 'amount', 'output' => 'totals_region'],
+            ['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['geography'], 'geography_field' => 'place_code', 'target_level' => 'zone', 'value_field' => 'amount', 'output' => 'totals_zone'],
+        ],
+        'outputs' => ['totals_region', 'totals_zone'],
+        'exchange' => ['totals_region' => ['dataset_key' => 'budget-region', 'name' => 'Regional budget', 'coverage' => '2024', 'requires_review' => true,
+            'fields' => [['name' => 'geography', 'type' => 'string', 'meaning' => 'Geography code at region level'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount']]]],
+    ]);
+    $run = app(ProcessingWorkflowService::class)->execute($user, $workflow, []);
+
+    expect($run->status)->toBe('FAILED')
+        ->and($run->findings['pipeline'][0])->toContain('cannot be aggregated to [zone]')
+        ->and(ExchangeAdmissionReview::count())->toBe(0)
+        ->and(ExchangeDataset::count())->toBe(0);
+    expect(fn () => app(ProcessingWorkflowService::class)->configure($manager, [
+        'name' => 'Invalid geography mapping', 'inputs' => [['name' => 'budget', 'default_version_id' => $version->id]],
+        'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['geography', 'place_code'], 'geography_field' => 'place_code', 'target_level' => 'region', 'value_field' => 'amount', 'output' => 'totals_region']],
+        'outputs' => ['totals_region'],
+    ]))->toThrow(ValidationException::class, 'mapped geography column');
 });
 
 test('configuration follows the granted capability rather than a hard-coded administrator role', function () {

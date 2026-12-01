@@ -64,7 +64,7 @@ test('a correction flags versioned downstream results without starting a run or 
     expect($exchange->current($user, $old)->id)->toBe($new->id)
         ->and($exchange->preview($user, $old)[0]['data']['amount'])->toBe('10');
     expect(fn () => $exchange->selectCurrent($user, $old))->toThrow(HttpException::class);
-    Livewire::actingAs($user)->test('pages::exchange.datasets.index', ['dataset' => $old->id])->call('chooseCurrent')->assertForbidden();
+    Livewire::actingAs($user)->test('pages::exchange.datasets.show', ['dataset' => $old->id])->call('chooseCurrent')->assertForbidden();
     $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertSuccessful();
     $reviewer = User::factory()->create();
     $reviewer->assignRole('approver');

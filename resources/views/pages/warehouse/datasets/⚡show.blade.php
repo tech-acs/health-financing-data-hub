@@ -4,7 +4,7 @@ use App\Models\SourceSubmission;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
 use App\Services\Processing\ProcessingWorkflowService;
-use App\Services\Processing\BuiltInPipelineService;
+use App\Services\Processing\StandardizationService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -47,15 +47,10 @@ new class extends Component
     }
 
     #[Computed]
-    public function builtInRuns(): \Illuminate\Support\Collection
+    public function canStandardizeVersion(): bool
     {
-        return $this->selectedVersion ? app(BuiltInPipelineService::class)->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
-    }
-
-    #[Computed]
-    public function canPrepareVersion(): bool
-    {
-        return $this->selectedVersion !== null && app(BuiltInPipelineService::class)->canUseInput(auth()->user(), $this->selectedVersion);
+        return $this->selectedVersion !== null && auth()->user()->can('execute:tabular-preparation')
+            && app(StandardizationService::class)->inputs(auth()->user())->contains('id', $this->selectedVersion->id);
     }
 
     public function render(): mixed
@@ -100,17 +95,14 @@ new class extends Component
             @endforeach
             <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
                 <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
-                @if ($this->canPrepareVersion)
-                    <p class="text-sm text-muted">Prepare this exact CSV version using the built-in provider register pipeline in Data processing.</p>
-                    <x-ui.button variant="secondary" :href="route('processing.pipelines.index', ['version' => $version->id])">Prepare this version</x-ui.button>
-                @else
-                    <p class="text-sm text-muted">This version is not currently available for built-in processing. A compatible CSV and appropriate source access are required.</p>
+                @if ($this->canStandardizeVersion)
+                    <p class="text-sm text-muted">Prepare this exact CSV or XLSX version as a draft warehouse entrant for independent review.</p>
+                    <x-ui.button variant="secondary" :href="route('processing.tabular.start', ['version' => $version->id])">Standardize this version</x-ui.button>
                 @endif
-                @if ($this->dependentRuns->isEmpty() && $this->builtInRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
+                @if ($this->dependentRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
                 @else
                     <p class="text-sm text-muted">These runs used this exact version. Corrections do not alter their outputs or start new runs.</p>
                     @foreach ($this->dependentRuns as $run)<a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.runs.show', $run) }}" wire:key="warehouse-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
-                    @foreach ($this->builtInRuns as $run)<a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.pipelines.runs.show', $run) }}" wire:key="built-in-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
                 @endif
             </section>
             @if ($version->preview)

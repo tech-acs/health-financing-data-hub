@@ -207,6 +207,10 @@ class SourceRetentionPurgeService
         }
         DB::table('exchange_admission_reviews')->where('country_code', $country)
             ->whereIn('processing_run_id', $impact['processing_run'])->update(['findings' => '[]']);
+        DB::table('exchange_admission_reviews')->where('country_code', $country)
+            ->whereIn('built_in_pipeline_run_id', BuiltInPipelineRun::query()->where('country_code', $country)
+                ->whereIn('warehouse_dataset_version_id', $impact['warehouse'])->select('id'))
+            ->update(['findings' => '[]']);
         foreach (ExchangeDataset::query()->where('country_code', $country)->whereIn('id', $impact['exchange'])->get() as $dataset) {
             DB::table('exchange_datasets')->where('country_code', $country)->where('id', $dataset->id)
                 ->update(['records' => '[]', 'metadata' => json_encode(['access_conditions' => $dataset->metadata['access_conditions']], JSON_THROW_ON_ERROR), 'is_current' => false]);

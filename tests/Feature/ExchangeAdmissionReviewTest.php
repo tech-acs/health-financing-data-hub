@@ -66,8 +66,17 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     expect($processing->execute($steward, $direct, [])->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);
     expect(fn () => $exchange->requireReview($steward, 'Budget totals', true))->toThrow(HttpException::class);
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.index')->set('reviewDatasetKey', 'budget-totals')->call('saveReviewRequirement')->assertHasNoErrors()->assertSee('Review required');
-    Livewire::actingAs($steward)->test('pages::exchange.datasets.index')->set('reviewDatasetKey', 'budget-totals')->call('saveReviewRequirement')->assertForbidden();
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.create')->set('reviewDatasetKey', 'budget-totals')->call('save')->assertHasNoErrors()->assertRedirect();
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.index')->assertSee('Separate review required');
+    Livewire::actingAs($steward)->test('pages::exchange.datasets.requirements.create')->set('reviewDatasetKey', 'budget-totals')->call('save')->assertForbidden();
+    $policy = $exchange->reviewRequirements($manager)->sole();
+    $this->actingAs($manager)->get(route('exchange.datasets.requirements.edit', $policy))->assertSuccessful()->assertSee('Edit admission requirement');
+    $this->actingAs($steward)->get(route('exchange.datasets.requirements.edit', $policy))->assertForbidden();
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.edit', ['requirement' => $policy->id])
+        ->set('requiresReview', false)->call('save')->assertHasNoErrors()->assertRedirect();
+    expect($policy->fresh()->requires_review)->toBeFalse();
+    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.edit', ['requirement' => $policy->id])
+        ->set('requiresReview', true)->call('save')->assertHasNoErrors();
     $renamed = $processing->configure($manager, [...$definition, 'name' => 'Renamed workflow', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'name' => 'Renamed budget display', 'requires_review' => false]]]);
     $alternateRun = $processing->execute($steward, $renamed, []);
     expect($alternateRun->status)->toBe('SUCCEEDED')

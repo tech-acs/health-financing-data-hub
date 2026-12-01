@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * @property-read ProcessingRun $run
+ * @property-read ProcessingRun|null $run
  * @property array<int, array<string, mixed>> $access_conditions
  * @property array<int, string> $findings
  */
@@ -15,7 +15,7 @@ class ExchangeAdmissionReview extends Model
 {
     use HasInstanceScope;
 
-    protected $fillable = ['country_code', 'processing_run_id', 'output_name', 'status', 'access_conditions', 'findings', 'reviewed_by_user_id', 'decided_at'];
+    protected $fillable = ['country_code', 'processing_run_id', 'built_in_pipeline_run_id', 'output_name', 'status', 'access_conditions', 'findings', 'reviewed_by_user_id', 'decided_at'];
 
     protected function casts(): array
     {
@@ -26,5 +26,11 @@ class ExchangeAdmissionReview extends Model
     public function run(): BelongsTo
     {
         return $this->belongsTo(ProcessingRun::class, 'processing_run_id');
+    }
+
+    /** @return BelongsTo<BuiltInPipelineRun, $this> */
+    public function builtInRun(): BelongsTo
+    {
+        return $this->belongsTo(BuiltInPipelineRun::class, 'built_in_pipeline_run_id');
     }
 }

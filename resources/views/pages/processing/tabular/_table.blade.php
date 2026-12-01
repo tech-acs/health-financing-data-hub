@@ -10,7 +10,7 @@
                 </tr></thead>
                 <tbody class="divide-y divide-border">
                     @foreach ($rows as $row)
-                        <tr><th scope="row" class="px-4 py-3">{{ $row['lineage']['record'] }}<span class="block text-xs font-normal text-muted">Byte {{ $row['lineage']['offset'] }}@if (isset($row['lineage']['line'])) · Line {{ $row['lineage']['line'] }}@endif</span></th>
+                         <tr><th scope="row" class="px-4 py-3">{{ $row['lineage']['source'] ?? $row['lineage']['record'] ?? 'Unknown' }}<span class="block text-xs font-normal text-muted">@if (isset($row['lineage']['offset'])) Byte {{ $row['lineage']['offset'] }}@endif @if (isset($row['lineage']['line'])) · Line {{ $row['lineage']['line'] }}@endif</span></th>
                             @foreach ($row['data'] as $name => $value)
                                 <td class="whitespace-pre-wrap px-4 py-3">{{ $value === null ? (($row['source_states'][$name] ?? '') === 'invalid' ? 'Invalid' : 'Missing ('.($row['source_states'][$name] ?? 'unknown').')') : (is_bool($value) ? ($value ? 'true' : 'false') : $value) }}</td>
                             @endforeach

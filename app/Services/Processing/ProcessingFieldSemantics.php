@@ -13,13 +13,25 @@ class ProcessingFieldSemantics
 
         return match ($step['type']) {
             'map' => $this->map($sourceFields, $step['mapping']['fields']),
-            'aggregate' => array_values(array_filter($sourceFields, fn (array $field): bool => in_array($field['name'], [...$step['group_by'], $step['value_field']], true))),
+            'aggregate' => $this->aggregate($sourceFields, $step),
             'union' => $this->union($sourceFields, $fieldsByNode[$step['with']] ?? []),
             'join' => [...$sourceFields, ...collect($fieldsByNode[$step['with']] ?? [])->flatMap(function (array $field) use ($step): array {
                 return collect($step['select'])->where('field', $field['name'])->map(fn (array $selection): array => [...$field, 'name' => $selection['as']])->all();
             })->all()],
             default => throw ValidationException::withMessages(['steps' => 'The pinned workflow contains an unsupported step. Ask a manager to configure a supported workflow.']),
         };
+    }
+
+    /** @param array<int, array<string, mixed>> $fields @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    private function aggregate(array $fields, array $step): array
+    {
+        $output = array_values(array_filter($fields, fn (array $field): bool => in_array($field['name'], [...$step['group_by'], $step['value_field']], true)
+            && (! isset($step['target_level']) || $field['name'] !== 'geography')));
+        if (isset($step['target_level'])) {
+            $output[] = ['name' => 'geography', 'type' => 'string', 'meaning' => 'Geography code at '.$step['target_level'].' level'];
+        }
+
+        return $output;
     }
 
     /** @param array<int, array<string, mixed>> $left @param array<int, array<string, mixed>> $right @return array<int, array<string, mixed>> */

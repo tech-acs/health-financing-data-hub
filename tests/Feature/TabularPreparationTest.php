@@ -7,7 +7,6 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
-use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Processing\TabularPreparationService;
 use App\Services\SourceAuthorizationGrantService;
@@ -17,9 +16,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
-use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function (): void {
@@ -220,10 +219,7 @@ test('managers see only safe metadata for governed runs without disclosure right
         ->and($service->runs($manager)->first()->getAttribute('output'))->toBeNull();
 
     $this->actingAs($manager);
-    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
-        ->assertSee('Metadata only')
-        ->assertDontSee('Secret clinic')
-        ->assertDontSee('Request warehouse admission');
+    $this->get(route('processing.tabular.show', $run->id))->assertForbidden();
 
     $grant->authorizedUsers()->attach($manager);
     expect($service->view($manager, $run)->output[0]['data']['label'])->toBe('Secret clinic');
@@ -423,24 +419,6 @@ test('a changed declared record grain requires an explicit compatibility decisio
     expect($baseline->metadata['grain'])->toBe('One row per facility');
 });
 
-test('a provider register cannot bypass an existing tabular target contract', function () {
-    [$actor, $input, $original, $service] = tabularScenario();
-    $settings = $original->configuration;
-    $settings['target_series'] = 'provider-register-'.$input->edition->warehouse_dataset_series_id;
-    $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
-    $run = $service->execute($actor, $input->id, $revision);
-    $service->process($run->id);
-    $warehouse = app(ExchangeDatasetService::class);
-    $previous = $warehouse->admitBuiltIn($actor, $run);
-    $provider = app(BuiltInPipelineService::class)->execute($actor, 'provider-register', $input->id, [
-        'id_column' => 'id', 'name_column' => 'name',
-    ]);
-
-    expect($provider->status)->toBe('SUCCEEDED')
-        ->and(fn () => $warehouse->admitBuiltIn($actor, $provider))->toThrow(ValidationException::class)
-        ->and($warehouse->detail($actor, $previous)->records[0]['data']['identifier'])->toBe('0007');
-});
-
 test('a legacy workflow cannot bypass an existing tabular target contract', function () {
     [$actor, $input, $revision, $service] = tabularScenario();
     $tabular = $service->execute($actor, $input->id, $revision);
@@ -474,14 +452,12 @@ test('a manager records an explicit compatibility decision in a new draft', func
     $draft = $service->saveDraft($actor, $input->id, $revision->configuration);
     $this->actingAs($actor);
 
-    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
-        ->assertSee('Resolve a changed target contract')
-        ->set('form.fields.1.meaning', 'Revised meaning')
-        ->set('form.compatibilityBaselineId', $baseline->id)
-        ->set('form.compatibilityReason', 'The new description clarifies the same field.')
-        ->set('form.compatibilityAcknowledged', true)
-        ->call('save')->assertHasNoErrors()
-        ->assertSet('form.compatibilityAcknowledged', false);
+    $settings = $draft->configuration;
+    $settings['fields'][1]['meaning'] = 'Revised meaning';
+    $settings['compatibility_baseline_id'] = $baseline->id;
+    $settings['compatibility_reason'] = 'The new description clarifies the same field.';
+    $settings['compatibility_acknowledged'] = true;
+    $service->saveDraft($actor, $input->id, $settings, $draft);
     expect($draft->fresh()->configuration)->toMatchArray([
         'compatibility_baseline_id' => $baseline->id,
         'compatibility_reason' => 'The new description clarifies the same field.',
@@ -500,13 +476,8 @@ test('newer versions produce notices without changing the selected input or revi
     $later = $service->makeAvailable($actor, $service->saveDraft($actor, $newInput->id, $settings));
     $this->actingAs($actor);
 
-    Livewire::test('pages::processing.tabular.start')
-        ->set('versionId', $input->id)->set('revisionId', $revision->id)
-        ->assertSee('Newer input versions are available')
-        ->assertSee('Newer configuration revisions are available')
-        ->assertSee('Available copies: #'.$later->id.', #'.$successor->id)
-        ->assertSet('versionId', $input->id)->assertSet('revisionId', $revision->id)
-        ->call('preview')->assertHasNoErrors();
+    expect($service->successors($actor, $revision)->pluck('id')->all())->toBe([$later->id, $successor->id])
+        ->and($service->preview($actor, $input->id, $revision)['rows'][0]['data']['identifier'])->toBe('0007');
     expect($service->runs($actor))->toBeEmpty();
 });
 
@@ -517,10 +488,9 @@ test('a manager explicitly copies an available revision to a different lake seri
     ], UploadedFile::fake()->createWithContent('another.csv', "id,name\n42,Other\n"));
     $this->actingAs($actor);
 
-    Livewire::withQueryParams(['copy' => $revision->id])
-        ->test('pages::processing.tabular.create')
-        ->set('form.versionId', $second->id)
-        ->call('save')->assertHasNoErrors();
+    $settings = $revision->configuration;
+    $settings['copied_from_revision_id'] = $revision->id;
+    $service->saveDraft($actor, $second->id, $settings);
     $copy = $service->revisions($actor)->firstWhere('reference_version_id', $second->id);
     expect($copy->configuration['copied_from_revision_id'])->toBe($revision->id)
         ->and($copy->warehouse_dataset_series_id)->not->toBe($input->edition->warehouse_dataset_series_id)
@@ -584,31 +554,28 @@ test('managers configure typed fields and users inspect boolean and missing stat
     [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,NA\n0009,<script>alert(1)</script>\n");
     $this->actingAs($actor);
     $draft = $service->saveDraft($actor, $input->id, $old->configuration);
-    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
-        ->assertSee('Declared type')
-        ->set('form.fields.1.type', 'boolean')
-        ->set('form.trueTokens.1', 'yes')->set('form.falseTokens.1', 'no')->set('form.missingTokens.1', 'NA')
-        ->set('form.excludeBlankRows', true)
-        ->call('save')->assertHasNoErrors()->call('makeAvailable')->assertHasNoErrors();
-    Livewire::test('pages::processing.tabular.start')
-        ->set('versionId', $input->id)->set('revisionId', $draft->id)->call('preview')
-        ->assertHasNoErrors()->assertSee('false')->assertSee('Missing (missing_token)')->assertSee('Invalid')
-        ->assertSee('&lt;script&gt;', false)->assertDontSee('<script>alert(1)</script>', false);
+    $settings = $draft->configuration;
+    $settings['fields'][1] += ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no'], 'missing_tokens' => ['NA']];
+    $settings['exclude_blank_rows'] = true;
+    $service->saveDraft($actor, $input->id, $settings, $draft);
+    $service->makeAvailable($actor, $draft);
+    $sample = $service->preview($actor, $input->id, $draft->fresh());
+    expect($sample['rows'][0]['data']['label'])->toBeFalse()
+        ->and($sample['rows'][1]['source_states']['label'])->toBe('missing_token')
+        ->and($sample['findings'])->not->toBeEmpty();
     $run = $service->execute($actor, $input->id, $draft->fresh());
     $service->process($run->id);
-    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
-        ->assertSee('FAILED')->assertSee('invalid_type')->assertSee('&lt;script&gt;', false);
+    expect($run->fresh()->status)->toBe('FAILED')
+        ->and($run->fresh()->findings[0]['code'])->toBe('invalid_type');
 });
 
 test('replacement fields do not inherit removed token rules', function () {
     [$actor, $input, $old, $service] = tabularScenario("id,name\n7,NA\n");
     $this->actingAs($actor);
     $draft = $service->saveDraft($actor, $input->id, $old->configuration);
-    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
-        ->set('form.missingTokens.1', 'NA')->set('form.trueTokens.1', 'yes')->set('form.falseTokens.1', 'no')
-        ->call('removeField')->call('addField')
-        ->set('form.fields.1.position', 2)->set('form.fields.1.name', 'replacement')->set('form.fields.1.meaning', 'Name')
-        ->call('save')->assertHasNoErrors();
+    $settings = $draft->configuration;
+    $settings['fields'][1] = ['position' => 2, 'name' => 'replacement', 'meaning' => 'Name', 'required' => false, 'type' => 'text', 'group_separator' => ''];
+    $service->saveDraft($actor, $input->id, $settings, $draft);
     expect($service->preview($actor, $input->id, $draft->fresh())['rows'][0]['data']['replacement'])->toBe('NA');
 });
 
@@ -726,8 +693,7 @@ test('composite keys block duplicate or missing keys after conversion including 
         ->and($run->statistics['rule_counts']['unique_key'])->toBe(102)
         ->and($run->findings[0])->toMatchArray(['record' => 102, 'first_record' => 2, 'rule' => 'unique_key']);
     $this->actingAs($actor);
-    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
-        ->assertSee('Key fields: identifier, label')->assertSee('First conflicting source record: 2');
+    expect($run->findings[0]['output_columns'])->toBe(['identifier', 'label']);
 });
 
 test('coordinate and blank exclusions preserve overlaps and trimming counts without renumbering rows', function () {
@@ -1254,44 +1220,28 @@ test('retention disposal includes candidates diagnostics and admitted values', f
         ->and($run->fresh()->input_checksum)->toBe($input->checksum);
 });
 
-test('manager and executor screens expose explicit configuration preview execution and admission actions', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
-    $this->actingAs($actor)->get(route('processing.tabular.index'))->assertSuccessful()->assertSee('Tabular dataset preparation');
-    Livewire::test('pages::processing.tabular.start')
-        ->set('versionId', $input->id)->set('revisionId', $revision->id)
-        ->call('preview')->assertHasNoErrors()->assertSee('Sample only')->assertSee('0007')
-        ->call('execute')->assertHasNoErrors();
-    $run = BuiltInPipelineRun::query()->sole();
-    $service->process($run->id);
-    Livewire::test('pages::processing.tabular.show', ['run' => $run->id])
-        ->assertSee('SUCCEEDED')->assertSee('0007')->call('admit')->assertHasNoErrors()->assertSee('Admitted');
-    $this->get(route('processing.tabular.create'))->assertSuccessful()->assertSee('Expected source headers');
-    $this->get(route('processing.tabular.edit', $revision))->assertSuccessful()->assertSee('Immutable available revision');
+test('the tabular preparation screens no longer expose configuration revision creation', function () {
+    [$actor] = tabularScenario();
+    $this->actingAs($actor)->get(route('processing.tabular.index'))
+        ->assertSuccessful()->assertSee('Start a run')->assertDontSee('New configuration draft');
+    expect(Route::has('processing.tabular.create'))->toBeFalse()
+        ->and(Route::has('processing.tabular.edit'))->toBeFalse();
 });
 
-test('managers configure dialects and headerless assurance through the accessible form', function () {
-    [$actor, $input] = tabularScenario("0007;Café\n");
-    $this->actingAs($actor);
-    $page = Livewire::test('pages::processing.tabular.create')
-        ->assertSee('CSV encoding')->assertSee('CSV delimiter')
-        ->set('form.versionId', $input->id)->set('form.name', 'Legacy CSV')
-        ->set('form.targetSeries', 'legacy-csv')->set('form.description', 'Legacy names')
-        ->set('form.delimiter', ';')->set('form.encoding', 'UTF-8')
-        ->set('form.headerMode', 'none')->set('form.expectedWidth', 2)
-        ->set('form.fields.0.name', 'identifier')->set('form.fields.0.meaning', 'Identifier')
-        ->call('save')->assertHasErrors();
-    $page->set('form.headerlessAcknowledged', true)->call('save')->assertHasNoErrors();
-    $draft = app(TabularPreparationService::class)->revisions($actor)->first();
-    expect($draft->configuration['parser'])->toBe(['format' => 'CSV', 'encoding' => 'UTF-8', 'delimiter' => ';', 'header_record' => null]);
-    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
-        ->assertSet('form.headerMode', 'none')->assertSet('form.expectedWidth', 2)
-        ->assertSet('form.headerlessAcknowledged', true)->assertSet('form.delimiter', ';');
-    Livewire::test('pages::processing.tabular.start')
-        ->set('versionId', $input->id)->set('revisionId', $draft->id)
-        ->call('preview')->assertHasNoErrors()->assertSee('weaker structural assurance')->assertSee('0007');
+test('legacy headerless revisions remain inspectable through their historical service', function () {
+    [$actor, $input, $old, $service] = tabularScenario();
+    $settings = $old->configuration;
+    $settings['parser']['delimiter'] = ';';
+    $settings['parser']['header_record'] = null;
+    $settings['expected_headers'] = [];
+    $settings['expected_width'] = 2;
+    $settings['headerless_acknowledged'] = true;
+    $draft = $service->saveDraft($actor, $input->id, $settings);
+    expect($draft->configuration['parser']['delimiter'])->toBe(';')
+        ->and($draft->configuration['headerless_acknowledged'])->toBeTrue();
 });
 
-test('a manager can round trip multiline and blank header labels without changing their positions', function () {
+test('historical multiline and blank header labels retain their source positions', function () {
     [$actor, $input, $old, $service] = tabularScenario("\"Facility\nname\",,id\nClinic,,0007\n");
     $this->actingAs($actor);
     $settings = $old->configuration;
@@ -1299,9 +1249,8 @@ test('a manager can round trip multiline and blank header labels without changin
     $settings['fields'][0]['position'] = 3;
     $settings['fields'][1]['position'] = 1;
     $draft = $service->saveDraft($actor, $input->id, $settings);
-    Livewire::test('pages::processing.tabular.edit', ['revision' => $draft->id])
-        ->assertSet('form.headers', ["Facility\nname", '', 'id'])
-        ->call('save')->assertHasNoErrors()->call('makeAvailable')->assertHasNoErrors();
+    expect($draft->fresh()->configuration['expected_headers'])->toBe(["Facility\nname", '', 'id']);
+    $service->makeAvailable($actor, $draft);
     expect($service->preview($actor, $input->id, $draft->fresh())['rows'][0]['data'])
         ->toBe(['identifier' => '0007', 'label' => 'Clinic']);
 });

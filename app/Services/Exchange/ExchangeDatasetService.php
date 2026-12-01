@@ -13,14 +13,15 @@ use App\Models\ProcessingRun;
 use App\Models\TabularPreparationRevision;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
-use App\Services\Processing\BuiltInPipelineService;
 use App\Services\Processing\DatasetDependencyService;
 use App\Services\Processing\ProcessingFieldSemantics;
+use App\Services\Processing\StandardizationService;
 use App\Services\Processing\TabularPreparationService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -29,64 +30,107 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ExchangeDatasetService
 {
-    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics, private readonly BuiltInPipelineService $builtInPipelines, private readonly TabularPreparationService $tabular) {}
+    public function __construct(private readonly WarehouseCollectionService $warehouse, private readonly DatasetDependencyService $dependencies, private readonly ProcessingFieldSemantics $fieldSemantics, private readonly TabularPreparationService $tabular, private readonly StandardizationService $standardization) {}
+
+    private function admitStandardized(User $reviewer, ExchangeAdmissionReview $review): ExchangeDataset
+    {
+        $run = BuiltInPipelineRun::query()->whereKey($review->built_in_pipeline_run_id)->lockForUpdate()->firstOrFail();
+        abort_unless($run->pipeline === 'standardize' && $run->status === 'SUCCEEDED' && $run->country_code === $reviewer->country_code && $run->executed_by_user_id !== $reviewer->id, 403);
+        $input = $run->input->load('edition.series');
+        $this->standardization->authorizeInput($reviewer, $input);
+        if ($input->source_authorization_grant_id === null) {
+            abort(403, 'Private lake inputs cannot be independently reviewed without a separate disclosure grant.');
+        }
+        $conditions = [$this->warehouse->exchangeConditions($reviewer, $input->id)];
+        abort_unless($conditions === $review->access_conditions, 403);
+        $runtime = $run->getAttribute('runtime');
+        $runtimeInput = is_array($runtime) ? ($runtime['input'] ?? []) : [];
+        $configuration = $run->getAttribute('configuration');
+        $statistics = $run->getAttribute('statistics');
+        $findings = $run->getAttribute('findings');
+        if (! is_array($configuration) || ! is_array($statistics) || ! is_array($findings)) {
+            throw ValidationException::withMessages(['admission' => 'The pinned candidate is unavailable.']);
+        }
+        if (($runtimeInput['disk'] ?? null) !== $input->storageDisk() || ($runtimeInput['path'] ?? null) !== $input->file_path
+            || ! hash_equals($run->input_checksum, $input->checksum)
+            || ! hash_equals($run->configuration_version, hash('sha256', json_encode($configuration, JSON_THROW_ON_ERROR)))
+            || ! ($statistics['scan_complete'] ?? false) || $run->output === [] || $findings !== []) {
+            throw ValidationException::withMessages(['admission' => 'The pinned candidate or its source is no longer eligible.']);
+        }
+        $stream = Storage::disk($input->storageDisk())->readStream($input->file_path);
+        if (! is_resource($stream)) {
+            throw ValidationException::withMessages(['admission' => 'The original is unavailable.']);
+        }
+        try {
+            $hash = hash_init('sha256');
+            $size = 0;
+            while (! feof($stream)) {
+                $chunk = fread($stream, 8192);
+                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                    throw ValidationException::withMessages(['admission' => 'The original cannot be verified.']);
+                }
+                $size += strlen($chunk);
+                if ($size > config('tabular.limits.bytes')) {
+                    throw ValidationException::withMessages(['admission' => 'The original cannot be verified.']);
+                }
+                hash_update($hash, $chunk);
+            }
+            if (! hash_equals($run->input_checksum, hash_final($hash))) {
+                throw ValidationException::withMessages(['admission' => 'The original checksum no longer matches.']);
+            }
+        } finally {
+            fclose($stream);
+        }
+        $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
+        if ($existing !== null) {
+            return $existing;
+        }
+        $settings = $configuration;
+        $fields = array_map(fn (array $field): array => [
+            'name' => $field['name'], 'type' => $field['type'], 'meaning' => $field['meaning'],
+            'required' => (bool) ($field['required'] ?? false), ...array_intersect_key($field, array_flip(['unit', 'precision', 'scale'])),
+        ], $settings['columns']);
+        foreach ($run->output as $row) {
+            if (array_keys($row['data']) !== array_column($fields, 'name')) {
+                throw ValidationException::withMessages(['admission' => 'The candidate schema changed.']);
+            }
+        }
+        $this->guardTabularSeries($run->country_code, $settings['target_series'], $fields);
+        ExchangeDatasetEdition::query()->insertOrIgnore([
+            'country_code' => $run->country_code, 'dataset_key' => $settings['target_series'],
+            'coverage' => $settings['coverage'], 'last_version' => 0,
+        ]);
+        $edition = ExchangeDatasetEdition::query()->where('country_code', $run->country_code)
+            ->where('dataset_key', $settings['target_series'])->where('coverage', $settings['coverage'])->lockForUpdate()->firstOrFail();
+        $previous = ExchangeDataset::query()->where('exchange_dataset_edition_id', $edition->id)->latest('id')->first();
+        if ($previous !== null && ($previous->metadata['fields'] ?? null) !== $fields) {
+            throw ValidationException::withMessages(['admission' => 'The target series contract differs. Choose a new target series.']);
+        }
+        $edition->increment('last_version');
+        $dataset = ExchangeDataset::create([
+            'country_code' => $run->country_code, 'built_in_pipeline_run_id' => $run->id,
+            'exchange_dataset_edition_id' => $edition->id, 'output_name' => 'table',
+            'version_number' => $edition->last_version, 'records' => $run->output,
+            'metadata' => [
+                'dataset_key' => $settings['target_series'], 'name' => $settings['name'],
+                'description' => $settings['description'], 'coverage' => $settings['coverage'], 'fields' => $fields,
+                'quality' => ['status' => 'PASSED', 'findings' => []],
+                'provenance' => ['run_id' => $run->id, 'workflow' => 'Tabular dataset preparation',
+                    'workflow_version' => $run->pipeline_version, 'configuration' => $settings,
+                    'configuration_version' => $run->configuration_version, 'runtime' => $run->runtime,
+                    'review' => ['reviewer_id' => $reviewer->id, 'review_id' => $review->id],
+                    'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
+                'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
+            ],
+        ]);
+        $this->dependencies->record($run->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
+
+        return $dataset;
+    }
 
     public function admitBuiltIn(User $actor, BuiltInPipelineRun $run): ExchangeDataset
     {
-        if ($run->pipeline === 'tabular') {
-            return $this->admitTabular($actor, $run);
-        }
-        $this->authorizeCapability($actor, 'view:exchange-datasets');
-        $run = $this->builtInPipelines->view($actor, $run);
-        if ($run->status !== 'SUCCEEDED' || $run->pipeline !== 'provider-register' || $run->pipeline_version !== '1.0.0') {
-            throw ValidationException::withMessages(['admission' => 'Only a successful supported provider register output can be submitted for admission.']);
-        }
-
-        $fields = [
-            ['name' => 'provider_id', 'type' => 'string', 'meaning' => 'Provider identifier'],
-            ['name' => 'provider_name', 'type' => 'string', 'meaning' => 'Provider name'],
-        ];
-        $this->validateRows($run->output, $fields);
-        foreach ($run->output as $index => $row) {
-            if (trim($row['data']['provider_id']) === '' || trim($row['data']['provider_name']) === '') {
-                throw ValidationException::withMessages(['admission' => 'Output row '.($index + 1).' requires a provider ID and name.']);
-            }
-        }
-        $input = $run->input->load('edition.series');
-        $conditions = $input->source_authorization_grant_id === null ? [] : [$this->warehouse->exchangeConditions($actor, $input->id)];
-        $key = 'provider-register-'.$input->edition->warehouse_dataset_series_id;
-        if (ExchangeAdmissionPolicy::query()->where('country_code', $run->country_code)->where('dataset_key', $key)->where('requires_review', true)->exists()) {
-            throw ValidationException::withMessages(['admission' => 'This dataset requires a separate review, which is not available for built-in pipeline outputs.']);
-        }
-
-        return DB::transaction(function () use ($run, $input, $conditions, $fields, $key): ExchangeDataset {
-            ApplicationInstance::query()->lockForUpdate()->firstOrFail();
-            BuiltInPipelineRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail();
-            $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
-            if ($existing !== null) {
-                return $existing;
-            }
-            $this->guardTabularSeries($run->country_code, $key, $fields);
-            ExchangeDatasetEdition::query()->insertOrIgnore(['country_code' => $run->country_code, 'dataset_key' => $key, 'coverage' => $input->edition->coverage, 'last_version' => 0]);
-            $edition = ExchangeDatasetEdition::query()->where('country_code', $run->country_code)->where('dataset_key', $key)->where('coverage', $input->edition->coverage)->lockForUpdate()->firstOrFail();
-            $edition->increment('last_version');
-            $dataset = ExchangeDataset::create([
-                'country_code' => $run->country_code, 'built_in_pipeline_run_id' => $run->id, 'exchange_dataset_edition_id' => $edition->id,
-                'output_name' => 'provider-register', 'version_number' => $edition->last_version, 'records' => $run->output,
-                'metadata' => [
-                    'dataset_key' => $key, 'name' => $input->edition->series->name, 'coverage' => $input->edition->coverage, 'fields' => $fields,
-                    'quality' => ['status' => 'PASSED', 'findings' => $run->findings],
-                    'provenance' => ['run_id' => $run->id, 'workflow' => $run->pipeline, 'workflow_version' => $run->pipeline_version,
-                        'configuration' => $run->configuration, 'configuration_version' => $run->configuration_version,
-                        'inputs' => ['input' => ['source' => 'lake', 'version_id' => $input->id, 'checksum' => $run->input_checksum]]],
-                    'access_conditions' => $conditions, 'private_owner_id' => $input->source_authorization_grant_id === null ? $input->collected_by_user_id : null,
-                    'availability' => 'EXCHANGE_ONLY',
-                ],
-            ]);
-            $this->dependencies->record($run->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
-
-            return $dataset;
-        });
+        return $this->admitTabular($actor, $run);
     }
 
     private function admitTabular(User $actor, BuiltInPipelineRun $run): ExchangeDataset
@@ -237,7 +281,7 @@ class ExchangeDatasetService
     {
         $this->authorizeCapability($actor, 'approve:review');
 
-        return ExchangeAdmissionReview::query()->with('run')->where('country_code', $actor->country_code)->latest('id')->get()
+        return ExchangeAdmissionReview::query()->with('run', 'builtInRun.input')->where('country_code', $actor->country_code)->latest('id')->get()
             ->filter(fn (ExchangeAdmissionReview $review): bool => $this->canReview($actor, $review))->values();
     }
 
@@ -254,7 +298,7 @@ class ExchangeDatasetService
         $this->authorizeCapability($actor, 'approve:review');
         abort_unless($this->canReview($actor, $review), 403);
 
-        return $review->load('run');
+        return $review->load('run', 'builtInRun.input');
     }
 
     public function decide(User $actor, ExchangeAdmissionReview $review, string $decision, string $finding, ?string $correction = null): ExchangeAdmissionReview
@@ -268,7 +312,16 @@ class ExchangeDatasetService
 
         return DB::transaction(function () use ($actor, $review, $data): ExchangeAdmissionReview {
             $review = ExchangeAdmissionReview::query()->lockForUpdate()->findOrFail($review->id);
-            abort_unless($review->status === 'PENDING' && $review->run->status === 'SUCCEEDED' && $this->canReview($actor, $review), 403);
+            abort_unless($review->status === 'PENDING' && ($review->run?->status === 'SUCCEEDED' || $review->builtInRun?->status === 'SUCCEEDED') && $this->canReview($actor, $review), 403);
+            if ($review->built_in_pipeline_run_id !== null) {
+                if ($data['decision'] === 'APPROVED') {
+                    $this->admitStandardized($actor, $review);
+                }
+                $review->update(['status' => $data['decision'], 'findings' => $data['decision'] === 'REJECTED' ? [$data['finding'], $data['correction']] : [$data['finding']],
+                    'reviewed_by_user_id' => $actor->id, 'decided_at' => now()]);
+
+                return $review;
+            }
             $contract = $review->run->configuration['exchange'][$review->output_name];
             $rows = $review->run->results[$review->output_name] ?? [];
             $this->validateRows($rows, $contract['fields']);
@@ -288,7 +341,19 @@ class ExchangeDatasetService
     /** @param array<string, mixed> $contract @param array<int, array<string, mixed>> $conditions @param array<string, mixed>|null $decision */
     private function metadata(ProcessingRun $run, array $contract, array $conditions, ?array $decision = null): array
     {
+        if (isset($contract['handoff'])) {
+            $input = $run->inputs['source'] ?? null;
+            $version = isset($input['version_id']) ? WarehouseDatasetVersion::query()->findOrFail($input['version_id']) : null;
+            if (($contract['handoff']['kind'] ?? null) !== 'hapt'
+                || count($run->inputs) !== 1 || $version === null
+                || $version->edition->series->data_source_id !== $contract['handoff']['source_id']
+                || array_column($contract['fields'], 'name') !== ['amount', 'currency', 'budget_line']) {
+                throw ValidationException::withMessages(['admission' => 'The HAPT handoff does not match its pinned lake source and expenditure contract.']);
+            }
+        }
+
         return [
+            ...(! isset($contract['handoff']) ? [] : ['handoff' => $contract['handoff']]),
             'dataset_key' => $this->datasetKey($contract), 'name' => $contract['name'], 'coverage' => $contract['coverage'], 'fields' => $contract['fields'],
             'quality' => ['status' => 'PASSED', 'findings' => []],
             'provenance' => ['run_id' => $run->id, 'workflow' => $run->configuration['name'], 'workflow_version' => $run->configuration['version'], 'inputs' => $run->inputs, 'processor_versions' => $run->processor_versions,
@@ -423,8 +488,19 @@ class ExchangeDatasetService
 
     private function canReview(User $actor, ExchangeAdmissionReview $review): bool
     {
-        if ($review->country_code !== $actor->country_code || $review->run->executed_by_user_id === $actor->id) {
+        if ($review->country_code !== $actor->country_code || ($review->builtInRun ?? $review->run)?->executed_by_user_id === $actor->id) {
             return false;
+        }
+
+        if ($review->built_in_pipeline_run_id !== null) {
+            try {
+                $this->standardization->authorizeInput($actor, $review->builtInRun->input);
+            } catch (AuthorizationException|HttpException|ValidationException) {
+                return false;
+            }
+            if ($review->builtInRun->input->source_authorization_grant_id === null) {
+                return false;
+            }
         }
 
         return $this->canUseConditions($actor, $review->access_conditions);
@@ -451,16 +527,6 @@ class ExchangeDatasetService
 
         return ExchangeDataset::query()->where('country_code', $actor->country_code)->latest('id')->get()
             ->filter(fn (ExchangeDataset $dataset): bool => $this->canAccess($actor, $dataset))->values();
-    }
-
-    public function admittedBuiltInDataset(User $actor, BuiltInPipelineRun $run): ?ExchangeDataset
-    {
-        $this->authorizeCapability($actor, 'view:exchange-datasets');
-        $this->builtInPipelines->view($actor, $run);
-        $dataset = ExchangeDataset::query()->where('country_code', $actor->country_code)
-            ->where('built_in_pipeline_run_id', $run->id)->first();
-
-        return $dataset !== null && $this->canAccess($actor, $dataset) ? $dataset : null;
     }
 
     public function detail(User $actor, ExchangeDataset $dataset): ExchangeDataset

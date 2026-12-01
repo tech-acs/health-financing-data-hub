@@ -2,9 +2,12 @@
 
 use App\Models\ProcessingRun;
 use App\Models\ProcessingWorkflow;
+use App\Enums\GeographyLevel;
 use App\Services\Processing\ProcessingWorkflowService;
 use App\Services\Processing\ProcessingMappingService;
 use App\Services\Exchange\ExchangeDatasetService;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -30,6 +33,9 @@ new class extends Component
     public string $groupBy = 'department';
     public string $valueField = 'amount';
     public string $targetLevel = '';
+    public bool $multiLevelRollup = false;
+    public array $rollupLevels = [];
+    public string $geographyField = 'geography';
     public string $outputName = 'totals';
     public string $secondOutputName = '';
     public string $secondGroupBy = 'department';
@@ -77,6 +83,13 @@ new class extends Component
         }
     }
 
+    public function updatedMultiLevelRollup(bool $enabled): void
+    {
+        if ($enabled && $this->groupBy === 'department') {
+            $this->groupBy = '';
+        }
+    }
+
     #[Computed]
     public function workflows()
     {
@@ -115,6 +128,17 @@ new class extends Component
 
     public function configure(): void
     {
+        if ($this->multiLevelRollup) {
+            $this->validate([
+                'rollupLevels' => ['required', 'array', 'min:1', 'max:5'],
+                'rollupLevels.*' => ['required', 'distinct', Rule::enum(GeographyLevel::class)],
+                'geographyField' => ['required', 'string', 'max:100'],
+            ]);
+            if ($this->joinInputs || $this->combineInputs || $this->useMapping || filled($this->workflowSteps) || filled($this->secondOutputName)
+                || filled($this->secondInputName) || filled($this->additionalInputs)) {
+                throw ValidationException::withMessages(['rollupLevels' => 'This roll-up uses one lake input. Switch off multi-level roll-up and clear the saved second input, mapping, or advanced steps before trying again.']);
+            }
+        }
         $requirements = function (string $json): array {
             $fields = $json === '' ? [] : json_decode($json, true);
             if (! is_array($fields) || ! array_is_list($fields)) {
@@ -165,6 +189,22 @@ new class extends Component
             }
             $steps = $customSteps;
         }
+        $selectedOutputs = array_map('trim', explode(',', $this->selectedOutputs));
+        if ($this->multiLevelRollup) {
+            $groupFields = array_values(array_filter(array_map('trim', explode(',', $this->groupBy)), fn (string $field): bool => $field !== ''));
+            $steps = [];
+            $selectedOutputs = [];
+            foreach (GeographyLevel::cases() as $level) {
+                if (! in_array($level->value, $this->rollupLevels, true)) {
+                    continue;
+                }
+                $output = $this->outputName.'_'.$level->value;
+                $steps[] = ['type' => 'aggregate', 'input' => $this->inputName, 'group_by' => ['geography', ...$groupFields],
+                    'value_field' => $this->valueField, 'geography_field' => trim($this->geographyField),
+                    'target_level' => $level->value, 'output' => $output];
+                $selectedOutputs[] = $output;
+            }
+        }
         $exchange = [];
         if (filled($this->exchangeContract)) {
             $contract = json_decode($this->exchangeContract, true);
@@ -177,7 +217,7 @@ new class extends Component
             'name' => $this->name,
             'inputs' => $inputs,
             'steps' => $steps,
-            'outputs' => array_map('trim', explode(',', $this->selectedOutputs)),
+            'outputs' => $selectedOutputs,
             'exchange' => $exchange,
         ]);
         $this->workflowId = $workflow->id;
@@ -237,11 +277,27 @@ new class extends Component
                 <x-ui.select id="processing-input-source" label="First input source" wire:model="inputSource"><option value="warehouse">Data lake</option></x-ui.select>
                 <x-ui.input id="processing-default" label="Default first input version ID (optional)" type="number" min="1" wire:model="defaultVersionId" />
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-requirements" label="First input required fields (JSON list, optional)" wire:model="inputRequirements" hint='Example: [{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"thousands","currency":"ETB"}]. Meaning, unit and currency require an exact source description. To resolve a corrected field that no longer has a unit or currency, bind the corrected version and explicitly set that attribute to null.' /></div>
-                <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
-                <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Data lake</option></x-ui.select>
-                <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-second-requirements" label="Second input required fields (JSON list, optional)" wire:model="secondInputRequirements" hint='Type, meaning and unit must match the source description when specified.' /></div>
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-additional-inputs" label="Additional named inputs (JSON list, optional; up to five total)" wire:model="additionalInputs" hint='Example: [{"name":"other_reference","source":"warehouse","default_version_id":42,"required_fields":[{"name":"code","type":"string"}]}]. The source value warehouse identifies a Data lake version. Steps and selected outputs remain explicit.' /></div>
+                @if (! $multiLevelRollup)
+                    <x-ui.input id="processing-second-input" label="Second input name (optional)" wire:model="secondInputName" />
+                    <x-ui.select id="processing-second-source" label="Second input source" wire:model="secondInputSource"><option value="warehouse">Data lake</option></x-ui.select>
+                    <x-ui.input id="processing-second-default" label="Second default version ID (optional)" type="number" min="1" wire:model="secondDefaultVersionId" />
+                    <div class="sm:col-span-2"><x-ui.textarea id="processing-second-requirements" label="Second input required fields (JSON list, optional)" wire:model="secondInputRequirements" hint='Type, meaning and unit must match the source description when specified.' /></div>
+                    <div class="sm:col-span-2"><x-ui.textarea id="processing-additional-inputs" label="Additional named inputs (JSON list, optional; up to five total)" wire:model="additionalInputs" hint='Example: [{"name":"other_reference","source":"warehouse","default_version_id":42,"required_fields":[{"name":"code","type":"string"}]}]. The source value warehouse identifies a Data lake version. Steps and selected outputs remain explicit.' /></div>
+                @endif
+                <x-ui.checkbox id="processing-multiple-levels" label="Roll up one lake dataset to multiple geography levels" wire:model.live="multiLevelRollup" />
+                @if ($multiLevelRollup)
+                    <div class="sm:col-span-2">
+                        <p class="text-sm font-semibold text-foreground">Output geography levels</p>
+                        <div class="mt-2 flex flex-wrap gap-4" role="group" aria-label="Output geography levels">
+                            @foreach (GeographyLevel::cases() as $rollupLevel)
+                                <x-ui.checkbox :label="str($rollupLevel->value)->headline()" :value="$rollupLevel->value" wire:model="rollupLevels" />
+                            @endforeach
+                        </div>
+                        @error('rollupLevels')<p class="mt-1 text-sm text-danger" role="alert">{{ $message }}</p>@enderror
+                    </div>
+                    <x-ui.input id="processing-geography-field" label="Source geography code column" wire:model="geographyField" required hint="Codes must exist in the active geography catalogue; the output column is named geography." />
+                @endif
+                @if (! $multiLevelRollup)
                 <x-ui.checkbox id="processing-combine" label="Combine compatible input rows before aggregating" wire:model="combineInputs" hint="Requires a second named input. Both datasets must have the same fields." />
                 <x-ui.checkbox id="processing-join" label="Join first input with second input explicitly" wire:model.live="joinInputs" hint="The reference key must be unique and every first-input row must match. No join runs until a user starts processing." />
                 @if ($joinInputs)
@@ -251,22 +307,37 @@ new class extends Component
                     <div class="sm:col-span-2"><x-ui.textarea id="processing-join-select" label="Reference fields to add (JSON list)" wire:model="joinSelections" required hint='Example: [{"field":"organization_name","as":"provider_name"}]' /></div>
                 @endif
                 <x-ui.checkbox id="processing-use-mapping" label="Use a versioned mapping instead of aggregation" wire:model.live="useMapping" />
-                @if ($useMapping)
+                @endif
+                @if ($useMapping && ! $multiLevelRollup)
                     <x-ui.select id="processing-mapping" label="Mapping version" wire:model="mappingId" required><option value="">Select a mapping</option>@foreach ($this->mappingVersions as $mapping)<option value="{{ $mapping->id }}">{{ $mapping->name }} · v{{ $mapping->version }}</option>@endforeach</x-ui.select>
-                @elseif (! $joinInputs)
-                <x-ui.input id="processing-group" label="Group by fields (comma-separated)" wire:model="groupBy" required />
+                @elseif (! $joinInputs || $multiLevelRollup)
+                <x-ui.input id="processing-group" :label="$multiLevelRollup ? 'Other group fields (comma-separated, optional)' : 'Group by fields (comma-separated)'" wire:model="groupBy" :required="! $multiLevelRollup" hint="Keep dimensions such as period or category separate in each output." />
                 <x-ui.input id="processing-value" label="Numeric value field" wire:model="valueField" required />
+                @if (! $multiLevelRollup)
                 <x-ui.select id="processing-target" label="Geographic rollup (optional)" wire:model="targetLevel" hint="Include geography among the group fields to roll up to an ancestor level."><option value="">None</option>@foreach (\App\Enums\GeographyLevel::cases() as $level)<option value="{{ $level->value }}">{{ str($level->value)->lower()->headline() }}</option>@endforeach</x-ui.select>
                 @endif
-                @if (! $useMapping)
-                <x-ui.input id="processing-output" label="First step output name" wire:model.live="outputName" required />
+                @endif
+                @if (! $useMapping || $multiLevelRollup)
+                <x-ui.input id="processing-output" :label="$multiLevelRollup ? 'Output name prefix' : 'First step output name'" wire:model.live="outputName" required :hint="$multiLevelRollup ? 'Each selected level is appended to this prefix, for example totals_region.' : null" />
+                @if (! $multiLevelRollup)
                 <x-ui.input id="processing-second-output" label="Second step output name (optional)" wire:model="secondOutputName" hint="If a second input is named, aggregate it; otherwise aggregate the first step's output." />
                 <x-ui.input id="processing-second-group" label="Second step group fields" wire:model="secondGroupBy" />
                 <x-ui.input id="processing-second-value" label="Second step numeric field" wire:model="secondValueField" />
                 @endif
+                @endif
+                @if (! $multiLevelRollup)
                 <div class="sm:col-span-2"><x-ui.textarea id="processing-steps" label="Ordered workflow steps (JSON list, optional advanced configuration)" wire:model="workflowSteps" hint='Overrides the controls above to combine three or more named inputs. Each join needs input, with, left_field, right_field, key_meaning, select and output. Select final outputs below.' /></div>
                 <x-ui.input id="processing-selected" label="Selected output names (comma-separated)" wire:model="selectedOutputs" required hint="Intermediate step results remain inspectable but are not selected for future warehouse submission." />
-                <div class="sm:col-span-2"><x-ui.textarea id="processing-exchange-contract" label="Warehouse admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' /></div>
+                @else
+                <p class="sm:col-span-2 text-sm text-muted">Each selected level produces a separately named output. Add a warehouse contract for each output to submit it as a separate candidate; review requirements apply independently.</p>
+                @endif
+                <div class="sm:col-span-2">
+                    @if ($multiLevelRollup)
+                        <x-ui.textarea id="processing-exchange-contract" label="Warehouse admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint="Key each contract by its output name (such as totals_region), with a distinct dataset_key, name, coverage, requires_review, and fields (geography, selected dimensions, and value). Uncontracted outputs stay in the run and are not submitted." />
+                    @else
+                        <x-ui.textarea id="processing-exchange-contract" label="Warehouse admission contracts by selected output (JSON, optional)" wire:model="exchangeContract" hint='Set dataset_key to the stable identifier for this dataset across workflows and name changes. Set requires_review true for workflow-specific review; dataset governance may also require it. Neither setting controls execution or public publication. Example: {"totals":{"dataset_key":"budget-totals","name":"Budget totals","coverage":"2024","requires_review":true,"fields":[{"name":"department","type":"string","meaning":"Department"},{"name":"amount","type":"decimal","meaning":"Budget allocation","unit":"ETB"}]}}' />
+                    @endif
+                </div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure"><span wire:loading.remove wire:target="configure">Save workflow version</span><span wire:loading wire:target="configure">Saving...</span></x-ui.button></div>
             </form>
         </x-ui.panel>

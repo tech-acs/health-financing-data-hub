@@ -37,6 +37,7 @@ use App\Services\PolicyComparisonService;
 use App\Services\PolicyDashboardService;
 use App\Services\PresentationEvidenceService;
 use App\Services\PresentationModuleService;
+use App\Services\Processing\HaptHandoffExport;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Route;
@@ -86,17 +87,26 @@ Route::middleware([
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
     Route::livewire('/processing/tabular', 'pages::processing.tabular.index')->name('processing.tabular.index');
-    Route::livewire('/processing/tabular/configurations/create', 'pages::processing.tabular.create')->can('manage:ingestion-pipelines')->name('processing.tabular.create');
-    Route::livewire('/processing/tabular/configurations/{revision}', 'pages::processing.tabular.edit')->name('processing.tabular.edit');
     Route::livewire('/processing/tabular/start', 'pages::processing.tabular.start')->name('processing.tabular.start');
     Route::livewire('/processing/tabular/runs/{run}', 'pages::processing.tabular.show')->name('processing.tabular.show');
-    Route::livewire('/processing/pipelines/runs/{run}', 'pages::processing.pipelines.index')->name('processing.pipelines.runs.show');
+    Route::livewire('/processing/geography', 'pages::processing.geography.index')->name('processing.geography.index');
+    Route::livewire('/processing/geography/start', 'pages::processing.geography.start')->name('processing.geography.start');
+    Route::livewire('/processing/geography/runs/{run}', 'pages::processing.geography.show')->name('processing.geography.show');
+    Route::livewire('/processing/hapt', 'pages::processing.hapt.index')->name('processing.hapt.index');
+    Route::livewire('/processing/hapt/start', 'pages::processing.hapt.start')->name('processing.hapt.start');
+    Route::livewire('/processing/hapt/runs/{run}', 'pages::processing.hapt.show')->name('processing.hapt.show');
     Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
     Route::livewire('/data-warehouse/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
+    Route::livewire('/data-warehouse/admission-requirements', 'pages::exchange.datasets.requirements.index')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.index');
+    Route::livewire('/data-warehouse/admission-requirements/create', 'pages::exchange.datasets.requirements.create')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.create');
+    Route::livewire('/data-warehouse/admission-requirements/{requirement}/edit', 'pages::exchange.datasets.requirements.edit')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.edit');
     Route::livewire('/data-warehouse/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');
     Route::livewire('/data-warehouse/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
-    Route::livewire('/data-warehouse/datasets/{dataset}', 'pages::exchange.datasets.index')->name('exchange.datasets.show');
+    Route::livewire('/data-warehouse/datasets/{dataset}', 'pages::exchange.datasets.show')->name('exchange.datasets.show');
+    Route::livewire('/data-warehouse/datasets/{dataset}/relationships', 'pages::exchange.datasets.relationships.index')->name('exchange.datasets.relationships.index');
+    Route::livewire('/data-warehouse/datasets/{dataset}/relationships/create', 'pages::exchange.datasets.relationships.create')->can('manage:ingestion-pipelines')->name('exchange.datasets.relationships.create');
     Route::get('/data-warehouse/datasets/{dataset}/export', fn (ExchangeDatasetService $service, ExchangeDataset $dataset) => $service->export(request()->user(), $dataset))->name('exchange.datasets.export');
+    Route::get('/data-warehouse/datasets/{dataset}/hapt-export', fn (HaptHandoffExport $service, ExchangeDataset $dataset) => $service->download(request()->user(), $dataset))->name('exchange.datasets.hapt-export');
     Route::livewire('/data-lake/datasets/{version}', 'pages::warehouse.datasets.show')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.show');
     Route::livewire('/data-lake/datasets/{corrects}/correction', 'pages::warehouse.datasets.correction')

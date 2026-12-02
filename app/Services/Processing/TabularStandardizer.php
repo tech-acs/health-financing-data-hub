@@ -17,7 +17,22 @@ class TabularStandardizer
      * @param  list<array<string, mixed>>  $columns
      * @return list<array{data: array<string, string|bool|null>, source_states: array<string, string>, lineage: array{source: string}}>
      */
-    public function standardize(array $records, array $columns): array
+    public function standardize(array $records, array $columns, ?string $format = null, ?string $decimalRounding = 'half_up'): array
+    {
+        $preview = $this->preview($records, $columns, $format, $decimalRounding);
+        if ($preview['errors'] !== []) {
+            throw ValidationException::withMessages(['records' => $preview['errors']]);
+        }
+
+        return $preview['rows'];
+    }
+
+    /**
+     * @param  list<array{values: list<mixed>, locator: string}>  $records
+     * @param  list<array<string, mixed>>  $columns
+     * @return array{rows: list<array{data: array<string, string|bool|null>, source_states: array<string, string>, lineage: array{source: string}}>, errors: list<string>, warnings: list<string>}
+     */
+    public function preview(array $records, array $columns, ?string $format = null, ?string $decimalRounding = 'half_up'): array
     {
         Validator::make(['columns' => $columns], [
             'columns' => ['required', 'array', 'min:1', 'max:100'],
@@ -51,6 +66,7 @@ class TabularStandardizer
 
         $output = [];
         $errors = [];
+        $warnings = [];
         foreach ($records as $record) {
             $data = [];
             $states = [];
@@ -65,10 +81,19 @@ class TabularStandardizer
                     'true_tokens' => $column['true_tokens'] ?? ['true', '1'],
                     'false_tokens' => $column['false_tokens'] ?? ['false', '0'],
                     'date_format' => $column['date_format'] ?? 'Y-m-d',
+                    'round_to_scale' => $decimalRounding === 'half_up',
                 ];
-                $value = $this->converter->convert($record['values'][$index] ?? null, array_key_exists($index, $record['values']), $field);
+                $source = $record['values'][$index] ?? null;
+                if (in_array($format, ['XLS', 'XLSX'], true) && in_array($field['type'], ['text', 'integer', 'decimal', 'boolean'], true)
+                    && (is_int($source) || (is_float($source) && is_finite($source)))) {
+                    $source = json_encode($source, JSON_THROW_ON_ERROR);
+                }
+                $value = $this->converter->convert($source, array_key_exists($index, $record['values']), $field);
                 if ($value['state'] === 'invalid' || (($column['required'] ?? false) && $value['state'] !== 'present')) {
                     $errors[] = "{$record['locator']}: column {$column['name']} has an invalid or missing value.";
+                }
+                if ($value['rounded']) {
+                    $warnings[] = "{$record['locator']}: column {$column['name']} rounded to {$field['scale']} decimal places (half up).";
                 }
                 $data[$column['name']] = $value['value'];
                 $states[$column['name']] = $value['state'];
@@ -79,10 +104,7 @@ class TabularStandardizer
         if ($output === []) {
             $errors[] = 'The selected dataset has no data rows.';
         }
-        if ($errors !== []) {
-            throw ValidationException::withMessages(['records' => $errors]);
-        }
 
-        return $output;
+        return ['rows' => $output, 'errors' => $errors, 'warnings' => $warnings];
     }
 }

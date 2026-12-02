@@ -4,14 +4,16 @@ use App\Models\SourceSubmission;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Warehouse\WarehouseCollectionService;
 use App\Services\Processing\ProcessingWorkflowService;
-use App\Services\Processing\StandardizationService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component
 {
     public ?int $versionId = null;
     public ?string $message = null;
+    #[Locked]
+    public bool $previewOpen = false;
 
     private WarehouseCollectionService $warehouse;
     private ProcessingWorkflowService $processing;
@@ -46,11 +48,25 @@ new class extends Component
         return $this->selectedVersion ? $this->processing->dependentRuns(auth()->user(), $this->selectedVersion) : collect();
     }
 
+    /** @return array{rows: array<int, array<string, mixed>>, reason: ?string} */
     #[Computed]
-    public function canStandardizeVersion(): bool
+    public function previewSample(): array
     {
-        return $this->selectedVersion !== null && auth()->user()->can('execute:tabular-preparation')
-            && app(StandardizationService::class)->inputs(auth()->user())->contains('id', $this->selectedVersion->id);
+        abort_if($this->selectedVersion === null, 404);
+
+        return $this->warehouse->previewSample(auth()->user(), $this->selectedVersion);
+    }
+
+    public function openPreview(): void
+    {
+        $this->warehouse->view(auth()->user(), WarehouseDatasetVersion::findOrFail($this->versionId));
+        $this->previewOpen = true;
+    }
+
+    public function closePreview(): void
+    {
+        $this->previewOpen = false;
+        $this->dispatch('warehouse-preview-closed', target: 'warehouse-preview-detail');
     }
 
     public function render(): mixed
@@ -62,9 +78,9 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
-    <x-layout.breadcrumbs :items="[['label' => 'Data lake', 'url' => route('warehouse.datasets.index')], ['label' => $this->selectedVersion ? 'Version detail' : 'Datasets']]" />
-    <x-layout.page-header eyebrow="Data lake" title="Dataset version" description="Inspect the preserved source and its processing history." />
+<div class="space-y-6" x-on:warehouse-preview-closed.window="$nextTick(() => document.getElementById($event.detail.target)?.focus())">
+    <x-layout.breadcrumbs :items="[['label' => 'Collected datasets', 'url' => route('warehouse.datasets.index')], ['label' => 'Version detail']]" />
+    <x-layout.page-header eyebrow="Data lake" title="Dataset version" description="Inspect the preserved source and processing runs using this version." />
     @if ($message)<x-ui.alert variant="success" title="Collection updated">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Collection needs attention">
@@ -73,12 +89,16 @@ new class extends Component
     @endif
     @if ($this->selectedVersion)
         @php($version = $this->selectedVersion)
-        <x-ui.panel :title="$version->edition->series->name.' · '.$version->edition->coverage.' · v'.$version->version_number" description="Original source material is retained independently of processing.">
+        <x-ui.panel :title="$version->edition->series->name" :description="$version->edition->coverage.' · Version '.$version->version_number.' · '.$version->edition->series->dataSource->name">
             <div class="flex flex-wrap items-center gap-3 text-sm text-muted">
-                <x-ui.badge :variant="in_array($version->status, ['READY', 'PRESERVED'], true) ? 'success' : 'warning'">{{ str($version->status)->lower()->headline() }}</x-ui.badge>
-                <span>{{ $version->edition->series->dataSource->name }} · {{ $version->format }}</span>
-                <span class="min-w-0 break-all">SHA-256: {{ $version->checksum }}</span>
-                <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)">Download original</x-ui.button>
+                @if ($version->edition->current_version_id === $version->id)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif
+                <span>{{ $version->format }} · Collected {{ $version->created_at->format('j M Y') }}</span>
+            </div>
+            <div class="mt-4 flex flex-wrap gap-2">
+                <x-ui.button id="warehouse-preview-detail" type="button" variant="secondary" wire:click="openPreview" wire:loading.attr="disabled" wire:target="openPreview">Preview data</x-ui.button>
+                @if ($version->getAttribute('audit_redacted') !== true)
+                    <x-ui.button variant="secondary" :href="route('warehouse.datasets.download', $version->id)" :navigate="false" download>Download original</x-ui.button>
+                @endif
                 @if ($this->warehouse->canCollectCorrection(auth()->user(), $version))
                     <x-ui.button variant="secondary" :href="route('warehouse.datasets.correction', $version->id)">Collect a correction</x-ui.button>
                 @endif
@@ -86,39 +106,32 @@ new class extends Component
                     <x-ui.button type="button" wire:click="chooseCurrent({{ $version->id }})">Select as current</x-ui.button>
                 @endif
             </div>
-            <p class="mt-3 break-all text-xs text-muted">Provenance: {{ $version->provenance_uri ?: 'Not supplied' }} · Pipeline {{ $version->pipeline_manifest['pipeline_version'] ?? 'Unknown' }} · {{ $version->original_filename ?? 'Connector acquisition' }}</p>
+            <div class="mt-5 grid gap-3 border-t border-border pt-4 text-sm sm:grid-cols-2">
+                <div><span class="font-semibold text-foreground">Original file</span><p class="mt-1 break-all text-muted">{{ $version->original_filename ?? 'Connector acquisition' }}</p></div>
+                <div><span class="font-semibold text-foreground">Pipeline version</span><p class="mt-1 text-muted">{{ $version->pipeline_manifest['pipeline_version'] ?? 'Unknown' }}</p></div>
+                <div><span class="font-semibold text-foreground">Provenance</span><p class="mt-1 break-all text-muted">{{ $version->provenance_uri ?: 'Not supplied' }}</p></div>
+                <div><span class="font-semibold text-foreground">SHA-256</span><p class="mt-1 break-all text-xs text-muted">{{ $version->checksum }}</p></div>
+            </div>
             @foreach ($version->pipeline_manifest['field_descriptions'] ?? [] as $field)
                 <p class="mt-2 text-sm text-muted">{{ $field['name'] }}: {{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · {{ $field['unit'] }} @endif @if (filled($field['currency'] ?? null)) · {{ $field['currency'] }} @endif</p>
             @endforeach
             @foreach ($version->findings ?? [] as $finding)
                 <x-ui.alert variant="warning" title="Structural finding">{{ $finding }}</x-ui.alert>
             @endforeach
-            <section class="mt-5 space-y-2" aria-label="Dependent processing runs">
-                <h2 class="text-sm font-semibold text-foreground">Processing impact and history</h2>
-                @if ($this->canStandardizeVersion)
-                    <p class="text-sm text-muted">Prepare this exact CSV or XLSX version as a draft warehouse entrant for independent review.</p>
-                    <x-ui.button variant="secondary" :href="route('processing.tabular.start', ['version' => $version->id])">Standardize this version</x-ui.button>
-                @endif
-                @if ($this->dependentRuns->isEmpty())<p class="text-sm text-muted">No accessible processing runs depend on this version. Collecting a correction does not start a run.</p>
-                @else
-                    <p class="text-sm text-muted">These runs used this exact version. Corrections do not alter their outputs or start new runs.</p>
-                    @foreach ($this->dependentRuns as $run)<a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.runs.show', $run) }}" wire:key="warehouse-run-{{ $run->id }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a>@endforeach
-                @endif
-            </section>
-            @if ($version->preview)
-                <div class="mt-5 space-y-3">
-                    <h2 class="text-sm font-semibold text-foreground">Parsing preview (first 10 rows)</h2>
-                    @foreach ($version->preview as $row)
-                        <dl class="grid gap-2 rounded border border-border bg-surface-muted p-3 text-sm sm:grid-cols-2 lg:grid-cols-3" wire:key="preview-{{ $loop->index }}">
-                            @foreach ($row as $field => $value)
-                                <div class="min-w-0"><dt class="text-xs font-semibold text-muted">{{ $field }}</dt><dd class="break-words text-foreground">{{ is_scalar($value) ? $value : json_encode($value) }}</dd></div>
-                            @endforeach
-                        </dl>
-                    @endforeach
-                </div>
+        </x-ui.panel>
+        <x-ui.panel title="Processing runs using this version" description="See which runs used this exact dataset version. Collecting a correction does not change their results or start a new run.">
+            @if ($this->dependentRuns->isEmpty())
+                <p class="text-sm text-muted">No processing runs you can access have used this version yet.</p>
             @else
-                <x-ui.empty-state title="Original preserved without parsing" description="Download the original to inspect it. Parsing and structural validation happen in Data processing." icon="sources" />
+                <ul class="space-y-1" aria-label="Processing runs using this version">
+                    @foreach ($this->dependentRuns as $run)
+                        <li wire:key="warehouse-run-{{ $run->id }}"><a class="flex min-h-10 items-center px-2 text-sm text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('processing.runs.show', $run) }}">Run #{{ $run->id }} · {{ str($run->status)->lower()->headline() }}</a></li>
+                    @endforeach
+                </ul>
             @endif
         </x-ui.panel>
+        @if ($previewOpen)
+            <x-warehouse.preview-modal :version="$version" :sample="$this->previewSample" />
+        @endif
     @endif
 </div>

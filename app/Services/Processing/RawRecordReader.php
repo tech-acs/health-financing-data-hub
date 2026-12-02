@@ -7,6 +7,10 @@ use InvalidArgumentException;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\XLSX\Options;
 use OpenSpout\Reader\XLSX\Reader;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
+use PhpOffice\PhpSpreadsheet\Reader\Xls;
 use RuntimeException;
 
 class RawRecordReader
@@ -216,6 +220,40 @@ class RawRecordReader
         return json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
     }
 
+    /** @return list<string> */
+    public function sheetNames(string $payload, string $format): array
+    {
+        $path = tempnam(sys_get_temp_dir(), 'processing-sheets-');
+        if ($path === false) {
+            throw new RuntimeException('Unable to prepare spreadsheet.');
+        }
+
+        $reader = null;
+        try {
+            if (file_put_contents($path, $payload) !== strlen($payload)) {
+                throw new RuntimeException('Unable to prepare spreadsheet.');
+            }
+            if ($format === 'XLS') {
+                return array_column((new Xls)->listWorksheetInfo($path), 'worksheetName');
+            }
+            if ($format !== 'XLSX') {
+                throw new InvalidArgumentException('Select a spreadsheet.');
+            }
+
+            $reader = new Reader(new Options);
+            $reader->open($path);
+            $names = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                $names[] = $sheet->getName();
+            }
+
+            return $names;
+        } finally {
+            $reader?->close();
+            @unlink($path);
+        }
+    }
+
     /**
      * Read positional cells, including blank rows and unmodified formula text.
      * Cached formula results are exposed separately for legacy callers.
@@ -256,6 +294,68 @@ class RawRecordReader
             throw new InvalidArgumentException('The selected spreadsheet sheet does not exist.');
         } finally {
             $reader->close();
+            @unlink($path);
+        }
+    }
+
+    /**
+     * Read legacy binary Excel cells without evaluating workbook formulas.
+     *
+     * @return Generator<int, array{values: array<int, mixed>, formula_results: array<int, mixed>, empty: bool, sheet: string, row: int}>
+     */
+    public function xls(string $payload, ?string $sheetName = null, ?int $maxRows = null, bool $rejectExcessRows = true): Generator
+    {
+        $path = tempnam(sys_get_temp_dir(), 'processing-xls-');
+        if ($path === false) {
+            throw new RuntimeException('Unable to prepare legacy spreadsheet.');
+        }
+
+        $spreadsheet = null;
+        try {
+            if (file_put_contents($path, $payload) !== strlen($payload)) {
+                throw new RuntimeException('Unable to prepare legacy spreadsheet.');
+            }
+            $maxRows ??= (int) config('tabular.limits.records');
+            $reader = new Xls;
+            $sheets = $reader->listWorksheetInfo($path);
+            $selected = collect($sheets)->first(fn (array $sheet): bool => $sheetName === null || $sheet['worksheetName'] === $sheetName);
+            if ($selected === null) {
+                throw new InvalidArgumentException('The selected spreadsheet sheet does not exist.');
+            }
+            if ($rejectExcessRows && $selected['totalRows'] > $maxRows) {
+                throw new RuntimeException('The spreadsheet exceeds the supported row limit.');
+            }
+            $reader->setReadDataOnly(true);
+            $reader->setLoadSheetsOnly($selected['worksheetName']);
+            $reader->setReadFilter(new class($maxRows) implements IReadFilter
+            {
+                public function __construct(private readonly int $maxRows) {}
+
+                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+                {
+                    return $row <= $this->maxRows;
+                }
+            });
+            $spreadsheet = $reader->load($path);
+            $sheet = $spreadsheet->getSheet(0);
+            $lastColumn = Coordinate::columnIndexFromString($sheet->getHighestDataColumn());
+            foreach ($sheet->getRowIterator(1, min($maxRows, $sheet->getHighestDataRow())) as $row) {
+                $values = [];
+                $formulaResults = [];
+                for ($column = 1; $column <= $lastColumn; $column++) {
+                    $address = Coordinate::stringFromColumnIndex($column).$row->getRowIndex();
+                    $cell = $sheet->cellExists($address) ? $sheet->getCell($address) : null;
+                    $values[] = $cell?->getValue();
+                    if ($cell?->getDataType() === DataType::TYPE_FORMULA) {
+                        $formulaResults[$column - 1] = null;
+                    }
+                }
+                yield ['values' => $values, 'formula_results' => $formulaResults,
+                    'empty' => ! array_filter($values, fn (mixed $value): bool => $value !== null && $value !== ''),
+                    'sheet' => $sheet->getTitle(), 'row' => $row->getRowIndex()];
+            }
+        } finally {
+            $spreadsheet?->disconnectWorksheets();
             @unlink($path);
         }
     }

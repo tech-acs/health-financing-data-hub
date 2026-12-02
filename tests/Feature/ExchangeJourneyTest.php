@@ -243,7 +243,15 @@ test('a manager configures an admission contract on screen and an ordinary user 
     Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Clinic totals')->set('defaultVersionId', $version->id)->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->firstOrFail();
     Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse data warehouse');
-    $this->actingAs($steward)->get(route('exchange.datasets.index'))->assertSuccessful()->assertSee('Clinic totals');
+    $this->actingAs($steward)->get(route('exchange.datasets.index'))
+        ->assertSuccessful()->assertSee('Clinic totals')
+        ->assertSee('Dataset / coverage')->assertSee('Output')->assertSee('View details')
+        ->assertSee('exchange-row-', false)->assertSee('exchange-card-', false)
+        ->assertSee(route('exchange.datasets.show', app(ExchangeDatasetService::class)->catalogue($steward)->firstOrFail()))
+        ->assertDontSee('No admitted datasets');
+    Livewire::actingAs($steward)->test('pages::exchange.datasets.index')
+        ->set('search', 'unmatched-dataset-name')->assertSee('No matching datasets')
+        ->assertDontSee('No admitted datasets')->assertDontSee('Clinic totals');
 });
 
 test('managers version register mappings on screen while ordinary users can only execute their pinned workflows', function () {

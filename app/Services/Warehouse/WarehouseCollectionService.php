@@ -408,6 +408,47 @@ class WarehouseCollectionService
         return Storage::disk($disk)->download($version->file_path, $version->original_filename ?? 'dataset.'.$version->format);
     }
 
+    /** @return array{rows: array<int, array<string, mixed>>, reason: ?string} */
+    public function previewSample(User $actor, WarehouseDatasetVersion $version): array
+    {
+        $version = $this->view($actor, $version);
+        if ($version->getAttribute('audit_redacted') === true) {
+            return ['rows' => [], 'reason' => 'Source access has been withdrawn. The preview is unavailable.'];
+        }
+
+        $storedPreview = $version->getAttribute('preview');
+        if (is_array($storedPreview) && $storedPreview !== []) {
+            return ['rows' => array_slice($storedPreview, 0, 10), 'reason' => null];
+        }
+
+        if (! in_array($version->format, ['CSV', 'JSON', 'XLS', 'XLSX'], true)) {
+            return ['rows' => [], 'reason' => 'This file format cannot be previewed. Download the original to inspect it.'];
+        }
+
+        $disk = Storage::disk($version->storageDisk());
+        if (! $disk->exists($version->file_path)) {
+            return ['rows' => [], 'reason' => 'The original file is unavailable.'];
+        }
+        if ($disk->size($version->file_path) > 5 * 1024 * 1024) {
+            return ['rows' => [], 'reason' => 'This source is too large for a preview. Download the original to inspect it.'];
+        }
+
+        $manifest = $version->getAttribute('pipeline_manifest');
+        $configuration = is_array($manifest) && is_array($manifest['parser_configuration'] ?? null)
+            ? $manifest['parser_configuration'] : [];
+
+        try {
+            [$rows, $findings] = $this->preview($disk->get($version->file_path), $version->format, $configuration, bounded: true);
+            if (json_encode($rows) === false) {
+                return ['rows' => [], 'reason' => 'The preview contains text that cannot be displayed. Download the original to inspect it.'];
+            }
+
+            return ['rows' => $rows, 'reason' => $rows === [] ? ($findings[0] ?? 'No data rows were found in this source.') : null];
+        } catch (\JsonException|\RuntimeException|\InvalidArgumentException $exception) {
+            return ['rows' => [], 'reason' => 'The source could not be previewed. Download the original to inspect it.'];
+        }
+    }
+
     /** @return array<int, array{record: array<string, mixed>, locator: string}> */
     public function processingRecords(User $actor, WarehouseDatasetVersion $version): array
     {

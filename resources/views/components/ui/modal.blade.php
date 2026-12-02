@@ -1,4 +1,4 @@
-@props(['title', 'description' => null, 'closeUrl' => null, 'closeAction' => null, 'size' => 'xl'])
+@props(['title', 'description' => null, 'closeUrl' => null, 'closeAction' => null, 'size' => 'xl', 'focusTrap' => false])
 
 @php
     $widths = [
@@ -16,6 +16,7 @@
     aria-modal="true"
     aria-labelledby="{{ $attributes->get('id', 'modal-title') }}"
     tabindex="-1"
+    @if ($focusTrap) x-data x-trap.inert.noscroll="true" x-init="$nextTick(() => $el.querySelector('[aria-label=\'Close dialog\']')?.focus())" @endif
     @if ($closeAction) wire:keydown.escape="{{ $closeAction }}" wire:click.self="{{ $closeAction }}" @endif
 >
     <div class="max-h-[90vh] w-full overflow-y-auto rounded-t-lg border border-border bg-surface shadow-xl {{ $widths[$size] ?? $widths['xl'] }} sm:rounded-lg">

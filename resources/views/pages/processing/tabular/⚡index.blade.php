@@ -24,7 +24,7 @@ new class extends Component
                 <x-ui.button variant="secondary" :href="route('processing.tabular.show', $run)">Inspect run</x-ui.button>
             </div>
         @empty
-            <x-ui.empty-state title="No preparation runs" description="Select a CSV or XLSX dataset to prepare a warehouse candidate." icon="sources" />
+            <x-ui.empty-state title="No preparation runs" description="Select a CSV, XLS, or XLSX dataset to prepare a warehouse candidate." icon="sources" />
         @endforelse
     </x-ui.panel>
 </div>

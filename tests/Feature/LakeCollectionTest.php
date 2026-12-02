@@ -131,7 +131,9 @@ test('a file pipeline applies its parser configuration while preserving original
     expect(Storage::disk('local')->get($version->file_path))->toBe($contents)
         ->and($version->preview[0]['facility'])->toBe('Clinic A')
         ->and($version->pipeline_manifest)->toHaveKey('parser_version');
-    $this->get(route('warehouse.datasets.show', $version))->assertSee('Clinic A')->assertSee('facility');
+    $this->get(route('warehouse.datasets.show', $version))->assertSee('Preview data')->assertDontSee('Clinic A');
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.show', ['version' => $version->id])
+        ->call('openPreview')->assertSee('Clinic A')->assertSee('facility');
 });
 
 test('a pipeline collected source can be corrected using the same collection pipeline', function () {

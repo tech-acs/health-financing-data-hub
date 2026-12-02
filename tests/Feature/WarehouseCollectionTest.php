@@ -344,11 +344,33 @@ test('warehouse screens expose assigned collections but deny unassigned version 
     $grant = warehouseGrant($contributor);
     $version = app(WarehouseCollectionService::class)->collect($contributor, warehouseInput($grant), UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5"));
 
-    $this->actingAs($contributor)->get(route('warehouse.datasets.index'))->assertSuccessful()->assertSee('Collected datasets');
-    $this->get(route('warehouse.datasets.show', $version->id))->assertSuccessful()->assertSee('Original preserved without parsing');
+    $this->actingAs($contributor)->get(route('warehouse.datasets.index'))
+        ->assertSuccessful()->assertSee('Collected datasets')->assertDontSee('>Preserved<', false);
+    $this->get(route('warehouse.datasets.show', $version->id))
+        ->assertSuccessful()->assertSee('Preview data')
+        ->assertSee('Processing runs using this version')
+        ->assertSee('No processing runs you can access have used this version yet.')
+        ->assertDontSee('Standardize this version')
+        ->assertDontSee('>Preserved<', false);
     $this->get(route('warehouse.datasets.download', $version->id))->assertSuccessful();
     $this->actingAs(User::factory()->create())->get(route('warehouse.datasets.show', $version->id))->assertForbidden();
     $this->get(route('warehouse.datasets.download', $version->id))->assertForbidden();
+});
+
+test('the original download link uses a browser download instead of Livewire navigation', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant),
+        UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,5"));
+
+    $this->actingAs($user);
+    $html = $this->get(route('warehouse.datasets.show', $version))->assertSuccessful()->getContent();
+    preg_match('/<a\b[^>]*href="'.preg_quote(route('warehouse.datasets.download', $version), '/').'"[^>]*>/', $html, $links);
+
+    expect($links)->toHaveCount(1)
+        ->and($links[0])->not->toContain('wire:navigate');
+    $this->get(route('warehouse.datasets.download', $version))->assertSuccessful()->assertDownload('budget.csv');
 });
 
 test('a collector can see the collect source action on the dataset index', function () {
@@ -393,6 +415,7 @@ test('an assigned API pipeline acquires and preserves structured data without re
     expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
     Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
+    expect(app(WarehouseCollectionService::class)->previewSample($user, $version)['rows'][0]['department'])->toBe('Hospital');
 });
 
 test('a contributor can execute the assigned pipeline from the warehouse screen', function () {
@@ -450,6 +473,7 @@ test('an XLSX extract remains intact without a collection preview', function () 
 
     expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($original);
+    expect(app(WarehouseCollectionService::class)->previewSample($user, $version)['rows'])->toHaveCount(10);
 });
 
 test('withdrawn source authorization removes catalogue and blocks preview and original download', function () {
@@ -478,4 +502,67 @@ test('legacy parser configuration is retained for processing but not executed du
 
     expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and($version->pipeline_manifest['parser_configuration']['header_row'])->toBe(2);
+});
+
+test('a grant-backed source shows a bounded sample only after requesting a preview', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $rows = implode('', array_fill(0, 12, "Hospital,125\n"));
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant),
+        UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\n".$rows));
+
+    $this->actingAs($user)->get(route('warehouse.datasets.index'))
+        ->assertSuccessful()->assertSee('Preview')->assertSee('Budget extract');
+    $this->get(route('warehouse.datasets.show', $version))->assertSuccessful()
+        ->assertSee('Preview data')->assertDontSee('Hospital')->assertDontSee('Data preview');
+
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.show', ['version' => $version->id])
+        ->call('openPreview')->assertSee('Preview: Budget extract')->assertSee('Hospital')->assertSee('125')
+        ->call('closePreview')->assertDontSee('Preview: Budget extract');
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.index')
+        ->call('openPreview', $version->id, 'desktop')->assertSee('Preview: Budget extract')->assertSee('Hospital')
+        ->call('closePreview')->assertDontSee('Preview: Budget extract')
+        ->call('openPreview', $version->id, 'mobile')->assertSee('Hospital');
+    Livewire::actingAs(User::factory()->create())->test('pages::warehouse.datasets.index')
+        ->call('openPreview', $version->id)->assertForbidden();
+
+    expect(app(WarehouseCollectionService::class)->previewSample($user, $version)['rows'])->toHaveCount(10)
+        ->and($version->fresh()->preview)->toBe([]);
+});
+
+test('a requested sample uses the saved parser configuration', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $pipeline->steps()->firstOrFail()->update(['configuration' => [
+        'header_row' => 2, 'field_mapping' => ['label' => 'department'],
+    ]]);
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant),
+        UploadedFile::fake()->createWithContent('budget.csv', "Report title\ndepartment,allocated\nHospital,125"));
+
+    $sample = app(WarehouseCollectionService::class)->previewSample($user, $version);
+    expect($sample['rows'][0]['label'])->toBe('Hospital')
+        ->and($sample['rows'][0]['allocated'])->toBe('125');
+});
+
+test('a withdrawn or oversized source never exposes sample rows', function () {
+    Storage::fake(config('filesystems.default'));
+    $manager = User::factory()->administrator()->create();
+    $grant = warehouseGrant($manager);
+    $version = app(WarehouseCollectionService::class)->collect($manager, warehouseInput($grant),
+        UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nHospital,125"));
+    $service = app(WarehouseCollectionService::class);
+
+    Storage::disk($version->storageDisk())->put($version->file_path, str_repeat('x', 5 * 1024 * 1024 + 1));
+    expect($service->previewSample($manager, $version)['reason'])->toContain('too large');
+
+    $grant->update(['status' => 'REVOKED']);
+    expect($service->previewSample($manager, $version)['rows'])->toBe([])
+        ->and($service->previewSample($manager, $version)['reason'])->toContain('withdrawn');
+    $this->actingAs($manager)->get(route('warehouse.datasets.show', $version))
+        ->assertSuccessful()->assertSee('Preview data')->assertDontSee('Download original');
+    Livewire::actingAs($manager)->test('pages::warehouse.datasets.show', ['version' => $version->id])
+        ->call('openPreview')->assertSee('Preview unavailable')->assertDontSee('Hospital');
 });

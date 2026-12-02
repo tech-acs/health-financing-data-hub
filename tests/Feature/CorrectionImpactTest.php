@@ -51,7 +51,8 @@ test('a correction flags versioned downstream results without starting a run or 
         ->and($exchange->preview($user, $old)[0]['data']['amount'])->toBe('10');
     $this->actingAs($user)->get(route('exchange.datasets.show', $old))->assertSuccessful()
         ->assertSee('Updated inputs')->assertSee('Data lake #'.$corrected->id);
-    $this->actingAs($user)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Processing impact and history')->assertSee('Run #'.$run->id);
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()
+        ->assertSee('Processing runs using this version')->assertSee('Run #'.$run->id);
     $this->actingAs($manager)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Run #'.$run->id);
     $rerun = $processing->execute($user, $workflow, ['budget' => $corrected->id]);
     $new = $exchange->catalogue($user)->first();
@@ -261,7 +262,7 @@ test('an undescribed correction remains preserved but visibly needs attention be
     $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n10"));
     $corrected = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "amount\n12"));
     expect($corrected->status)->toBe('PRESERVED')->and($corrected->findings)->toBe([]);
-    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Original preserved without parsing');
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Preview data');
 });
 
 test('source meaning unit and currency drift block processing without invalidating prior results', function (string $attribute, string $value) {
@@ -515,7 +516,7 @@ test('an incompatible correction remains preserved with actionable findings and 
         ->and($corrected->findings)->toBe([])
         ->and($first->status)->toBe('PRESERVED');
     expect(fn () => $warehouse->processingRecords($user, $corrected))->toThrow(ValidationException::class);
-    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Original preserved without parsing');
+    $this->actingAs($user)->get(route('warehouse.datasets.show', $corrected->id))->assertSuccessful()->assertSee('Preview data');
     $unannotated = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,allocated\nClinic,13"));
     $manager = User::factory()->administrator()->create();
     $grant->authorizedUsers()->attach($manager);

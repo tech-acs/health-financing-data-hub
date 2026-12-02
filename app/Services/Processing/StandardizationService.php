@@ -34,7 +34,7 @@ class StandardizationService
         abort_unless($actor->country_code === config('health_financing.instance.country_code'), 403);
 
         return WarehouseDatasetVersion::query()->with('edition.series', 'grant')
-            ->where('country_code', $actor->country_code)->whereIn('format', ['CSV', 'XLSX'])
+            ->where('country_code', $actor->country_code)->whereIn('format', ['CSV', 'XLS', 'XLSX'])
             ->whereNotNull('source_authorization_grant_id')
             ->whereHas('grant.authorizedUsers', fn ($users) => $users->whereKey($actor->id))
             ->latest('id')->get()->filter(function (WarehouseDatasetVersion $input) use ($actor): bool {
@@ -55,7 +55,7 @@ class StandardizationService
         $availableIds = $this->inputs($actor)->pluck('id');
 
         return WarehouseDatasetVersion::query()->with('edition.series', 'grant')
-            ->where('country_code', $actor->country_code)->whereIn('format', ['CSV', 'XLSX'])
+            ->where('country_code', $actor->country_code)->whereIn('format', ['CSV', 'XLS', 'XLSX'])
             ->where(fn ($query) => $query->where('collected_by_user_id', $actor->id)
                 ->orWhereHas('grant.authorizedUsers', fn ($users) => $users->whereKey($actor->id)))
             ->latest('id')->get()->filter(function (WarehouseDatasetVersion $version) use ($actor, $availableIds): bool {
@@ -92,8 +92,8 @@ class StandardizationService
             $this->lake->authorizeProcessing($actor, $input);
             $this->lake->authorizeResultDisclosure($actor, $input);
         }
-        if (! in_array($input->format, ['CSV', 'XLSX'], true) || ! in_array($input->status, ['READY', 'PRESERVED'], true)) {
-            throw ValidationException::withMessages(['input' => 'Select a preserved CSV or XLSX lake dataset.']);
+        if (! in_array($input->format, ['CSV', 'XLS', 'XLSX'], true) || ! in_array($input->status, ['READY', 'PRESERVED'], true)) {
+            throw ValidationException::withMessages(['input' => 'Select a preserved CSV, XLS, or XLSX lake dataset.']);
         }
     }
 
@@ -129,6 +129,34 @@ class StandardizationService
         return $this->read($input, $options, true);
     }
 
+    /** @return list<string> */
+    public function worksheets(User $actor, int $inputId): array
+    {
+        Gate::forUser($actor)->authorize('execute:tabular-preparation');
+        $input = WarehouseDatasetVersion::findOrFail($inputId);
+        $this->authorizeInput($actor, $input);
+        if ($input->source_authorization_grant_id === null) {
+            throw ValidationException::withMessages(['input' => 'This owner-private dataset cannot enter independent review. Collect it under a source authorization grant first.']);
+        }
+        if (! in_array($input->format, ['XLS', 'XLSX'], true)) {
+            throw ValidationException::withMessages(['input' => 'Select a spreadsheet to list worksheets.']);
+        }
+        $bytes = $this->preservedBytes($input, config('tabular.limits'));
+        if ($input->format === 'XLSX') {
+            $this->guardSpreadsheetArchive($bytes);
+        }
+        try {
+            $names = $this->reader->sheetNames($bytes, $input->format);
+        } catch (\Throwable) {
+            throw ValidationException::withMessages(['input' => 'The spreadsheet worksheets could not be listed.']);
+        }
+        if ($names === []) {
+            throw ValidationException::withMessages(['input' => 'The spreadsheet has no worksheets.']);
+        }
+
+        return $names;
+    }
+
     /** @param array<string, mixed> $options */
     public function start(User $actor, int $inputId, array $options): BuiltInPipelineRun
     {
@@ -141,11 +169,17 @@ class StandardizationService
         if (! Schema::hasColumn('exchange_admission_reviews', 'built_in_pipeline_run_id')) {
             throw ValidationException::withMessages(['run' => 'The warehouse review database update is pending. Ask an administrator to run the pending migrations before starting a run.']);
         }
+        $options['header_row'] ??= 1;
+        $options['first_row'] ??= (int) $options['header_row'] + 1;
         $options = Validator::make($options, [
             'target_series' => ['required', 'alpha_dash:ascii', 'lowercase', 'max:100'],
             'description' => ['required', 'string', 'max:2000'],
             'delimiter' => ['required', Rule::in([',', ';', "\t", '|'])],
             'sheet' => ['nullable', 'string', 'max:255'],
+            'header_row' => ['required', 'integer', 'min:1', 'max:9999'],
+            'first_row' => ['required', 'integer', 'gt:header_row', 'max:10000'],
+            'last_row' => ['nullable', 'integer', 'min:1', 'max:10000', 'gte:first_row'],
+            'excluded_rows' => ['nullable', 'string', 'max:500', 'regex:/^\s*\d+(?:\s*,\s*\d+)*\s*$/'],
             'columns' => ['required', 'array', 'min:1', 'max:100'],
             'columns.*' => ['required', 'array:position,name,meaning,type,required,trim,scale,precision,unit'],
             'columns.*.position' => ['required', 'integer', 'min:1', 'max:1000', 'distinct:strict'],
@@ -165,6 +199,7 @@ class StandardizationService
             'columns.*.name.regex' => 'Output names must start with a letter, number, or underscore and contain only readable text, spaces, and common punctuation.',
             'columns.*.name.distinct' => 'Each selected output column needs a different name.',
         ])->validate();
+        $options['decimal_rounding'] = 'half_up';
         $options['format'] = $input->format;
         $options['coverage'] = $input->edition->coverage;
         $options['name'] = $input->edition->series->name;
@@ -184,7 +219,7 @@ class StandardizationService
 
             return BuiltInPipelineRun::create([
                 'country_code' => $actor->country_code, 'executed_by_user_id' => $actor->id,
-                'warehouse_dataset_version_id' => $input->id, 'pipeline' => 'standardize', 'pipeline_version' => '1.0.0',
+                'warehouse_dataset_version_id' => $input->id, 'pipeline' => 'standardize', 'pipeline_version' => '1.1.0',
                 'configuration_version' => hash('sha256', json_encode($options, JSON_THROW_ON_ERROR)),
                 'configuration' => $options, 'input_checksum' => $input->checksum, 'status' => 'QUEUED',
                 'output' => [], 'findings' => [], 'statistics' => ['scan_complete' => false],
@@ -228,23 +263,17 @@ class StandardizationService
             if ($result['headers'] !== $settings['expected_headers']) {
                 throw ValidationException::withMessages(['headers' => 'Source headers changed since this run was queued. Start a new run.']);
             }
-            if ($run->input->format === 'XLSX') {
-                foreach ($result['records'] as &$record) {
-                    foreach ($settings['columns'] as $field) {
-                        $position = $field['position'] - 1;
-                        if (in_array($field['type'], ['integer', 'decimal'], true) && is_int($record['values'][$position] ?? null)) {
-                            $record['values'][$position] = (string) $record['values'][$position];
-                        }
-                    }
-                }
-                unset($record);
+            $conversion = $this->standardizer->preview($result['records'], $settings['columns'], $run->input->format, $settings['decimal_rounding'] ?? null);
+            if ($conversion['errors'] !== []) {
+                throw ValidationException::withMessages(['records' => $conversion['errors']]);
             }
-            $output = $this->standardizer->standardize($result['records'], $settings['columns']);
+            $output = $conversion['rows'];
             $this->authorizeInput($actor->fresh(), $run->input->fresh());
-            DB::transaction(function () use ($run, $actor, $output, $result): void {
+            DB::transaction(function () use ($run, $actor, $output, $result, $conversion): void {
                 $updated = BuiltInPipelineRun::query()->whereKey($run->id)->where('status', 'RUNNING')->where('deadline_at', '>', now())
                     ->update(['status' => 'SUCCEEDED', 'completed_at' => now(), 'output' => json_encode($output, JSON_THROW_ON_ERROR),
-                        'statistics' => json_encode(['scan_complete' => true, 'scanned' => $result['scanned'], 'included' => count($output)], JSON_THROW_ON_ERROR)]);
+                        'statistics' => json_encode(['scan_complete' => true, 'scanned' => $result['scanned'], 'included' => count($output),
+                            'rounded_cells' => count($conversion['warnings'])], JSON_THROW_ON_ERROR)]);
                 if ($updated !== 1) {
                     return;
                 }
@@ -289,32 +318,7 @@ class StandardizationService
     private function read(WarehouseDatasetVersion $input, array $options, bool $sample, ?callable $checkpoint = null): array
     {
         $limits = config('tabular.limits');
-        $disk = Storage::disk($input->storageDisk());
-        $stream = $disk->readStream($input->file_path);
-        if (! is_resource($stream)) {
-            throw ValidationException::withMessages(['input' => 'The preserved original is unavailable.']);
-        }
-        $bytes = '';
-        try {
-            while (! feof($stream)) {
-                if ($checkpoint !== null) {
-                    $checkpoint();
-                }
-                $chunk = fread($stream, 8192);
-                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                    throw ValidationException::withMessages(['input' => 'The original could not be read completely.']);
-                }
-                $bytes .= $chunk;
-                if (strlen($bytes) > $limits['bytes']) {
-                    throw ValidationException::withMessages(['input' => 'The original exceeds the supported file size.']);
-                }
-            }
-        } finally {
-            fclose($stream);
-        }
-        if (! hash_equals($input->checksum, hash('sha256', $bytes))) {
-            throw ValidationException::withMessages(['input' => 'The preserved original checksum changed.']);
-        }
+        $bytes = $this->preservedBytes($input, $limits, $checkpoint);
         $records = [];
         $headers = [];
         $scanned = 0;
@@ -353,10 +357,48 @@ class StandardizationService
                     fclose($csv);
                 }
             } else {
-                $this->guardSpreadsheetArchive($bytes);
-                foreach ($this->reader->xlsx($bytes, filled($options['sheet'] ?? null) ? $options['sheet'] : null) as $row) {
+                if ($input->format === 'XLSX') {
+                    $this->guardSpreadsheetArchive($bytes);
+                }
+                $range = Validator::make([
+                    'header_row' => $options['header_row'] ?? 1,
+                    'first_row' => $options['first_row'] ?? ((int) ($options['header_row'] ?? 1) + 1),
+                    'last_row' => $options['last_row'] ?? null,
+                    'excluded_rows' => $options['excluded_rows'] ?? null,
+                ], [
+                    'header_row' => ['required', 'integer', 'min:1', 'max:9999'],
+                    'first_row' => ['required', 'integer', 'gt:header_row', 'max:10000'],
+                    'last_row' => ['nullable', 'integer', 'min:1', 'max:10000', 'gte:first_row'],
+                    'excluded_rows' => ['nullable', 'string', 'max:500', 'regex:/^\s*\d+(?:\s*,\s*\d+)*\s*$/'],
+                ])->validate();
+                $headerRow = (int) $range['header_row'];
+                $firstRow = (int) $range['first_row'];
+                $lastRow = isset($range['last_row']) ? (int) $range['last_row'] : null;
+                $excludedRows = filled($range['excluded_rows'] ?? null)
+                    ? array_fill_keys(array_map('intval', explode(',', $range['excluded_rows'])), true) : [];
+                if (collect(array_keys($excludedRows))->contains(fn (int $row): bool => $row < $firstRow || ($lastRow !== null && $row > $lastRow))) {
+                    throw ValidationException::withMessages(['excluded_rows' => 'Exclude only data rows within the selected range.']);
+                }
+                $sheet = filled($options['sheet'] ?? null) ? $options['sheet'] : null;
+                $source = $input->format === 'XLS'
+                    ? $this->reader->xls(
+                        $bytes, $sheet,
+                        $sample ? min($lastRow ?? 10000, $firstRow + 1000) : ($lastRow ?? $limits['records']),
+                        ! $sample && $lastRow === null,
+                    )
+                    : $this->reader->xlsx($bytes, $sheet);
+                foreach ($source as $row) {
                     if ($checkpoint !== null) {
                         $checkpoint();
+                    }
+                    if ($row['row'] < $headerRow) {
+                        continue;
+                    }
+                    if ($lastRow !== null && $row['row'] > $lastRow) {
+                        break;
+                    }
+                    if ($row['row'] !== $headerRow && ($row['row'] < $firstRow || isset($excludedRows[$row['row']]))) {
+                        continue;
                     }
                     if (++$scanned > ($sample ? 1001 : $limits['records'])) {
                         if ($sample) {
@@ -367,13 +409,16 @@ class StandardizationService
                     if ($row['formula_results'] !== []) {
                         throw ValidationException::withMessages(['input' => 'Formula cells cannot be standardized. Upload values instead.']);
                     }
+                    if ($row['row'] !== $headerRow && $row['empty']) {
+                        continue;
+                    }
                     $values = $row['values'];
                     $this->guardRecord($values, $limits);
-                    if ($scanned === 1) {
+                    if ($row['row'] === $headerRow) {
                         $headers = array_map(fn ($value): string => (string) $value, $values);
                     } else {
                         $records[] = ['values' => $values,
-                            'locator' => 'xlsx:'.$row['sheet'].':row:'.$row['row']];
+                            'locator' => strtolower($input->format).':'.$row['sheet'].':row:'.$row['row']];
                     }
                 }
             }
@@ -395,6 +440,39 @@ class StandardizationService
         }
 
         return ['headers' => $headers, 'records' => $sample ? array_slice($records, 0, 100) : $records, 'scanned' => $scanned];
+    }
+
+    /** @param array<string, int> $limits */
+    private function preservedBytes(WarehouseDatasetVersion $input, array $limits, ?callable $checkpoint = null): string
+    {
+        $disk = Storage::disk($input->storageDisk());
+        $stream = $disk->readStream($input->file_path);
+        if (! is_resource($stream)) {
+            throw ValidationException::withMessages(['input' => 'The preserved original is unavailable.']);
+        }
+        $bytes = '';
+        try {
+            while (! feof($stream)) {
+                if ($checkpoint !== null) {
+                    $checkpoint();
+                }
+                $chunk = fread($stream, 8192);
+                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                    throw ValidationException::withMessages(['input' => 'The original could not be read completely.']);
+                }
+                $bytes .= $chunk;
+                if (strlen($bytes) > $limits['bytes']) {
+                    throw ValidationException::withMessages(['input' => 'The original exceeds the supported file size.']);
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+        if (! hash_equals($input->checksum, hash('sha256', $bytes))) {
+            throw ValidationException::withMessages(['input' => 'The preserved original checksum changed.']);
+        }
+
+        return $bytes;
     }
 
     private function guardSpreadsheetArchive(string $bytes): void

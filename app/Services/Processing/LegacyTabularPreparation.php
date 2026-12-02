@@ -69,7 +69,10 @@ class LegacyTabularPreparation
             $headers = [];
             $nonemptyRow = 0;
             $sheetName = filled($configuration['sheet_name'] ?? null) ? $configuration['sheet_name'] : null;
-            foreach ($this->reader->xlsx($payload, $sheetName) as $raw) {
+            $source = $format === 'XLS'
+                ? $this->reader->xls($payload, $sheetName, $bounded ? 1001 : null, ! $bounded)
+                : $this->reader->xlsx($payload, $sheetName);
+            foreach ($source as $raw) {
                 if ($raw['empty']) {
                     continue;
                 }
@@ -94,7 +97,7 @@ class LegacyTabularPreparation
                 }
                 if ($limit === null || count($records) < $limit) {
                     if ($limit === null) {
-                        $locators[] = 'xlsx:'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.$raw['row'];
+                        $locators[] = strtolower($format).':'.($configuration['sheet_name'] ?? 'first-sheet').':row:'.$raw['row'];
                     }
                     $records[] = $row;
                 }

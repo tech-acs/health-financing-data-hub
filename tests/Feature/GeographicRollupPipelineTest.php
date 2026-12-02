@@ -16,7 +16,14 @@ test('geographic roll-up appears next to tabular preparation and has its own sta
 
     $this->actingAs($user)->get(route('processing.pipelines.index'))
         ->assertSuccessful()->assertSee('Tabular dataset preparation')
+        ->assertSee('Choose a pipeline')->assertSee('CSV, XLS, or XLSX lake version')
+        ->assertSee('Table for warehouse review')->assertSee('View tabular pipeline')
+        ->assertSee(route('processing.tabular.index'))
         ->assertSee('Geographic roll-up')->assertSee(route('processing.geography.index'))
+        ->assertSee('Geographic outputs for warehouse review')->assertSee('View geographic pipeline')
+        ->assertSee('HAPT handoff')->assertSee('View HAPT pipeline')
+        ->assertSee('Nothing is sent to HAPT automatically.')
+        ->assertSee(route('processing.hapt.index'))
         ->assertDontSee('Provider register preparation')
         ->assertSee('Advanced processing workflows')
         ->assertDontSee('Workflows &amp; runs', false);

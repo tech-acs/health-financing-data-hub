@@ -5,7 +5,6 @@ namespace App\View\Components\Layout;
 use App\Models\DataSource;
 use App\Models\DomainConcept;
 use App\Models\Geography;
-use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
@@ -55,8 +54,7 @@ class Sidebar extends Component
             [
                 'label' => 'Applications',
                 'items' => array_filter([
-                    $this->child('NHA', 'workspace.sha.accounts', activeRoutes: ['workspace.sha.accounts', 'workspace.sha.accounts.view', 'workspace.sha.accounts.create', 'workspace.sha.rounds'], visible: Gate::allows('viewAny', ShaAccount::class)) + ['icon' => 'accounts'],
-                    ['label' => 'HSA', 'icon' => 'accounts', 'unavailable' => true],
+                    $this->child('NHA working report', 'applications.nha.report', visible: Gate::allows('view:exchange-datasets')) + ['icon' => 'accounts'],
                 ], $this->visibleItem(...)),
             ],
         ], fn (array $module): bool => $module['items'] !== []));

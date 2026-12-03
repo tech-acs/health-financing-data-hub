@@ -2,6 +2,7 @@
 
 use App\Enums\PresentationModule;
 use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\NhaWorkingReportController;
 use App\Http\Middleware\EnsureCountryScope;
 use App\Http\Middleware\EnsureInstanceConfigured;
 use App\Http\Middleware\PersistAccountingRound;
@@ -79,6 +80,12 @@ Route::middleware([
     Route::livewire('/dashboard', 'pages::dashboard.index')->name('dashboard');
 
     Route::view('/design-system', 'design-system')->name('design-system');
+    Route::get('/applications/nha/report', NhaWorkingReportController::class)
+        ->can('view:exchange-datasets')->name('applications.nha.report');
+    Route::get('/applications/nha/report/{dataset}/csv', [NhaWorkingReportController::class, 'csv'])
+        ->can('export:exchange-datasets')->name('applications.nha.report.csv');
+    Route::get('/applications/nha/report/{dataset}/pdf', [NhaWorkingReportController::class, 'pdf'])
+        ->can('export:exchange-datasets')->name('applications.nha.report.pdf');
 
     Route::livewire('/data-lake/datasets', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');

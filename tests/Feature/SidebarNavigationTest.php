@@ -8,12 +8,14 @@ test('the sidebar presents the reorganized navigation for administrators', funct
         ->assertSuccessful()
         ->assertSeeInOrder([
             'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines',
-            'Data warehouse', 'Catalogue', 'Applications', 'NHA', 'HSA', 'Unavailable',
+            'Data warehouse', 'Catalogue', 'Applications', 'NHA working report',
             'System', 'Access control', 'Users', 'Roles', 'Authorization & audit',
             'Reference catalogues', 'Domain concepts', 'Geographies', 'Sources',
             'Provider types', 'Providers', 'Source systems', 'Authorization grants', 'Ingestion pipelines',
         ])
-        ->assertSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
+        ->assertSee('href="'.route('applications.nha.report', [], false).'"', false)
+        ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
+        ->assertDontSee('HSA')
         ->assertDontSee('data-sidebar-context', false)
         ->assertDontSee('data-release-summary', false)
         ->assertDontSee('sidebar-system-presentation-exports-children', false);
@@ -25,7 +27,7 @@ test('sidebar navigation respects existing permissions', function () {
         ->assertSuccessful()
         ->assertDontSee('sidebar-system-access-children', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
-        ->assertSee('HSA');
+        ->assertDontSee('HSA');
 });
 
 test('direct navigation marks the current workspace as active', function () {

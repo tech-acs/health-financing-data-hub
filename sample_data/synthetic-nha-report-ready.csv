@@ -1,0 +1,6 @@
+period,geography,expenditure_type,value,currency,HC,HC_version,HF,HF_version
+2024,national,CURRENT,100.00,ETB,HC.1.1,SHA-2011,HF.1.1,SHA-2011
+2024,national,CURRENT,30.00,ETB,HC.1.3,SHA-2011,HF.3,SHA-2011
+2024,national,CURRENT,20.00,ETB,HC.5.1,SHA-2011,HF.3,SHA-2011
+2024,national,CURRENT,50.00,ETB,HC.6,SHA-2011,HF.1.1,SHA-2011
+2024,national,CAPITAL,15.00,ETB,,,,

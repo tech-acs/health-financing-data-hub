@@ -129,6 +129,64 @@ class ExchangeDatasetService
         return $dataset;
     }
 
+    /** @param list<string> $headers */
+    public function admitPassThrough(User $actor, BuiltInPipelineRun $run, array $headers): ExchangeDataset
+    {
+        $this->authorizeCapability($actor, 'admit:tabular-datasets');
+        abort_unless($run->pipeline === 'pass-through' && $run->status === 'RUNNING'
+            && $run->executed_by_user_id === $actor->id && $run->country_code === $actor->country_code, 403);
+        $input = $run->input;
+        $this->warehouse->authorizeProcessing($actor, $input);
+        $this->warehouse->authorizeResultDisclosure($actor, $input);
+        abort_unless($input->source_authorization_grant_id !== null && hash_equals($input->checksum, $run->input_checksum)
+            && $headers !== [] && count($headers) === count(array_unique($headers))
+            && count($run->output) > 0, 403);
+        foreach ($run->output as $record) {
+            if (array_keys($record['data'] ?? []) !== $headers) {
+                throw ValidationException::withMessages(['admission' => 'The pass-through output differs from the original CSV header.']);
+            }
+        }
+        $key = 'pass-through-'.$input->id;
+        if (ExchangeAdmissionPolicy::query()->where('country_code', $actor->country_code)
+            ->where('dataset_key', $key)->where('requires_review', true)->exists()) {
+            throw ValidationException::withMessages(['admission' => 'This series requires independent review; pass-through admission is blocked.']);
+        }
+        $conditions = [$this->warehouse->exchangeConditions($actor, $input->id)];
+
+        return DB::transaction(function () use ($actor, $run, $input, $headers, $conditions, $key): ExchangeDataset {
+            ApplicationInstance::query()->lockForUpdate()->firstOrFail();
+            $existing = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+            $fields = array_map(fn (string $name): array => ['name' => $name, 'type' => 'string', 'meaning' => 'Unchanged source field '.$name, 'required' => false], $headers);
+            ExchangeDatasetEdition::query()->insertOrIgnore([
+                'country_code' => $actor->country_code, 'dataset_key' => $key,
+                'coverage' => $input->edition->coverage, 'last_version' => 0,
+            ]);
+            $edition = ExchangeDatasetEdition::query()->where('country_code', $actor->country_code)
+                ->where('dataset_key', $key)->where('coverage', $input->edition->coverage)->lockForUpdate()->firstOrFail();
+            $this->guardTabularSeries($actor->country_code, $key, $fields);
+            $edition->increment('last_version');
+            $dataset = ExchangeDataset::create([
+                'country_code' => $actor->country_code, 'built_in_pipeline_run_id' => $run->id,
+                'exchange_dataset_edition_id' => $edition->id, 'version_number' => $edition->last_version,
+                'output_name' => 'table', 'records' => $run->output,
+                'metadata' => [
+                    'dataset_key' => $key, 'name' => $input->edition->series->name.' (pass-through)',
+                    'coverage' => $input->edition->coverage, 'fields' => $fields,
+                    'quality' => ['status' => 'PASSED', 'findings' => []],
+                    'provenance' => ['workflow' => 'Pass-through (no transformation)', 'run_id' => $run->id,
+                        'input' => ['lake_version_id' => $input->id, 'checksum' => $run->input_checksum]],
+                    'access_conditions' => $conditions, 'availability' => 'EXCHANGE_ONLY',
+                ],
+            ]);
+            $this->dependencies->record($actor->country_code, 'warehouse', $input->id, 'exchange', $dataset->id);
+
+            return $dataset;
+        });
+    }
+
     public function admitBuiltIn(User $actor, BuiltInPipelineRun $run): ExchangeDataset
     {
         return $this->admitTabular($actor, $run);

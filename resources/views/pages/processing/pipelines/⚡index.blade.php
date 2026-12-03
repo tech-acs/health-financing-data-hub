@@ -17,6 +17,17 @@ new class extends Component {};
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <x-ui.card class="flex h-full flex-col gap-5">
                 <div class="space-y-2">
+                    <h3 class="text-base font-semibold text-foreground">Pass-through</h3>
+                    <p class="text-sm leading-6 text-muted">No processing or transformation. Validate an already-ready CSV and admit its unchanged rows to the warehouse.</p>
+                </div>
+                <dl class="grid gap-3 border-t border-border pt-4 text-sm">
+                    <div><dt class="text-xs font-semibold uppercase tracking-wide text-muted">Input</dt><dd class="mt-1 text-foreground">Authorized CSV lake version</dd></div>
+                    <div><dt class="text-xs font-semibold uppercase tracking-wide text-muted">Outcome</dt><dd class="mt-1 text-foreground">Unchanged fields and values in an admitted warehouse version</dd></div>
+                </dl>
+                <div class="mt-auto pt-1"><x-ui.button :href="route('processing.pass-through.index')" variant="secondary">View pass-through pipeline</x-ui.button></div>
+            </x-ui.card>
+            <x-ui.card class="flex h-full flex-col gap-5">
+                <div class="space-y-2">
                     <h3 class="text-base font-semibold text-foreground">Tabular dataset preparation</h3>
                     <p class="text-sm leading-6 text-muted">Select columns and types to turn a source table into a standardized dataset.</p>
                 </div>

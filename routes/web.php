@@ -93,6 +93,8 @@ Route::middleware([
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
+    Route::livewire('/processing/pass-through', 'pages::processing.pass-through.index')->name('processing.pass-through.index');
+    Route::livewire('/processing/pass-through/runs/{run}', 'pages::processing.pass-through.index')->name('processing.pass-through.show');
     Route::livewire('/processing/tabular', 'pages::processing.tabular.index')->name('processing.tabular.index');
     Route::livewire('/processing/tabular/start', 'pages::processing.tabular.start')->name('processing.tabular.start');
     Route::livewire('/processing/tabular/runs/{run}', 'pages::processing.tabular.show')->name('processing.tabular.show');

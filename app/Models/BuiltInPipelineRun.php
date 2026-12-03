@@ -21,7 +21,7 @@ class BuiltInPipelineRun extends Model
     protected static function booted(): void
     {
         static::updating(function (self $run): void {
-            if (in_array($run->getRawOriginal('pipeline'), ['tabular', 'standardize'], true)
+            if (in_array($run->getRawOriginal('pipeline'), ['tabular', 'standardize', 'pass-through'], true)
                 && array_diff(array_keys($run->getDirty()), ['status', 'output', 'findings', 'runtime', 'statistics', 'started_at', 'deadline_at', 'completed_at', 'updated_at']) !== []) {
                 throw new \LogicException('Pinned tabular inputs and configuration are immutable.');
             }

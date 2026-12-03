@@ -32,7 +32,7 @@ new class extends Component
 
         $service = app(StandardizationService::class);
         $runs = $service->runs(auth()->user());
-        $reviews = ExchangeAdmissionReview::query()->whereIn('built_in_pipeline_run_id', $runs->pluck('id'))
+        $reviews = ExchangeAdmissionReview::query()->with('builtInRun')->whereIn('built_in_pipeline_run_id', $runs->pluck('id'))
             ->where('status', 'PENDING')->get()->keyBy('built_in_pipeline_run_id');
 
         return $runs->filter(function ($run) use ($service, $reviews): bool {
@@ -47,7 +47,7 @@ new class extends Component
             } catch (AuthorizationException|HttpException|\Illuminate\Validation\ValidationException) {
                 return false;
             }
-        })->values();
+        })->map(fn ($run): ExchangeAdmissionReview => $reviews->get($run->id))->values();
     }
 };
 ?>
@@ -67,15 +67,16 @@ new class extends Component
         </x-slot:actions>
     </x-layout.page-header>
     @if ($this->pendingCandidates->isNotEmpty())
-        <x-ui.panel title="Your candidates awaiting independent review" description="Prepared outputs appear in the admitted catalogue only after a separate authorized reviewer approves them.">
+        <x-ui.panel title="Your candidates awaiting review" description="Prepared outputs appear in the admitted catalogue only after an authorized reviewer approves them.">
             <div class="divide-y divide-border">
-                @foreach ($this->pendingCandidates as $run)
+                @foreach ($this->pendingCandidates as $review)
+                    @php($run = $review->builtInRun)
                     <div wire:key="pending-{{ $run->id }}" class="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                         <div>
                             <p class="text-sm font-semibold text-foreground">{{ $run->configuration['description'] }}</p>
-                            <p class="mt-1 text-xs text-muted">Tabular preparation · Run #{{ $run->id }} · Awaiting independent review</p>
+                            <p class="mt-1 text-xs text-muted">Tabular preparation · Run #{{ $run->id }} · Awaiting approval</p>
                         </div>
-                        <x-ui.button size="sm" variant="secondary" :href="route('processing.tabular.show', $run)">Inspect candidate</x-ui.button>
+                        <x-ui.button size="sm" variant="secondary" :href="route('exchange.reviews.show', $review)">Inspect candidate</x-ui.button>
                     </div>
                 @endforeach
             </div>

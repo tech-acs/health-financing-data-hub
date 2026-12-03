@@ -48,7 +48,10 @@ test('a pinned lake original produces a reviewable HAPT handoff and paired workb
     $dataset = ExchangeDataset::query()->sole();
     expect($dataset->metadata['handoff']['source_name'])->toBe($version->edition->series->dataSource->name)
         ->and($dataset->records)->toHaveCount(2);
-    $this->actingAs($manager)->get(route('exchange.datasets.show', $dataset))->assertSuccessful()->assertSee('Export HAPT handoff');
+    $detail = $this->actingAs($manager)->get(route('exchange.datasets.show', $dataset));
+    $detail->assertSuccessful()->assertSee('Export HAPT handoff');
+    $handoffLink = explode('>', (string) str($detail->getContent())->after('href="'.route('exchange.datasets.hapt-export', $dataset).'"'), 2)[0];
+    expect($handoffLink)->not->toContain('wire:navigate');
     $response = $this->get(route('exchange.datasets.hapt-export', $dataset));
     $response->assertSuccessful()->assertDownload('hapt-handoff-'.$dataset->id.'.zip');
     $zip = new ZipArchive;

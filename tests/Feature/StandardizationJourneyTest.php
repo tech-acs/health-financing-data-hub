@@ -107,6 +107,76 @@ test('csv, xls, and xlsx runs create exact review candidates and only independen
     expect(ExchangeDataset::count())->toBe(1);
 })->with(['CSV', 'XLS', 'XLSX']);
 
+test('a prepared numeric year column can pass admission without a false schema change', function () {
+    [$executor, $reviewer, , $input] = standardizationScenario(bytes: "id,2010\n0007,42.5\n");
+    $run = app(StandardizationService::class)->start($executor, $input->id, [
+        ...standardizationOptions(),
+        'columns' => [
+            ['position' => 1, 'name' => 'Identifier', 'meaning' => 'Text identifier', 'type' => 'text'],
+            ['position' => 2, 'name' => '2010', 'meaning' => '2010 expenditure', 'type' => 'decimal', 'scale' => 2],
+        ],
+    ]);
+    app(StandardizationService::class)->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+
+    app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Verified year column and original.');
+
+    expect($review->fresh()->status)->toBe('APPROVED')
+        ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole()->records[0]['data']['2010'])->toBe('42.50');
+});
+
+test('an admitted dataset presents its records as a table and keeps technical provenance behind a dialog', function () {
+    [$executor, $reviewer, , $input] = standardizationScenario(bytes: "id,2010\n0007,42.5\n");
+    $run = app(StandardizationService::class)->start($executor, $input->id, [
+        ...standardizationOptions(),
+        'columns' => [
+            ['position' => 1, 'name' => 'Identifier', 'meaning' => 'Text identifier', 'type' => 'text'],
+            ['position' => 2, 'name' => '2010', 'meaning' => '2010 expenditure', 'type' => 'decimal', 'scale' => 2],
+        ],
+    ]);
+    app(StandardizationService::class)->process($run->id);
+    app(ExchangeDatasetService::class)->decide($reviewer, ExchangeAdmissionReview::query()->sole(), 'APPROVED', 'Verified year column and original.');
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+
+    $page = Livewire::actingAs($executor)->test('pages::exchange.datasets.show', ['dataset' => $dataset->id])
+        ->assertSee('Prepared values and original source record coordinates')
+        ->assertSee('Source record')
+        ->assertSee('Identifier')
+        ->assertSee('2010')
+        ->assertSee('42.50')
+        ->assertSee('View technical details')
+        ->assertSee('Admission does not publish data publicly or establish fitness for a particular application.')
+        ->assertDontSee('Version-specific field relationships')
+        ->assertDontSee('Run configuration')
+        ->call('openTechnicalDetails')
+        ->assertSee('Run configuration')
+        ->call('closeTechnicalDetails')
+        ->assertDontSee('Run configuration');
+
+    $actions = (string) str($page->html())->between('<nav aria-label="Dataset actions"', '</nav>');
+    expect($actions)->toContain('View relationships', 'Export CSV', 'Select as current')
+        ->not->toContain('Back to catalogue')
+        ->and($actions)->toContain('lg:flex-nowrap');
+    $exportLink = explode('>', (string) str($actions)->after('href="'.route('exchange.datasets.export', $dataset).'"'), 2)[0];
+    expect($exportLink)->not->toContain('wire:navigate');
+});
+
+test('admission still rejects a prepared row with a genuinely different column name', function () {
+    [$executor, $reviewer, , $input] = standardizationScenario();
+    $run = app(StandardizationService::class)->start($executor, $input->id, standardizationOptions());
+    app(StandardizationService::class)->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+    $output = $run->fresh()->output;
+    $output[0]['data']['unexpected'] = $output[0]['data']['amount'];
+    unset($output[0]['data']['amount']);
+    DB::table('built_in_pipeline_runs')->where('id', $run->id)->update(['output' => json_encode($output, JSON_THROW_ON_ERROR)]);
+
+    expect(fn () => app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Verified original source.'))
+        ->toThrow(ValidationException::class, 'The candidate schema changed.');
+    expect($review->fresh()->status)->toBe('PENDING')
+        ->and(ExchangeDataset::count())->toBe(0);
+});
+
 test('xls and xlsx versions are both available to the same authorized user', function () {
     [$executor, , $grant, $xls] = standardizationScenario('XLS');
     $xlsx = app(WarehouseCollectionService::class)->collect($executor,
@@ -310,7 +380,8 @@ test('a title before the first data row and a note inside the range require expl
     $service->process($run->id);
     expect($run->fresh()->status)->toBe('SUCCEEDED')
         ->and($run->fresh()->output)->toHaveCount(6);
-    $this->actingAs($executor)->get(route('processing.tabular.show', $run))
+    $review = ExchangeAdmissionReview::query()->sole();
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
         ->assertSuccessful()->assertSee('Worksheet rows used')->assertSee('Excluded 8');
     expect(fn () => $service->inspect($executor, $input->id, [...$range, 'excluded_rows' => '1']))
         ->toThrow(ValidationException::class);
@@ -324,19 +395,130 @@ test('pending candidate appears to its owner in the warehouse but not in the adm
     $review = ExchangeAdmissionReview::query()->sole();
 
     $this->actingAs($executor)->get(route('exchange.datasets.index'))
-        ->assertSuccessful()->assertSee('Your candidates awaiting independent review')
-        ->assertSee('Run #'.$run->id)->assertSee(route('processing.tabular.show', $run))
-        ->assertSee('No admitted datasets')->assertDontSee(route('exchange.reviews.show', $review));
-    $this->actingAs($executor)->get(route('processing.tabular.show', $run))
-        ->assertSee('You cannot approve your own run')
-        ->assertSee('Admission reviews')
+        ->assertSuccessful()->assertSee('Your candidates awaiting review')
+        ->assertSee('Run #'.$run->id)->assertSee(route('exchange.reviews.show', $review))
+        ->assertSee('No admitted datasets');
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
+        ->assertSuccessful()->assertSee('Awaiting independent approval')
         ->assertDontSee('wire:submit.prevent');
+    $this->actingAs($executor)->get(route('processing.tabular.show', $run))
+        ->assertRedirect(route('exchange.reviews.show', $review));
     $this->actingAs($reviewer)->get(route('exchange.reviews.show', $review))->assertSuccessful();
     $this->actingAs($reviewer)->get(route('exchange.datasets.index'))->assertDontSee('Your candidates awaiting independent review');
     $grant->update(['operations' => ['staging', 'access']]);
     $this->actingAs($executor)->get(route('exchange.datasets.index'))
-        ->assertDontSee('Your candidates awaiting independent review')->assertDontSee('Run #'.$run->id);
+        ->assertDontSee('Your candidates awaiting review')->assertDontSee('Run #'.$run->id);
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))->assertForbidden();
     expect(ExchangeDataset::count())->toBe(0);
+});
+
+test('candidate inspection never grants its run owner decision permission', function () {
+    [$executor, , , $input] = standardizationScenario();
+    $run = app(StandardizationService::class)->start($executor, $input->id, standardizationOptions());
+    app(StandardizationService::class)->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+
+    Livewire::actingAs($executor)->test('pages::exchange.reviews.index', ['review' => $review->id])
+        ->assertSee('Prepared rows')
+        ->assertDontSee('Approve and admit')
+        ->set('decisionFinding', 'Verified the original and values.')
+        ->call('decide', 'APPROVED')
+        ->assertForbidden();
+    expect($review->fresh()->status)->toBe('PENDING')
+        ->and(ExchangeDataset::count())->toBe(0);
+});
+
+test('the shared candidate page lets an authorized owner inspect rows beyond the first sample', function () {
+    $rows = implode('', array_map(fn (int $number): string => sprintf("%04d,12.50\n", $number), range(1, 27)));
+    [$executor, $reviewer, , $input] = standardizationScenario(bytes: "id,amount\n".$rows);
+    $run = app(StandardizationService::class)->start($executor, $input->id, standardizationOptions());
+    app(StandardizationService::class)->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+
+    Livewire::actingAs($executor)->test('pages::exchange.reviews.index', ['review' => $review->id])
+        ->assertSee('Source record')
+        ->assertSee('Prepared values and original source record coordinates')
+        ->assertSee('0001')->assertDontSee('0026')
+        ->call('changePreviewPage', 2)
+        ->assertSee('0026')->assertSee('Page 2 of 2')
+        ->assertDontSee('Approve and admit');
+
+    app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Verified source rows and schema.');
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
+        ->assertSuccessful()->assertSee('Approved and admitted');
+    $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    Livewire::actingAs($executor)->test('pages::exchange.datasets.show', ['dataset' => $dataset->id])
+        ->assertSee('0001')->assertDontSee('0026')
+        ->call('changePreviewPage', 2)
+        ->assertSee('0026')->assertSee('Page 2 of 2');
+    $this->actingAs($executor)->get(route('processing.tabular.show', $run))
+        ->assertRedirect(route('exchange.reviews.show', $review));
+});
+
+test('technical run details are hidden until requested on preparation and admission pages', function () {
+    [$executor, $reviewer, , $input] = standardizationScenario();
+    $service = app(StandardizationService::class);
+    $run = $service->start($executor, $input->id, standardizationOptions());
+    $service->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+
+    Livewire::actingAs($executor)->test('pages::exchange.reviews.index', ['review' => $review->id])
+        ->assertSee('View technical details')
+        ->assertDontSee('Run options')
+        ->assertDontSee('Runtime and scan')
+        ->call('openTechnicalDetails')
+        ->assertSee('Run options')
+        ->assertSee('Runtime and scan')
+        ->call('closeTechnicalDetails')
+        ->assertDontSee('Run options');
+
+    Livewire::actingAs($reviewer)->test('pages::exchange.reviews.index', ['review' => $review->id])
+        ->assertSee('View technical details')
+        ->assertDontSee('Run options')
+        ->call('openTechnicalDetails')
+        ->assertSee('Run options')
+        ->call('closeTechnicalDetails')
+        ->assertDontSee('Run options');
+});
+
+test('local reviewers may decide their own run without losing approval or source access checks', function () {
+    [$executor, , $grant, $input] = standardizationScenario();
+    $service = app(StandardizationService::class);
+    $run = $service->start($executor, $input->id, standardizationOptions());
+    $service->process($run->id);
+    $review = ExchangeAdmissionReview::query()->sole();
+    $exchange = app(ExchangeDatasetService::class);
+    $environment = app()->environment();
+
+    try {
+        app()->detectEnvironment(fn (): string => 'local');
+        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
+            ->assertSuccessful()
+            ->assertDontSee('You cannot approve your own run')
+            ->assertSee('Approve and admit');
+        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))->assertSuccessful();
+
+        $grant->authorizedUsers()->detach($executor->id);
+        expect(fn () => $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
+        $grant->authorizedUsers()->attach($executor->id);
+
+        $unprivileged = User::factory()->create();
+        $grant->authorizedUsers()->attach($unprivileged->id);
+        $this->actingAs($unprivileged)->get(route('exchange.reviews.show', $review))->assertForbidden();
+        expect(fn () => $exchange->decide($unprivileged, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
+
+        app()->detectEnvironment(fn (): string => 'production');
+        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
+            ->assertSuccessful()->assertDontSee('Approve and admit');
+        expect(fn () => $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
+        app()->detectEnvironment(fn (): string => 'local');
+
+        $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.');
+        expect($review->fresh()->reviewed_by_user_id)->toBe($executor->id)
+            ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeTrue();
+    } finally {
+        app()->detectEnvironment(fn (): string => $environment);
+    }
 });
 
 test('invalid values block the entire candidate and never enter the review queue', function () {
@@ -587,7 +769,8 @@ test('selecting decimal casts spreadsheet year values to the declared scale in p
         ->and($run->fresh()->output[0]['data']['2010'])->toBe('42.13')
         ->and($run->fresh()->output[1]['data']['2010'])->toBe('-1.24')
         ->and($run->fresh()->statistics['rounded_cells'])->toBe(2);
-    $this->actingAs($executor)->get(route('processing.tabular.show', $run))
+    $review = ExchangeAdmissionReview::query()->sole();
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
         ->assertSuccessful()->assertSee('Decimal values rounded')->assertSee('2 values were rounded half up');
 });
 
@@ -650,7 +833,8 @@ test('title case output names remain unchanged in the run warehouse metadata and
     $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole();
     expect(array_column($dataset->metadata['fields'], 'name'))->toBe(['Funding Source', 'Reported Amount (ETB)']);
     $this->actingAs($reviewer)->get(route('exchange.datasets.export', $dataset))
-        ->assertSuccessful()->assertStreamedContent("\"Funding Source\",\"Reported Amount (ETB)\"\n0007,12.50\n");
+        ->assertSuccessful()->assertDownload('warehouse-dataset-'.$dataset->id.'.csv')
+        ->assertStreamedContent("\"Funding Source\",\"Reported Amount (ETB)\"\n0007,12.50\n");
     $this->actingAs($executor)->get(route('exchange.datasets.show', $dataset))
         ->assertSuccessful()->assertSee('Funding Source')->assertSee('View relationships')->assertDontSee('Record relationship');
     $this->get(route('exchange.datasets.relationships.index', $dataset))->assertSuccessful()->assertSee('No relationships');

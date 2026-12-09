@@ -3,7 +3,6 @@
 use App\Enums\CollectionRunStatus;
 use App\Enums\SourceIngestionPipelineStatus;
 use App\Enums\SourcePeriodType;
-use App\Enums\SourceSubmissionStatus;
 use App\Models\CollectionRun;
 use App\Models\Geography;
 use App\Models\SourceAuthorizationGrant;
@@ -11,6 +10,7 @@ use App\Models\SourceIngestionPipeline;
 use App\Models\SourceIngestionPipelineStep;
 use App\Models\SourceSubmission;
 use App\Models\User;
+use App\Models\WarehouseDatasetVersion;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
 use App\Services\SourceIngestionPipelines\Pipes\ApiPullPipe;
 use App\Services\SourceIngestionPipelines\SourceIngestionPipelineRunner;
@@ -271,6 +271,7 @@ test('SFTP pickup preserves a file without file parser decoding', function () {
 });
 
 test('an authorized operator can run an active acquisition pipeline now', function () {
+    Storage::fake(config('filesystems.default'));
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $grant->authorizedUsers()->attach($administrator->id);
@@ -299,25 +300,26 @@ test('an authorized operator can run an active acquisition pipeline now', functi
         ['position' => 3, 'adapter_key' => 'aggregation', 'adapter_version' => '1.0.0', 'configuration' => ['target_level' => 'national']],
     ]);
 
-    $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+    $version = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
         'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => '2025-01-12 08:30:00',
         'provenance_uri' => 'https://source.example.test/api/data',
     ]);
 
-    expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
-        ->and($submission->payload_content)->toContain('API source')
-        ->and($submission->stagedSource->payload_manifest['pipeline']['acquisition']['adapter'])->toBe('api_pull')
-        ->and($submission->stagedSource->rows)->toHaveCount(2)
-        ->and($submission->stagedSource->rows->pluck('value')->all())->toBe(['125.00000000', '75.00000000'])
-        ->and($submission->stagedSource->payload_manifest['pipeline'])->not->toHaveKey('aggregation')
-        ->and($submission->stagedSource->authorization_snapshot['grant_id'])->toBe($grant->id)
-        ->and($submission->stagedSource->source_ingestion_pipeline_id)->toBe($pipeline->id)
-        ->and($submission->stagedSource->payload_content)->toBe($submission->payload_content)
-        ->and($submission->extracted_at->format('Y-m-d H:i:s'))->toBe('2025-01-12 08:30:00')
-        ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content));
+    $payload = Storage::disk(config('filesystems.default'))->get($version->file_path);
+    expect($version->status)->toBe('PRESERVED')
+        ->and($payload)->toContain('API source')
+        ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull')
+        ->and($version->pipeline_manifest)->not->toHaveKey('aggregation')
+        ->and($version->pipeline_manifest['source_metadata']['extracted_at'])->toBe('2025-01-12 08:30:00')
+        ->and($version->source_ingestion_pipeline_id)->toBe($pipeline->id)
+        ->and($version->source_authorization_grant_id)->toBe($grant->id)
+        ->and($version->checksum)->toBe(hash('sha256', $payload));
     expect(CollectionRun::query()->sole()->status)->toBe(CollectionRunStatus::Collected)
-        ->and(CollectionRun::query()->sole()->source_submission_id)->toBe($submission->id);
+        ->and(CollectionRun::query()->sole()->warehouse_dataset_version_id)->toBe($version->id)
+        ->and(CollectionRun::query()->sole()->source_submission_id)->toBeNull();
+    $this->actingAs($administrator)->get(route('warehouse.datasets.show', $version))
+        ->assertSuccessful()->assertSee('Source extracted at')->assertSee('2025-01-12 08:30:00');
 
     Http::assertSentCount(1);
 
@@ -334,13 +336,14 @@ test('an authorized operator can run an active acquisition pipeline now', functi
         ->set('provenanceUri', 'https://source.example.test/api/data')
         ->call('runPipeline')
         ->assertHasNoErrors()
-        ->assertSet('warningMessage', 'No new source data was found. The existing staged submission ('.$submission->submission_id.') was reused.')
-        ->assertSet('successMessage', null);
-    expect(SourceSubmission::query()->count())->toBe(1)
+        ->assertRedirect(route('warehouse.datasets.show', $version));
+    expect(SourceSubmission::query()->count())->toBe(0)
+        ->and(WarehouseDatasetVersion::query()->count())->toBe(1)
         ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Unchanged);
 });
 
-test('Run now preserves and stages an SFTP pickup as an SFTP submission', function () {
+test('Run now preserves an SFTP pickup as a governed lake version', function () {
+    Storage::fake(config('filesystems.default'));
     $administrator = User::factory()->administrator()->create();
     $grant = pipelineGrant($administrator);
     $grant->authorizedUsers()->attach($administrator->id);
@@ -357,22 +360,22 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
         ['position' => 2, 'adapter_key' => 'file_parser', 'adapter_version' => '1.0.0', 'configuration' => []],
     ]);
 
-    $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+    $version = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
         'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
         'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
     ]);
 
-    expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
-        ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content))
-        ->and($submission->stagedSource->rows)->toHaveCount(1);
+    expect($version->status)->toBe('PRESERVED')
+        ->and($version->checksum)->toBe(hash('sha256', Storage::disk(config('filesystems.default'))->get($version->file_path)))
+        ->and($version->pipeline_manifest['source_metadata']['vintage'])->toBe('2024');
 
     $unchanged = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
         'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
         'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
     ]);
-    expect($unchanged->id)->toBe($submission->id)
+    expect($unchanged->id)->toBe($version->id)
         ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Unchanged);
 
     Storage::disk('source-pickup')->put('exports/health.csv', "concept,source_label,value,unit,period,geography\ntotal_health_expenditure,SFTP source,130,ETB,2024,national");
@@ -381,10 +384,20 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
         'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
         'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
     ]);
-    expect($corrected->id)->not->toBe($submission->id)
-        ->and($corrected->status)->toBe(SourceSubmissionStatus::Staged)
+    expect($corrected->id)->not->toBe($version->id)
+        ->and($corrected->status)->toBe('PRESERVED')
         ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Collected)
         ->and(CollectionRun::query()->count())->toBe(3);
+
+    Storage::disk('source-pickup')->put('exports/health.csv', "concept,source_label,value,unit,period,geography\ntotal_health_expenditure,SFTP source,125,ETB,2024,national");
+    $restored = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+        'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
+        'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
+    ]);
+    expect($restored->id)->not->toBe($version->id)
+        ->and($restored->version_number)->toBe(3)
+        ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Collected);
 
     Storage::disk('source-pickup')->delete('exports/health.csv');
     expect(fn () => app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
@@ -394,7 +407,8 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
     ]))->toThrow(ValidationException::class);
     expect(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Failed)
         ->and(CollectionRun::query()->latest('id')->firstOrFail()->failure_code)->toBe('ACQUISITION_FAILED')
-        ->and(SourceSubmission::query()->count())->toBe(2);
+        ->and(WarehouseDatasetVersion::query()->count())->toBe(3)
+        ->and(SourceSubmission::query()->count())->toBe(0);
 });
 
 test('a malformed acquired payload is recorded separately from a missed delivery', function () {

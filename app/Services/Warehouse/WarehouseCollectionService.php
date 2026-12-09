@@ -4,6 +4,7 @@ namespace App\Services\Warehouse;
 
 use App\Enums\CollectionRunStatus;
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Enums\SourcePeriodType;
 use App\Models\CollectionRun;
 use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -197,7 +199,7 @@ class WarehouseCollectionService
     }
 
     /** @param array<string, mixed> $attributes */
-    public function collect(User $actor, array $attributes, ?UploadedFile $file = null): WarehouseDatasetVersion
+    public function collect(User $actor, array $attributes, ?UploadedFile $file = null, ?array $sourceMetadata = null): WarehouseDatasetVersion
     {
         $sourceWide = SourceAuthorizationGrant::query()->whereKey($attributes['grant_id'] ?? null)->value('source_wide');
         if ($sourceWide) {
@@ -232,6 +234,32 @@ class WarehouseCollectionService
         }
         $first = $pipeline->steps->first();
         $acquisition = in_array($first?->adapter_key, ['api_pull', 'sftp_pickup'], true);
+        if ($acquisition && $sourceMetadata === null) {
+            throw ValidationException::withMessages(['pipeline_id' => 'Use the governed pipeline run to supply source period type, vintage, extraction time, and provenance before acquisition.']);
+        }
+        if ($acquisition) {
+            Validator::make([...$sourceMetadata, 'provenance_uri' => $input['provenance_uri'] ?? null], [
+                'provenance_uri' => ['required', 'url'],
+                'period_type' => ['required', Rule::enum(SourcePeriodType::class)],
+                'vintage' => ['required', 'string', 'max:100'],
+                'extracted_at' => ['required', 'date'],
+                'concepts' => ['required', 'array', 'min:1'],
+                'concepts.*' => ['required', 'string'],
+                'period' => ['required', 'string'],
+                'geography' => ['required', 'string'],
+                'format' => ['required', 'string'],
+            ])->validate();
+            if ($sourceMetadata['period'] !== $input['period'] || $sourceMetadata['geography'] !== $input['geography']
+                || (! $sourceWide && (count($sourceMetadata['concepts']) !== 1 || $sourceMetadata['concepts'][0] !== $input['concept']))) {
+                throw ValidationException::withMessages(['pipeline_id' => 'Source metadata must match the authorized collection scope.']);
+            }
+            foreach ($sourceMetadata['concepts'] as $concept) {
+                $this->grants->authorizeForStaging($actor, [
+                    'grant_id' => $grant->id, 'concept' => $concept,
+                    'period' => $sourceMetadata['period'], 'geography' => $sourceMetadata['geography'],
+                ]);
+            }
+        }
         if ($acquisition === ($file !== null)) {
             throw ValidationException::withMessages(['file' => $acquisition ? 'This pipeline acquires its own source; do not upload a file.' : 'Upload a file for this source pipeline.']);
         }
@@ -249,9 +277,9 @@ class WarehouseCollectionService
             'source_ingestion_pipeline_id' => $pipeline->id,
             'source_authorization_grant_id' => $grant->id,
             'attempted_by_user_id' => $actor->id,
-            'channel' => 'lake',
+            'channel' => $sourceMetadata === null ? 'lake' : 'pipeline',
             'status' => CollectionRunStatus::Running,
-            'scope' => [...$scope, 'series_name' => $input['series_name'], 'coverage' => $input['coverage']],
+            'scope' => [...$scope, 'series_name' => $input['series_name'], 'coverage' => $input['coverage'], ...($sourceMetadata ?? [])],
             'started_at' => now(),
         ]);
         $disk = config('filesystems.default');
@@ -259,15 +287,21 @@ class WarehouseCollectionService
         $stored = false;
 
         try {
-            $context = $this->runner->preserve($pipeline, new IngestionPipelineContext($actor, $file?->get() ?? '', [
+            $acquisitionContext = new IngestionPipelineContext($actor, $file?->get() ?? '', [
                 'format' => strtoupper(substr((string) ($file?->getClientOriginalExtension() ?: 'BINARY'), 0, 20)),
                 'uploaded' => $file !== null,
-            ]));
+                ...($sourceMetadata ?? []),
+            ]);
+            $context = $this->runner->preserve($pipeline, $acquisitionContext);
+            if ($sourceMetadata !== null && strtoupper((string) ($context->metadata['format'] ?? '')) === 'JSON'
+                && ! json_validate($context->payload)) {
+                throw ValidationException::withMessages(['file' => 'The acquired JSON payload is not readable.']);
+            }
             $format = strtoupper((string) ($context->metadata['format'] ?? 'BINARY'));
             $checksum = hash('sha256', $context->payload);
             $run->update(['checksum' => $checksum]);
 
-            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $disk, $descriptions, $scope, $checksum, $run, &$stored): WarehouseDatasetVersion {
+            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $disk, $descriptions, $scope, $checksum, $run, $sourceMetadata, &$stored): WarehouseDatasetVersion {
                 $series = WarehouseDatasetSeries::query()->firstOrCreate(
                     ['data_source_id' => $grant->data_source_id, 'name' => $input['series_name']],
                     ['country_code' => $grant->country_code],
@@ -290,7 +324,8 @@ class WarehouseCollectionService
                     && $latest->format === $format
                     && $latest->provenance_uri === ($input['provenance_uri'] ?? null)
                     && $latest->authorized_scope === $scope
-                    && data_get($latest->pipeline_manifest, 'field_descriptions', []) === $descriptions) {
+                    && data_get($latest->pipeline_manifest, 'field_descriptions', []) === $descriptions
+                    && data_get($latest->pipeline_manifest, 'source_metadata') === $sourceMetadata) {
                     $run->update([
                         'status' => CollectionRunStatus::Unchanged,
                         'warehouse_dataset_version_id' => $latest->id,
@@ -319,7 +354,7 @@ class WarehouseCollectionService
                     'checksum' => $checksum,
                     'preview' => [],
                     'findings' => [],
-                    'pipeline_manifest' => [...$context->manifest, 'storage_disk' => $disk, 'mime_type' => $file?->getMimeType(), 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
+                    'pipeline_manifest' => [...$context->manifest, 'source_metadata' => $sourceMetadata, 'storage_disk' => $disk, 'mime_type' => $file?->getMimeType(), 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
                         'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
                     'authorized_scope' => $scope,
                 ]);
@@ -336,9 +371,13 @@ class WarehouseCollectionService
                 Storage::disk($disk)->delete($path);
             }
             $run->refresh();
+            $acquired = isset($acquisitionContext) && array_key_exists('acquisition', $acquisitionContext->manifest);
             $run->update([
                 'status' => CollectionRunStatus::Failed,
-                'failure_code' => $exception instanceof ValidationException ? 'VALIDATION_FAILED' : 'COLLECTION_FAILED',
+                'checksum' => $acquired && $run->checksum === null ? hash('sha256', $acquisitionContext->payload) : $run->checksum,
+                'failure_code' => $exception instanceof ValidationException
+                    ? ($sourceMetadata !== null && $run->checksum === null ? ($acquired ? 'PAYLOAD_INVALID' : 'ACQUISITION_FAILED') : 'VALIDATION_FAILED')
+                    : 'COLLECTION_FAILED',
                 'completed_at' => now(),
             ]);
 

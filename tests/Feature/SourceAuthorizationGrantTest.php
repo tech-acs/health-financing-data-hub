@@ -11,6 +11,7 @@ use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
 use App\Models\User;
 use App\Services\SourceAuthorizationGrantService;
+use App\View\Components\Layout\Sidebar;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -326,6 +327,23 @@ test('system submenus follow setup dependency order', function () {
         ->assertSee('aria-controls="sidebar-system-access-children"', false)
         ->assertSee('aria-label="Toggle Presentation &amp; exports submenu"', false)
         ->assertSee('aria-controls="sidebar-system-presentation-exports-children"', false);
+});
+
+test('supporting reference registries share one permission-filtered system group', function () {
+    $administrator = User::factory()->administrator()->create();
+    $this->actingAs($administrator);
+
+    $groups = collect(app(Sidebar::class)->systemGroups);
+    $references = $groups->firstWhere('label', 'Reference catalogues');
+    $sources = $groups->firstWhere('label', 'Sources');
+
+    expect(collect($references['children'])->pluck('label')->all())->toBe([
+        'Domain concepts', 'Geographies', 'Reporting periods', 'Provider types',
+    ])->and(collect($sources['children'])->pluck('label')->all())->not->toContain('Provider types');
+
+    $this->get(route('administration.reporting-periods'))
+        ->assertSuccessful()
+        ->assertSee('aria-label="Toggle Reference catalogues submenu"', false);
 });
 
 test('the system submenus auto-expand for the active section', function () {

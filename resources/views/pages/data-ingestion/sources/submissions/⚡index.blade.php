@@ -298,7 +298,7 @@ new class extends Component
             throw ValidationException::withMessages(['pipeline' => 'The selected pipeline requires a source file upload.']);
         }
 
-        $submission = $pipelineService->run(auth()->user(), $pipeline, [
+        $version = $pipelineService->run(auth()->user(), $pipeline, [
             'grant_id' => $this->grantId,
             'concepts' => $this->concepts,
             'period' => $this->periods[0],
@@ -309,14 +309,10 @@ new class extends Component
             'provenance_uri' => $this->provenanceUri,
         ]);
 
-        $this->resetForm();
-        $this->successMessage = $submission->wasRecentlyCreated && $submission->getRawOriginal('status') === SourceSubmissionStatus::Staged->value
-            ? 'Source dataset retrieved and staged successfully ('.$submission->submission_id.').'
-            : null;
-        $this->warningMessage = ! $submission->wasRecentlyCreated
-            ? 'No new source data was found. The existing staged submission ('.$submission->submission_id.') was reused.'
-            : ($this->successMessage === null ? 'The retrieved submission requires review before staging.' : null);
-        $this->view = 'index';
+        session()->flash('collection_outcome', $version->wasRecentlyCreated
+            ? 'Source data collected and preserved in the data lake.'
+            : 'No new source data was found. The existing dataset version was reused.');
+        $this->redirectRoute('warehouse.datasets.show', $version);
     }
 
     #[Computed]
@@ -383,7 +379,8 @@ new class extends Component
                 <div class="grid gap-4 md:grid-cols-2"><x-ui.input id="vintage" label="Vintage" wire:model="vintage" required /><x-ui.input id="provenance-uri" label="Provenance URI" type="url" wire:model="provenanceUri" required /><x-ui.select id="period-type" label="Period type" wire:model="periodType" required><option value="">Select period type</option>@foreach (SourcePeriodType::cases() as $type)<option value="{{ $type->value }}">{{ str($type->value)->replace('_', ' ')->headline() }}</option>@endforeach</x-ui.select><x-ui.input id="extracted-at" label="Source extracted at" type="datetime-local" wire:model="extractedAt" required hint="Enter the source's extraction time, not the collection time." /></div>
                 @if ($this->activePipeline)
                     <div class="rounded-md border border-border bg-surface-muted p-4"><p class="text-xs font-semibold uppercase tracking-wider text-muted">Active ingestion pipeline</p><p class="mt-1 font-medium text-foreground">{{ $this->activePipeline->name }} · {{ $this->activePipeline->version }}</p><p class="mt-1 text-xs text-muted">First adapter: {{ str($this->activePipeline->steps->first()?->adapter_key ?? 'unavailable')->replace('_', ' ')->headline() }}</p></div>
-                    @if (in_array($this->activePipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
+                     @if (in_array($this->activePipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
+                         <x-ui.alert variant="info" title="Collection destination">API and SFTP pulls preserve a dataset version in the data lake, not a submission here. Confirm the source's actual delivery arrangement before enabling a pickup pipeline.</x-ui.alert>
                         <div class="flex justify-end"><x-ui.button type="button" wire:click="runPipeline" wire:loading.attr="disabled" wire:target="runPipeline"><span wire:loading.remove wire:target="runPipeline">Run pipeline</span><span wire:loading wire:target="runPipeline">Running...</span></x-ui.button></div>
                     @else
                         <div><x-ui.input id="source-file" label="Source file" type="file" wire:model="file" accept=".csv,.json,.xlsx" required /><p wire:loading wire:target="file" class="text-xs text-muted">Uploading source file...</p></div><div class="flex justify-end"><x-ui.button type="submit">Upload source dataset</x-ui.button></div>

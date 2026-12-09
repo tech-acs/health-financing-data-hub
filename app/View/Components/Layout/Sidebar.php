@@ -5,6 +5,7 @@ namespace App\View\Components\Layout;
 use App\Models\DataSource;
 use App\Models\DomainConcept;
 use App\Models\Geography;
+use App\Models\ReportingPeriod;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
@@ -73,9 +74,10 @@ class Sidebar extends Component
             $this->group('Reference catalogues', 'system-reference-catalogues', 'settings', [
                 $this->child('Domain concepts', 'administration.domain-concepts', visible: Gate::allows('viewAny', DomainConcept::class)),
                 $this->child('Geographies', 'administration.geographies', visible: Gate::allows('viewAny', Geography::class)),
+                $this->child('Reporting periods', 'administration.reporting-periods', visible: Gate::allows('viewAny', ReportingPeriod::class)),
+                $this->child('Provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
             ]),
             $this->group('Sources', 'system-sources-ingestion', 'sources', [
-                $this->child('Provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
                 $this->child('Providers', 'administration.data-providers', visible: Gate::allows('viewAny', SourceOwner::class)),
                 $this->child('Source systems', 'administration.data-sources', visible: Gate::allows('viewAny', DataSource::class)),
                 $this->child('Authorization grants', 'administration.authorization-grants', activeRoutes: ['administration.authorization-grants', 'administration.authorization-grants.create'], visible: Gate::allows('viewAny', SourceAuthorizationGrant::class)),

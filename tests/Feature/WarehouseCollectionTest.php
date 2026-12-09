@@ -472,14 +472,20 @@ test('an assigned API pipeline acquires and preserves structured data without re
     Http::preventStrayRequests();
     Http::fake(['source.example.test/budget' => Http::response(['records' => [['department' => 'Hospital', 'allocated' => 125]]])]);
 
-    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant));
+    $version = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), sourceMetadata: [
+        'period_type' => 'calendar_year', 'vintage' => '2024', 'extracted_at' => '2025-01-12 08:30:00',
+        'format' => 'JSON', 'concepts' => ['budget'], 'period' => '2024', 'geography' => 'national',
+    ]);
 
     expect($version->status)->toBe('PRESERVED')->and($version->preview)->toBe([])
         ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
     Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
     expect(app(WarehouseCollectionService::class)->previewSample($user, $version)['rows'][0]['department'])->toBe('Hospital');
 
-    $unchanged = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant));
+    $unchanged = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), sourceMetadata: [
+        'period_type' => 'calendar_year', 'vintage' => '2024', 'extracted_at' => '2025-01-12 08:30:00',
+        'format' => 'JSON', 'concepts' => ['budget'], 'period' => '2024', 'geography' => 'national',
+    ]);
     expect($unchanged->id)->toBe($version->id)
         ->and(WarehouseDatasetVersion::query()->count())->toBe(1)
         ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Unchanged);
@@ -499,12 +505,44 @@ test('a failed API collection records its attempt without creating a lake versio
     config(['services.ingestion_api_connections.warehouse' => ['base_url' => 'https://source.example.test']]);
     Http::fake(['source.example.test/budget' => Http::response('unavailable', 503)]);
 
-    expect(fn () => app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant)))
+    expect(fn () => app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant), sourceMetadata: [
+        'period_type' => 'calendar_year', 'vintage' => '2024', 'extracted_at' => '2025-01-12 08:30:00',
+        'format' => 'JSON', 'concepts' => ['budget'], 'period' => '2024', 'geography' => 'national',
+    ]))
         ->toThrow(ValidationException::class);
     expect(WarehouseDatasetVersion::query()->count())->toBe(0)
         ->and(CollectionRun::query()->sole()->status)->toBe(CollectionRunStatus::Failed)
-        ->and(CollectionRun::query()->sole()->failure_code)->toBe('VALIDATION_FAILED')
+        ->and(CollectionRun::query()->sole()->failure_code)->toBe('ACQUISITION_FAILED')
         ->and(CollectionRun::query()->sole()->completed_at)->not->toBeNull();
+});
+
+test('a direct API collection without source metadata cannot acquire data or record an attempt', function () {
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $pipeline->steps()->delete();
+    $pipeline->steps()->create([
+        'position' => 1, 'adapter_key' => 'api_pull', 'adapter_version' => '1.0.0',
+        'configuration' => ['connection' => 'warehouse', 'path' => '/budget', 'format' => 'JSON'],
+    ]);
+    Http::fake();
+
+    expect(fn () => app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant)))
+        ->toThrow(ValidationException::class);
+    expect(fn () => app(WarehouseCollectionService::class)->collect($user, [
+        ...warehouseInput($grant), 'provenance_uri' => null,
+    ], sourceMetadata: [
+        'provenance_uri' => 'https://untrusted.example.test',
+        'period_type' => 'calendar_year', 'vintage' => '2024', 'extracted_at' => '2025-01-12',
+        'format' => 'JSON', 'concepts' => ['budget'], 'period' => '2024', 'geography' => 'national',
+    ]))->toThrow(ValidationException::class);
+    Http::assertNothingSent();
+    expect(CollectionRun::query()->count())->toBe(0);
+
+    Livewire::actingAs($user)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $pipeline->id)
+        ->assertSee('Go to source intake')
+        ->assertDontSee('Collect source</button>', false);
 });
 
 test('a contributor can execute the assigned pipeline from the warehouse screen', function () {

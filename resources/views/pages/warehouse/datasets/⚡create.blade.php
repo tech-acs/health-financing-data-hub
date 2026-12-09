@@ -106,9 +106,13 @@ new class extends Component
                     </x-ui.select>
                     @if ($this->pipelines->isEmpty())<p class="text-sm text-muted">This source has no active collection pipeline. Ask a source manager to configure one.</p>@endif
                 @endif
-                @if ($this->pipelines->firstWhere('id', $pipelineId))
-                    @php($pipeline = $this->pipelines->firstWhere('id', $pipelineId))
-                    <div class="grid gap-4 sm:grid-cols-2"><x-ui.input id="lake-series" label="Dataset name" wire:model="seriesName" required /><x-ui.input id="lake-coverage" label="Coverage" wire:model="coverage" required /></div>
+                 @if ($this->pipelines->firstWhere('id', $pipelineId))
+                     @php($pipeline = $this->pipelines->firstWhere('id', $pipelineId))
+                     @if (in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
+                         <x-ui.alert variant="info" title="Acquisition pipeline">Run this pipeline from source intake to declare its period type, vintage, extraction time, and provenance before pulling data. The result will appear here in the data lake.</x-ui.alert>
+                         <x-ui.button :href="route('workspace.sources.create')" variant="secondary">Go to source intake</x-ui.button>
+                     @else
+                     <div class="grid gap-4 sm:grid-cols-2"><x-ui.input id="lake-series" label="Dataset name" wire:model="seriesName" required /><x-ui.input id="lake-coverage" label="Coverage" wire:model="coverage" required /></div>
                     @if (! $this->selectedGrant->source_wide)
                     <div class="grid gap-4 sm:grid-cols-3">
                         <x-ui.select id="lake-concept" label="Authorized concept" wire:model="concept" required><option value="">Select concept</option>@foreach ($this->selectedGrant->concepts as $item)<option value="{{ $item }}">{{ $item }}</option>@endforeach</x-ui.select>
@@ -118,13 +122,12 @@ new class extends Component
                     @endif
                     <x-ui.input id="lake-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
                     <x-ui.textarea id="lake-fields" label="Field descriptions (optional JSON list)" wire:model="fieldDescriptions" />
-                    @if (! in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
-                         <x-ui.input id="lake-file" label="Source file" type="file" accept=".csv,.json,.xlsx,.pdf" wire:model="file" required hint="PDFs are preserved unchanged; table extraction is a separate Data processing operation." />
-                        <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
-                    @endif
-                    <p wire:loading wire:target="save" role="status" class="text-sm text-muted">Collecting source data...</p>
-                    <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="file,save">Collect source</x-ui.button>
-                @endif
+                     <x-ui.input id="lake-file" label="Source file" type="file" accept=".csv,.json,.xlsx,.pdf" wire:model="file" required hint="PDFs are preserved unchanged; table extraction is a separate Data processing operation." />
+                     <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
+                     <p wire:loading wire:target="save" role="status" class="text-sm text-muted">Collecting source data...</p>
+                     <x-ui.button type="submit" wire:loading.attr="disabled" wire:target="file,save">Collect source</x-ui.button>
+                     @endif
+                 @endif
             </form>
         @endif
     </x-ui.panel>

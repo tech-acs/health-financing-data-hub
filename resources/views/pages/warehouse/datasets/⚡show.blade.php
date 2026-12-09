@@ -81,7 +81,7 @@ new class extends Component
 <div class="space-y-6" x-on:warehouse-preview-closed.window="$nextTick(() => document.getElementById($event.detail.target)?.focus())">
     <x-layout.breadcrumbs :items="[['label' => 'Collected datasets', 'url' => route('warehouse.datasets.index')], ['label' => 'Version detail']]" />
     <x-layout.page-header eyebrow="Data lake" title="Dataset version" description="Inspect the preserved source and processing runs using this version." />
-    @if (session('collection_outcome'))<x-ui.alert variant="info" title="No new data">{{ session('collection_outcome') }}</x-ui.alert>@endif
+    @if (session('collection_outcome'))<x-ui.alert variant="info" :title="str_starts_with(session('collection_outcome'), 'No new') ? 'No new data' : 'Collection outcome'">{{ session('collection_outcome') }}</x-ui.alert>@endif
     @if ($message)<x-ui.alert variant="success" title="Collection updated">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Collection needs attention">
@@ -111,8 +111,13 @@ new class extends Component
                 <div><span class="font-semibold text-foreground">Version ID</span><p class="mt-1 text-muted">Version ID #{{ $version->id }}</p></div>
                 <div><span class="font-semibold text-foreground">Original file</span><p class="mt-1 break-all text-muted">{{ $version->original_filename ?? 'Connector acquisition' }}</p></div>
                 <div><span class="font-semibold text-foreground">Pipeline version</span><p class="mt-1 text-muted">{{ $version->pipeline_manifest['pipeline_version'] ?? 'Unknown' }}</p></div>
-                <div><span class="font-semibold text-foreground">Provenance</span><p class="mt-1 break-all text-muted">{{ $version->provenance_uri ?: 'Not supplied' }}</p></div>
-                <div><span class="font-semibold text-foreground">SHA-256</span><p class="mt-1 break-all text-xs text-muted">{{ $version->checksum }}</p></div>
+                 <div><span class="font-semibold text-foreground">Provenance</span><p class="mt-1 break-all text-muted">{{ $version->provenance_uri ?: 'Not supplied' }}</p></div>
+                 @if ($version->pipeline_manifest['source_metadata'] ?? null)
+                     <div><span class="font-semibold text-foreground">Source period type</span><p class="mt-1 text-muted">{{ str($version->pipeline_manifest['source_metadata']['period_type'])->replace('_', ' ')->headline() }} · {{ $version->pipeline_manifest['source_metadata']['period'] }}</p></div>
+                     <div><span class="font-semibold text-foreground">Vintage</span><p class="mt-1 text-muted">{{ $version->pipeline_manifest['source_metadata']['vintage'] }}</p></div>
+                     <div><span class="font-semibold text-foreground">Source extracted at</span><p class="mt-1 text-muted">{{ $version->pipeline_manifest['source_metadata']['extracted_at'] }}</p></div>
+                 @endif
+                 <div><span class="font-semibold text-foreground">SHA-256</span><p class="mt-1 break-all text-xs text-muted">{{ $version->checksum }}</p></div>
             </div>
             @foreach ($version->pipeline_manifest['field_descriptions'] ?? [] as $field)
                 <p class="mt-2 text-sm text-muted">{{ $field['name'] }}: {{ $field['meaning'] }} @if (filled($field['unit'] ?? null)) · {{ $field['unit'] }} @endif @if (filled($field['currency'] ?? null)) · {{ $field['currency'] }} @endif</p>

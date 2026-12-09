@@ -10,8 +10,8 @@ test('the sidebar presents the reorganized navigation for administrators', funct
             'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines', 'Custom workflows',
             'Data warehouse', 'Catalogue', 'Applications', 'NHA working report',
             'System', 'Access control', 'Users', 'Roles', 'Authorization & audit',
-            'Reference catalogues', 'Domain concepts', 'Geographies', 'Sources',
-            'Provider types', 'Providers', 'Source systems', 'Authorization grants', 'Ingestion pipelines',
+            'Reference catalogues', 'Domain concepts', 'Geographies', 'Reporting periods', 'Provider types',
+            'Sources', 'Providers', 'Source systems', 'Authorization grants', 'Ingestion pipelines',
         ])
         ->assertSee('href="'.route('applications.nha.report', [], false).'"', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)

@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Enums\SourcePeriodType;
 use App\Enums\SourceSubmissionStatus;
 use App\Models\Geography;
 use App\Models\SourceAuthorizationGrant;
@@ -297,7 +298,7 @@ test('an authorized operator can run an active acquisition pipeline now', functi
 
     $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
-        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => '2025-01-12 08:30:00',
         'provenance_uri' => 'https://source.example.test/api/data',
     ]);
 
@@ -310,6 +311,7 @@ test('an authorized operator can run an active acquisition pipeline now', functi
         ->and($submission->stagedSource->authorization_snapshot['grant_id'])->toBe($grant->id)
         ->and($submission->stagedSource->source_ingestion_pipeline_id)->toBe($pipeline->id)
         ->and($submission->stagedSource->payload_content)->toBe($submission->payload_content)
+        ->and($submission->extracted_at->format('Y-m-d H:i:s'))->toBe('2025-01-12 08:30:00')
         ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content));
 
     Http::assertSentCount(1);
@@ -334,13 +336,48 @@ test('Run now preserves and stages an SFTP pickup as an SFTP submission', functi
 
     $submission = app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
-        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
         'provenance_uri' => 'sftp://source.example.test/exports/health.csv',
     ]);
 
     expect($submission->status)->toBe(SourceSubmissionStatus::Staged)
         ->and($submission->checksum)->toBe(hash('sha256', $submission->payload_content))
         ->and($submission->stagedSource->rows)->toHaveCount(1);
+});
+
+test('Run now requires source metadata before acquiring a payload', function () {
+    $administrator = User::factory()->administrator()->create();
+    $grant = pipelineGrant($administrator);
+    $grant->authorizedUsers()->attach($administrator->id);
+    config(['services.ingestion_api_connections.test' => ['base_url' => 'https://source.example.test', 'token' => 'secret-token']]);
+    Http::fake();
+
+    $pipeline = SourceIngestionPipeline::factory()->create([
+        'data_source_id' => $grant->data_source_id,
+        'version' => 'v2',
+        'status' => 'ACTIVE',
+    ]);
+    $pipeline->steps()->create([
+        'position' => 1,
+        'adapter_key' => 'api_pull',
+        'adapter_version' => '1.0.0',
+        'configuration' => ['connection' => 'test', 'path' => '/api/data', 'format' => 'JSON'],
+    ]);
+
+    try {
+        app(SourceIngestionPipelineService::class)->run($administrator, $pipeline, [
+            'grant_id' => $grant->id,
+            'concepts' => ['total_health_expenditure'],
+            'period' => '2024',
+            'geography' => 'national',
+        ]);
+        $this->fail('The pipeline accepted missing source metadata.');
+    } catch (ValidationException $exception) {
+        expect(array_keys($exception->errors()))->toContain('period_type', 'vintage', 'extracted_at', 'provenance_uri');
+    }
+
+    Http::assertNothingSent();
+    $this->assertDatabaseCount('source_submissions', 0);
 });
 
 test('Run now rejects an operator who is not authorized by the active grant', function () {
@@ -364,7 +401,7 @@ test('Run now rejects an operator who is not authorized by the active grant', fu
 
     expect(fn () => app(SourceIngestionPipelineService::class)->run($operator, $pipeline, [
         'grant_id' => $grant->id, 'concepts' => ['total_health_expenditure'], 'period' => '2024',
-        'geography' => 'national', 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
+        'geography' => 'national', 'period_type' => SourcePeriodType::CalendarYear->value, 'vintage' => '2024', 'extracted_at' => now()->toDateTimeString(),
         'provenance_uri' => 'https://source.example.test/api/data',
     ]))
         ->toThrow(AuthorizationException::class);

@@ -17,6 +17,7 @@ use App\Services\Warehouse\SourceSubmissionService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithFileUploads;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 new class extends Component
@@ -59,6 +60,8 @@ new class extends Component
 
     public string $vintage = '';
 
+    public string $periodType = '';
+
     public string $extractedAt = '';
 
     public string $contact = '';
@@ -79,7 +82,6 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->extractedAt = now()->format('Y-m-d\TH:i');
         if (request()->routeIs('workspace.sources.create')) {
             $this->view = 'create';
         }
@@ -103,7 +105,6 @@ new class extends Component
         $this->resetValidation();
         $this->successMessage = null;
         $this->warningMessage = null;
-        $this->extractedAt = now()->format('Y-m-d\TH:i');
         $this->view = 'create';
     }
 
@@ -158,7 +159,8 @@ new class extends Component
         $this->periods = filled($metadata['period'] ?? null) ? [(string) $metadata['period']] : [];
         $this->geographies = filled($metadata['geography'] ?? null) ? [(string) $metadata['geography']] : [];
         $this->vintage = (string) ($metadata['vintage'] ?? '');
-        $this->extractedAt = (string) ($metadata['extracted_at'] ?? now()->format('Y-m-d\TH:i'));
+        $this->periodType = (string) ($metadata['period_type'] ?? '');
+        $this->extractedAt = (string) ($metadata['extracted_at'] ?? '');
         $this->contact = (string) ($metadata['contact'] ?? '');
         $this->provenanceUri = (string) ($metadata['provenance_uri'] ?? '');
         $this->payload = (string) ($submission->payload_content ?? '');
@@ -197,7 +199,7 @@ new class extends Component
             'source_system' => $this->sourceSystem,
             'concepts' => $this->concepts,
             'period' => $this->periods[0],
-            'period_type' => SourcePeriodType::CalendarYear->value,
+            'period_type' => $this->periodType,
             'geography' => $this->geographies[0],
             'vintage' => $this->vintage,
             'extracted_at' => $this->extractedAt,
@@ -281,6 +283,8 @@ new class extends Component
             'periods' => ['required', 'array', 'size:1'],
             'geographies' => ['required', 'array', 'size:1'],
             'vintage' => ['required', 'string'],
+            'periodType' => ['required', Rule::enum(SourcePeriodType::class)],
+            'extractedAt' => ['required', 'date'],
             'provenanceUri' => ['required', 'url'],
         ]);
 
@@ -300,6 +304,8 @@ new class extends Component
             'period' => $this->periods[0],
             'geography' => $this->geographies[0],
             'vintage' => $this->vintage,
+            'period_type' => $this->periodType,
+            'extracted_at' => $this->extractedAt,
             'provenance_uri' => $this->provenanceUri,
         ]);
 
@@ -334,8 +340,7 @@ new class extends Component
 
     private function resetForm(): void
     {
-        $this->reset('file', 'payload', 'grantId', 'dataSourceId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'periods', 'geographies', 'vintage', 'contact', 'provenanceUri', 'correctsSubmissionId');
-        $this->extractedAt = now()->format('Y-m-d\TH:i');
+        $this->reset('file', 'payload', 'grantId', 'dataSourceId', 'publisher', 'sourceName', 'sourceSystem', 'concepts', 'periods', 'geographies', 'vintage', 'periodType', 'extractedAt', 'contact', 'provenanceUri', 'correctsSubmissionId');
     }
 };
 ?>
@@ -370,13 +375,13 @@ new class extends Component
                     <x-ui.tag-select id="submission-periods" label="Reporting period" property="periods" :groups="['' => collect($this->grants->firstWhere('id', $grantId)?->periods ?? [])->map(fn ($period): array => ['value' => (string) $period, 'label' => (string) $period])->all()]" hint="Select exactly one period." required />
                     <x-ui.tag-select id="submission-geographies" label="Geography" property="geographies" :groups="['' => collect($this->grants->firstWhere('id', $grantId)?->geographies ?? [])->map(fn ($geography): array => ['value' => (string) $geography, 'label' => (string) $geography])->all()]" hint="Select exactly one geography." required />
                 </div>
-                <div class="grid gap-4 md:grid-cols-2"><x-ui.input id="vintage" label="Vintage" wire:model="vintage" required /><x-ui.input id="provenance-uri" label="Provenance URI" type="url" wire:model="provenanceUri" required /></div>
+                <div class="grid gap-4 md:grid-cols-2"><x-ui.input id="vintage" label="Vintage" wire:model="vintage" required /><x-ui.input id="provenance-uri" label="Provenance URI" type="url" wire:model="provenanceUri" required /><x-ui.select id="period-type" label="Period type" wire:model="periodType" required><option value="">Select period type</option>@foreach (SourcePeriodType::cases() as $type)<option value="{{ $type->value }}">{{ str($type->value)->replace('_', ' ')->headline() }}</option>@endforeach</x-ui.select><x-ui.input id="extracted-at" label="Source extracted at" type="datetime-local" wire:model="extractedAt" required hint="Enter the source's extraction time, not the collection time." /></div>
                 @if ($this->activePipeline)
                     <div class="rounded-md border border-border bg-surface-muted p-4"><p class="text-xs font-semibold uppercase tracking-wider text-muted">Active ingestion pipeline</p><p class="mt-1 font-medium text-foreground">{{ $this->activePipeline->name }} · {{ $this->activePipeline->version }}</p><p class="mt-1 text-xs text-muted">First adapter: {{ str($this->activePipeline->steps->first()?->adapter_key ?? 'unavailable')->replace('_', ' ')->headline() }}</p></div>
                     @if (in_array($this->activePipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
                         <div class="flex justify-end"><x-ui.button type="button" wire:click="runPipeline" wire:loading.attr="disabled" wire:target="runPipeline"><span wire:loading.remove wire:target="runPipeline">Run pipeline</span><span wire:loading wire:target="runPipeline">Running...</span></x-ui.button></div>
                     @else
-                        <div class="grid gap-4 md:grid-cols-2"><div><x-ui.input id="source-file" label="Source file" type="file" wire:model="file" accept=".csv,.json,.xlsx" required /><p wire:loading wire:target="file" class="text-xs text-muted">Uploading source file...</p></div><x-ui.input id="extracted-at" label="Extracted at" type="datetime-local" wire:model="extractedAt" required /></div><div class="flex justify-end"><x-ui.button type="submit">Upload source dataset</x-ui.button></div>
+                        <div><x-ui.input id="source-file" label="Source file" type="file" wire:model="file" accept=".csv,.json,.xlsx" required /><p wire:loading wire:target="file" class="text-xs text-muted">Uploading source file...</p></div><div class="flex justify-end"><x-ui.button type="submit">Upload source dataset</x-ui.button></div>
                     @endif
                 @else
                     <x-ui.empty-state title="Select a data source with an active pipeline" description="The source dataset can be submitted once an active ingestion pipeline is available." icon="sources" />

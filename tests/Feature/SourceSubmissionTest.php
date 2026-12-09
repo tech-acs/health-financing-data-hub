@@ -305,6 +305,8 @@ test('the intake workspace can submit through Livewire', function () {
         ->set('periods', [$attributes['period']])
         ->set('geographies', [$attributes['geography']])
         ->set('vintage', $attributes['vintage'])
+        ->set('periodType', $attributes['period_type'])
+        ->set('extractedAt', $attributes['extracted_at'])
         ->set('contact', $attributes['contact'])
         ->set('provenanceUri', $attributes['provenance_uri'])
         ->assertSee('Source file')

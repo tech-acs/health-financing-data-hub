@@ -194,9 +194,20 @@ class SourceIngestionPipelineService
             throw ValidationException::withMessages(['pipeline' => 'An active staging grant is required before the pipeline can run.']);
         }
 
-        $concepts = array_values(array_filter(array_map('strval', (array) ($attributes['concepts'] ?? []))));
-        $period = (string) ($attributes['period'] ?? '');
-        $geography = (string) ($attributes['geography'] ?? '');
+        $metadata = Validator::make($attributes, [
+            'concepts' => ['required', 'array', 'min:1'],
+            'concepts.*' => ['required', 'string', 'max:255'],
+            'period' => ['required', 'string', 'max:50'],
+            'period_type' => ['required', Rule::enum(SourcePeriodType::class)],
+            'geography' => ['required', 'string', 'max:100'],
+            'vintage' => ['required', 'string', 'max:100'],
+            'extracted_at' => ['required', 'date'],
+            'provenance_uri' => ['required', 'url', 'max:2048'],
+        ])->validate();
+
+        $concepts = $metadata['concepts'];
+        $period = $metadata['period'];
+        $geography = $metadata['geography'];
         foreach ($concepts as $concept) {
             $this->grantService->authorizeForStaging($operator, [
                 'grant_id' => $grant->id,
@@ -205,10 +216,6 @@ class SourceIngestionPipelineService
                 'geography' => $geography,
             ]);
         }
-        if ($concepts === []) {
-            throw ValidationException::withMessages(['concepts' => 'At least one concept is required.']);
-        }
-
         $context = $this->runner->collect($pipeline, new IngestionPipelineContext(
             actor: $operator,
             payload: '',
@@ -235,15 +242,15 @@ class SourceIngestionPipelineService
             'source_system' => $dataSource->code,
             'concepts' => $concepts,
             'period' => $period,
-            'period_type' => $attributes['period_type'] ?? SourcePeriodType::CalendarYear->value,
+            'period_type' => $metadata['period_type'],
             'geography' => $geography,
             'format' => $context->metadata['format'] ?? 'JSON',
             'units' => $context->metadata['units'] ?? (config('health_financing.source_submission.units')[0] ?? 'ETB'),
             'currency_basis' => $attributes['currency_basis'] ?? CurrencyBasis::NotApplicable->value,
-            'vintage' => $attributes['vintage'] ?? now()->format('Y'),
-            'extracted_at' => $attributes['extracted_at'] ?? now()->toDateTimeString(),
-            'contact' => $attributes['contact'] ?? $dataSource->contact ?? data_get($sourceOwner, 'contact') ?? 'health-financing@example.test',
-            'provenance_uri' => $attributes['provenance_uri'] ?? $dataSource->provenance_uri ?? 'https://example.test/source-ingestion/'.$pipeline->pipeline_id,
+            'vintage' => $metadata['vintage'],
+            'extracted_at' => $metadata['extracted_at'],
+            'contact' => $dataSource->contact ?? data_get($sourceOwner, 'contact'),
+            'provenance_uri' => $metadata['provenance_uri'],
             'payload' => $context->payload,
         ], preparedContext: $context);
     }

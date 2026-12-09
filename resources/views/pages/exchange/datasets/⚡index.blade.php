@@ -60,9 +60,6 @@ new class extends Component
                 @can('approve:review')
                     <x-ui.button variant="secondary" :href="route('exchange.reviews.index')">Admission review queue</x-ui.button>
                 @endcan
-                @can('manage:ingestion-pipelines')
-                    <x-ui.button variant="secondary" :href="route('exchange.datasets.requirements.index')">Admission requirements</x-ui.button>
-                @endcan
             </div>
         </x-slot:actions>
     </x-layout.page-header>

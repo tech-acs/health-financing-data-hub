@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\AccountingRound;
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
@@ -30,6 +31,10 @@ test('an explicit join pins lake versions, retains combined lineage and inherits
     $registerGrant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['organizations'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
     $budgetGrant->authorizedUsers()->attach([$steward->id, $analyst->id]);
     $registerGrant->authorizedUsers()->attach([$steward->id, $analyst->id, $manager->id]);
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $budgetGrant->authorizedUsers()->attach($reviewer);
+    $registerGrant->authorizedUsers()->attach($reviewer);
     $budget = $warehouse->collect($steward, ['grant_id' => $budgetGrant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "organization_id,amount\n001,7\n002,3"));
     $register = $warehouse->collect($steward, ['grant_id' => $registerGrant->id, 'series_name' => 'Register', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'Org ID', 'meaning' => 'Source organization identifier'], ['name' => 'Title', 'meaning' => 'Organization title']]], UploadedFile::fake()->createWithContent('register.csv', "Org ID,Title\n001,North Clinic\n002,South Clinic"));
     $mapping = app(ProcessingMappingService::class)->configure($manager, ['name' => 'Register fields', 'fields' => [
@@ -41,7 +46,8 @@ test('an explicit join pins lake versions, retains combined lineage and inherits
         'exchange' => ['reference' => ['dataset_key' => 'organizations', 'name' => 'Organizations', 'coverage' => '2024', 'requires_review' => false,
             'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Source organization identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Organization title']]]]]);
     expect(ExchangeDataset::count())->toBe(0);
-    $processing->execute($steward, $referenceWorkflow, []);
+    $referenceRun = $processing->execute($steward, $referenceWorkflow, []);
+    $exchange->decide($reviewer, ExchangeAdmissionReview::query()->where('processing_run_id', $referenceRun->id)->sole(), 'APPROVED', 'Verified register mapping against the source.');
     $reference = $exchange->catalogue($analyst)->sole();
     $definition = ['name' => 'Join budget and register', 'inputs' => [
         ['name' => 'budget', 'source' => 'warehouse', 'default_version_id' => $budget->id, 'required_fields' => [['name' => 'amount', 'type' => 'decimal']]],
@@ -56,16 +62,18 @@ test('an explicit join pins lake versions, retains combined lineage and inherits
     expect($processing->resolveInputs($steward, $workflow)['reference']['status'])->toBe('available')
         ->and(ProcessingRun::count())->toBe(1)
         ->and(ExchangeDataset::count())->toBe(1);
-    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+    Livewire::actingAs($manager)->test('pages::processing.workflows.create')
         ->set('name', 'Join through manager screen')->set('inputName', 'budget')->set('defaultVersionId', $budget->id)
         ->set('secondInputName', 'reference')->set('secondDefaultVersionId', $register->id)
         ->set('additionalInputs', json_encode([['name' => 'second_reference', 'default_version_id' => $register->id]]))
-        ->set('joinInputs', true)->set('outputName', 'enriched_budget')->set('joinKeyMeaning', 'Source organization identifier')->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
+        ->set('joinInputs', true)->set('outputName', 'enriched_budget')
+        ->set('joinLeftField', 'organization_id')->set('joinRightField', 'organization_id')
+        ->set('joinKeyMeaning', 'Source organization identifier')->set('joinSelections', '[{"field":"name","as":"organization_name"}]')
         ->call('configure')->assertHasNoErrors();
     expect($processing->workflows($manager)->first()->outputs)->toBe(['enriched_budget']);
     expect($processing->workflows($manager)->first()->inputs)->toHaveCount(3);
     expect(ProcessingRun::count())->toBe(1);
-    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
+    Livewire::actingAs($manager)->test('pages::processing.workflows.create')
         ->set('name', 'Three-input processing')->set('inputName', 'budget')->set('defaultVersionId', $budget->id)
         ->set('secondInputName', 'reference')->set('secondDefaultVersionId', $register->id)
         ->set('additionalInputs', json_encode([['name' => 'other_reference', 'default_version_id' => $register->id]]))
@@ -85,6 +93,7 @@ test('an explicit join pins lake versions, retains combined lineage and inherits
     expect(fn () => $relationship->update(['description' => 'Changed after creation']))->toThrow(LogicException::class);
     expect(fn () => $relationship->delete())->toThrow(LogicException::class);
     $run = $processing->execute($steward, $workflow, []);
+    $exchange->decide($reviewer, ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->sole(), 'APPROVED', 'Verified the joined rows against both sources.');
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->inputs['budget']['version_id'])->toBe($budget->id)
         ->and($run->inputs['reference']['version_id'])->toBe($register->id)
@@ -92,7 +101,7 @@ test('an explicit join pins lake versions, retains combined lineage and inherits
         ->and($run->results['joined'][0]['lineage'])->toHaveCount(2)
         ->and($run->results['joined'][0]['lineage'][1]['version_id'])->toBe($register->id)
         ->and($run->results['totals'][0]['data']['amount'])->toBe('7');
-    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)
+    Livewire::actingAs($steward)->test('pages::processing.workflows.start', ['workflow' => $workflow])
         ->assertSee('Resolved inputs before execution')->assertSee('Ready for processing.')->assertSee('Data lake version');
     $joined = $exchange->catalogue($analyst)->first();
     expect($joined->metadata['access_conditions'])->toHaveCount(2)

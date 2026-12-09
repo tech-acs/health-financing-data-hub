@@ -481,44 +481,29 @@ test('technical run details are hidden until requested on preparation and admiss
         ->assertDontSee('Run options');
 });
 
-test('local reviewers may decide their own run without losing approval or source access checks', function () {
-    [$executor, , $grant, $input] = standardizationScenario();
+test('independent review remains required locally and source access is rechecked', function () {
+    [$executor, $reviewer, $grant, $input] = standardizationScenario();
     $service = app(StandardizationService::class);
     $run = $service->start($executor, $input->id, standardizationOptions());
     $service->process($run->id);
     $review = ExchangeAdmissionReview::query()->sole();
     $exchange = app(ExchangeDatasetService::class);
-    $environment = app()->environment();
+    $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
+        ->assertSuccessful()->assertDontSee('Approve and admit');
+    expect(fn () => $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
 
-    try {
-        app()->detectEnvironment(fn (): string => 'local');
-        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
-            ->assertSuccessful()
-            ->assertDontSee('You cannot approve your own run')
-            ->assertSee('Approve and admit');
-        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))->assertSuccessful();
+    $grant->authorizedUsers()->detach($reviewer->id);
+    expect(fn () => $exchange->decide($reviewer, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
+    $grant->authorizedUsers()->attach($reviewer->id);
 
-        $grant->authorizedUsers()->detach($executor->id);
-        expect(fn () => $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
-        $grant->authorizedUsers()->attach($executor->id);
+    $unprivileged = User::factory()->create();
+    $grant->authorizedUsers()->attach($unprivileged->id);
+    $this->actingAs($unprivileged)->get(route('exchange.reviews.show', $review))->assertForbidden();
+    expect(fn () => $exchange->decide($unprivileged, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
 
-        $unprivileged = User::factory()->create();
-        $grant->authorizedUsers()->attach($unprivileged->id);
-        $this->actingAs($unprivileged)->get(route('exchange.reviews.show', $review))->assertForbidden();
-        expect(fn () => $exchange->decide($unprivileged, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
-
-        app()->detectEnvironment(fn (): string => 'production');
-        $this->actingAs($executor)->get(route('exchange.reviews.show', $review))
-            ->assertSuccessful()->assertDontSee('Approve and admit');
-        expect(fn () => $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.'))->toThrow(HttpException::class);
-        app()->detectEnvironment(fn (): string => 'local');
-
-        $exchange->decide($executor, $review, 'APPROVED', 'Verified local source.');
-        expect($review->fresh()->reviewed_by_user_id)->toBe($executor->id)
-            ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeTrue();
-    } finally {
-        app()->detectEnvironment(fn (): string => $environment);
-    }
+    $exchange->decide($reviewer, $review, 'APPROVED', 'Verified local source.');
+    expect($review->fresh()->reviewed_by_user_id)->toBe($reviewer->id)
+        ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeTrue();
 });
 
 test('invalid values block the entire candidate and never enter the review queue', function () {

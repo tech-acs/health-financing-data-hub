@@ -116,7 +116,7 @@ new class extends Component
                     <x-ui.input id="lake-provenance" label="Provenance URL (optional)" type="url" wire:model="provenanceUri" />
                     <x-ui.textarea id="lake-fields" label="Field descriptions (optional JSON list)" wire:model="fieldDescriptions" />
                     @if (! in_array($pipeline->steps->first()?->adapter_key, ['api_pull', 'sftp_pickup'], true))
-                        <x-ui.input id="lake-file" label="Source file" type="file" wire:model="file" required />
+                         <x-ui.input id="lake-file" label="Source file" type="file" accept=".csv,.json,.xlsx,.pdf" wire:model="file" required hint="PDFs are preserved unchanged; table extraction is a separate Data processing operation." />
                         <p wire:loading wire:target="file" class="text-sm text-muted">Uploading file...</p>
                     @endif
                     <p wire:loading wire:target="save" role="status" class="text-sm text-muted">Collecting source data...</p>

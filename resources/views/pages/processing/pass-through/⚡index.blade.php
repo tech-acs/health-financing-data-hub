@@ -44,16 +44,18 @@ new class extends Component
 ?>
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Built-in pipelines', 'url' => route('processing.pipelines.index')], ['label' => 'Pass-through']]" />
-    <x-layout.page-header eyebrow="Data processing" title="Pass-through" description="No processing or transformation takes place. The pipeline validates the original CSV and admits the same field names and values to the warehouse." />
+    <x-layout.page-header eyebrow="Data processing" title="Pass-through" description="No processing or transformation takes place. The pipeline validates the original CSV and queues the unchanged result for warehouse review." />
     <x-ui.alert variant="info" title="What pass-through does—and does not do">
-        It checks the CSV structure, source authorization, and warehouse admission rules. It does not rename columns, convert values, map SHA codes, or alter the original file. Invalid input is blocked, not corrected.
+        It checks the CSV structure and source authorization before review. It does not rename columns, convert values, map SHA codes, or alter the original file. Invalid input is blocked, not corrected.
     </x-ui.alert>
 
     @if ($selectedRun)
         <x-ui.panel title="Run #{{ $selectedRun->id }}" description="Source lake version #{{ $selectedRun->warehouse_dataset_version_id }} · {{ $selectedRun->status }}">
             @if ($selectedRun->status === 'SUCCEEDED')
-                <x-ui.alert variant="success" title="Admitted without transformation">The unchanged CSV rows were admitted to the Data warehouse. Select the admitted dataset on the NHA working report page.</x-ui.alert>
-                <div class="mt-4"><x-ui.button :href="route('applications.nha.report')" variant="secondary">Open NHA working report</x-ui.button></div>
+                <x-ui.alert variant="info" title="Queued for warehouse review">The unchanged CSV rows are awaiting an approver. They are not yet admitted.</x-ui.alert>
+                @if ($review = \App\Models\ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $selectedRun->id)->first())
+                    <div class="mt-4"><x-ui.button :href="route('exchange.reviews.show', $review)" variant="secondary">Inspect candidate</x-ui.button></div>
+                @endif
             @elseif ($selectedRun->status === 'FAILED')
                 <x-ui.alert variant="danger" title="Pass-through blocked">{{ $selectedRun->findings[0]['message'] ?? 'The input could not be admitted.' }}</x-ui.alert>
             @endif
@@ -61,10 +63,9 @@ new class extends Component
     @endif
 
     @can('execute:tabular-preparation')
-        @can('admit:tabular-datasets')
             <x-ui.panel title="Run pass-through" description="Choose an already-classified CSV version in the Data lake. No mapping or column settings are needed.">
                 @if ($this->inputs->isEmpty())
-                    <x-ui.empty-state title="No accessible CSV versions" description="Collect an authorized CSV in the Data lake first. The source grant must permit transformation and reuse for warehouse admission." icon="sources" />
+                    <x-ui.empty-state title="No accessible CSV versions" description="Collect an authorized CSV in the Data lake first. The source grant must permit transformation and reuse for warehouse review." icon="sources" />
                 @else
                     <form wire:submit="execute" class="space-y-4">
                         <x-ui.select id="pass-through-version" label="Data lake version" wire:model="versionId" required>
@@ -77,9 +78,6 @@ new class extends Component
                     </form>
                 @endif
             </x-ui.panel>
-        @else
-            <x-ui.alert variant="info" title="Admission permission required">An authorized warehouse operator must run pass-through admission.</x-ui.alert>
-        @endcan
     @else
         <x-ui.alert variant="info" title="Processing permission required">You need permission to run built-in pipelines.</x-ui.alert>
     @endcan
@@ -91,7 +89,7 @@ new class extends Component
                 <x-ui.button variant="secondary" :href="route('processing.pass-through.show', $run)">Inspect run</x-ui.button>
             </div>
         @empty
-            <x-ui.empty-state title="No pass-through runs" description="Choose an authorized CSV version to validate and admit without transformation." icon="sources" />
+            <x-ui.empty-state title="No pass-through runs" description="Choose an authorized CSV version to validate and queue without transformation." icon="sources" />
         @endforelse
     </x-ui.panel>
 </div>

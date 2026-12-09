@@ -102,6 +102,7 @@ new class extends Component
         @php($review = $this->selected)
         @php($run = $review->builtInRun ?? $review->run)
         @if ($review->built_in_pipeline_run_id !== null)
+        @if ($run->pipeline === 'standardize')
         <x-ui.panel :title="$run->configuration['name']" :description="'Prepared table · Run #'.$run->id.' · Lake version #'.$run->warehouse_dataset_version_id">
             <x-ui.badge :variant="match ($review->status) {'APPROVED' => 'success', 'REJECTED' => 'danger', default => 'warning'}">{{ str($review->status)->lower()->headline() }}</x-ui.badge>
             <p class="mt-3 text-sm text-muted">Target series: {{ $run->configuration['target_series'] }} · Coverage: {{ $run->configuration['coverage'] }} · {{ count($run->output) }} rows · Admission does not publish or select current.</p>
@@ -112,7 +113,7 @@ new class extends Component
                 <x-ui.alert variant="info" title="Decimal values rounded" class="mt-4">{{ $run->statistics['rounded_cells'] }} values were rounded half up to their selected decimal places. The preserved original was not changed.</x-ui.alert>
             @endif
             @if ($review->status === 'PENDING' && ! $this->canDecide)
-                <x-ui.alert variant="warning" title="Awaiting independent approval" class="mt-4">You can inspect this candidate, but only an authorized reviewer with source access may approve or reject it. @if (! app()->environment('local')) Run owners cannot decide their own runs. @endif</x-ui.alert>
+                <x-ui.alert variant="warning" title="Awaiting independent approval" class="mt-4">You can inspect this candidate, but only an authorized reviewer with source access may approve or reject it. Run owners cannot decide their own runs.</x-ui.alert>
             @endif
             @if ($review->status === 'APPROVED')
                 <p class="mt-3 text-sm text-muted">Approved and admitted to the warehouse; not published or selected as current.</p>
@@ -125,7 +126,7 @@ new class extends Component
                 @if (count($run->output) > 25)<div class="mt-4 flex flex-wrap items-center gap-3 text-sm"><x-ui.button variant="secondary" wire:click="changePreviewPage({{ $previewPage - 1 }})" :disabled="$previewPage <= 1">Previous</x-ui.button><span>Page {{ $previewPage }} of {{ (int) ceil(count($run->output) / 25) }}</span><x-ui.button variant="secondary" wire:click="changePreviewPage({{ $previewPage + 1 }})" :disabled="$previewPage >= ceil(count($run->output) / 25)">Next</x-ui.button></div>@endif
             </section>
             @if ($review->status === 'PENDING' && $this->canDecide)<form class="mt-5 space-y-3" wire:submit.prevent="decide('APPROVED')">
-                <x-ui.textarea id="review-finding" label="Decision finding" wire:model="decisionFinding" required hint="Record evidence checked (at least 10 characters)." />
+                <x-ui.textarea id="review-finding" label="Decision note (optional when approving)" wire:model="decisionFinding" hint="A reason is required if rejecting." />
                 <x-ui.textarea id="review-correction" label="Correction if rejecting" wire:model="correction" hint="Required for a rejection." />
                 <div class="flex flex-wrap gap-3"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="decide">Approve and admit</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="decide('REJECTED')" wire:loading.attr="disabled" wire:target="decide">Reject</x-ui.button></div>
             </form>@endif
@@ -140,6 +141,32 @@ new class extends Component
             </x-ui.modal>
         @endif
         @else
+        <x-ui.panel :title="$run->pipeline === 'pass-through' ? 'Pass-through candidate' : ($run->configuration['name'] ?? 'Tabular candidate')" :description="'Run #'.$run->id.' · Lake version #'.$run->warehouse_dataset_version_id">
+            <x-ui.badge :variant="match ($review->status) {'APPROVED' => 'success', 'REJECTED' => 'danger', default => 'warning'}">{{ str($review->status)->lower()->headline() }}</x-ui.badge>
+            <p class="mt-3 text-sm text-muted">Target: {{ $run->pipeline === 'pass-through' ? 'pass-through-'.$run->warehouse_dataset_version_id : $run->configuration['target_series'] }} · {{ count($run->output) }} rows · Admission does not publish the dataset.</p>
+            <section class="mt-5" aria-label="Provenance"><h2 class="font-semibold text-foreground">Input and findings</h2>
+                <p class="mt-2 text-sm text-muted">Data lake version #{{ $run->warehouse_dataset_version_id }} · SHA-256 {{ $run->input_checksum }}</p>
+                @foreach ($review->access_conditions as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
+                @foreach ($review->findings as $finding)<p class="mt-2 text-sm text-danger">{{ $finding }}</p>@endforeach
+            </section>
+            <section class="mt-5" aria-label="Output preview"><h2 class="font-semibold text-foreground">Output preview</h2>
+                @foreach (array_slice($run->output, ($previewPage - 1) * 25, 25) as $row)
+                    <dl class="mt-3 grid gap-2 rounded border border-border p-3 text-sm sm:grid-cols-2 lg:grid-cols-3" wire:key="review-row-{{ $review->id }}-{{ $loop->index }}">
+                        @foreach ($row['data'] as $name => $value)<div><dt class="text-xs font-semibold text-muted">{{ $name }}</dt><dd class="break-words text-foreground">{{ is_scalar($value) ? $value : json_encode($value) }}</dd></div>@endforeach
+                    </dl>
+                @endforeach
+                @if (count($run->output) > 25)<div class="mt-4 flex flex-wrap items-center gap-3 text-sm"><x-ui.button variant="secondary" wire:click="changePreviewPage({{ $previewPage - 1 }})" :disabled="$previewPage <= 1">Previous</x-ui.button><span>Page {{ $previewPage }} of {{ (int) ceil(count($run->output) / 25) }}</span><x-ui.button variant="secondary" wire:click="changePreviewPage({{ $previewPage + 1 }})" :disabled="$previewPage >= ceil(count($run->output) / 25)">Next</x-ui.button></div>@endif
+            </section>
+            @if ($review->status === 'PENDING' && $this->canDecide)<form class="mt-5 space-y-3" wire:submit.prevent="decide('APPROVED')">
+                <x-ui.textarea id="review-finding" label="Decision note (optional when approving)" wire:model="decisionFinding" hint="A reason is required if rejecting." />
+                <x-ui.textarea id="review-correction" label="Correction if rejecting" wire:model="correction" hint="Required for a rejection." />
+                <div class="flex flex-wrap gap-3"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="decide">Approve and admit</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="decide('REJECTED')" wire:loading.attr="disabled" wire:target="decide">Reject</x-ui.button></div>
+            </form>@elseif ($review->status === 'PENDING')
+                <x-ui.alert variant="warning" title="Awaiting approver" class="mt-5">Only an authorized approver with source access can admit this output.</x-ui.alert>
+            @endif
+        </x-ui.panel>
+        @endif
+        @else
         @php($contract = $run->configuration['exchange'][$review->output_name])
         <x-ui.panel :title="$contract['name']" :description="'Output '.$review->output_name.' · Run #'.$run->id.' · Workflow '.$run->configuration['name'].' v'.$run->configuration['version']">
             <x-ui.badge :variant="match ($review->status) {'APPROVED' => 'success', 'REJECTED' => 'danger', default => 'warning'}">{{ str($review->status)->lower()->headline() }}</x-ui.badge>
@@ -150,8 +177,10 @@ new class extends Component
                 <p class="mt-2 text-sm text-muted">Processor versions: {{ json_encode($run->processor_versions) }}</p>
                 <p class="mt-2 text-sm text-muted">Run parameters: {{ json_encode($run->parameters) }}</p>
                 @foreach ($run->configuration['steps'] as $step)@if ($step['type'] === 'map')<p class="mt-2 text-sm text-muted">Mapping: {{ $step['mapping']['name'] }} v{{ $step['mapping']['version'] }} · Rules: {{ json_encode($step['mapping']['fields']) }}</p>@endif @endforeach
+                @foreach ($run->configuration['steps'] as $step)@if ($step['type'] === 'check')<p class="mt-2 text-sm text-muted">Check {{ $step['output'] }} · {{ $step['severity'] }} · Required: {{ implode(', ', $step['required_fields']) ?: 'none' }} · Unique key: {{ implode(', ', $step['unique_by'] ?? []) ?: 'none' }} @if (isset($step['allowed_field'])) · Allowed {{ $step['allowed_field'] }}: {{ implode(', ', $step['allowed_values']) }} @endif</p>@endif @endforeach
+                @foreach ($run->configuration['steps'] as $step)@if ($step['type'] === 'convert_unit')<p class="mt-2 text-sm text-muted">Unit conversion {{ $step['value_field'] }} ({{ $step['source_unit'] }}) × {{ $step['factor'] }} → {{ $step['target_field'] }} ({{ $step['target_unit'] }})</p>@endif @endforeach
                 @foreach ($review->access_conditions as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
-                @foreach ($run->findings as $field => $messages)<p class="mt-2 text-sm text-muted">{{ str($field)->headline() }}: {{ implode(' ', $messages) }}</p>@endforeach
+                @foreach ($run->findings as $field => $messages)<p class="mt-2 text-sm text-muted">{{ match ($field) {'checks' => 'Check results', 'check_warnings' => 'Check findings', default => str($field)->headline()} }}: {{ implode(' ', $messages) }}</p>@endforeach
                 @foreach ($review->findings as $finding)<p class="mt-2 text-sm text-danger">Decision finding: {{ $finding }}</p>@endforeach
                 @if ($review->decided_at)<p class="mt-2 text-sm text-muted">{{ $review->status }} by user #{{ $review->reviewed_by_user_id }} on {{ $review->decided_at->format('Y-m-d H:i') }}</p>@endif
             </section>
@@ -159,7 +188,7 @@ new class extends Component
                 @foreach (array_slice($run->results[$review->output_name] ?? [], 0, 25) as $row)<dl class="mt-3 grid gap-2 rounded border border-border p-3 text-sm sm:grid-cols-2 lg:grid-cols-3" wire:key="review-row-{{ $review->id }}-{{ $loop->index }}">@foreach ($row['data'] as $name => $value)<div><dt class="text-xs font-semibold text-muted">{{ $name }}</dt><dd class="break-words text-foreground">{{ is_scalar($value) ? $value : json_encode($value) }}</dd></div>@endforeach<div><dt class="text-xs font-semibold text-muted">Row lineage</dt><dd class="break-all text-foreground">{{ json_encode($row['lineage']) }}</dd></div></dl>@endforeach
             </section>
             @if ($review->status === 'PENDING' && $this->canDecide)<form class="mt-5 space-y-3" wire:submit.prevent="decide('APPROVED')">
-                <x-ui.textarea id="review-finding" label="Decision finding or instructions" wire:model="decisionFinding" required hint="Describe the evidence checked, or what must be corrected before a new run (at least 10 characters)." />
+                <x-ui.textarea id="review-finding" label="Decision note (optional when approving)" wire:model="decisionFinding" hint="A reason is required if rejecting." />
                 <x-ui.textarea id="review-correction" label="Correction required if rejecting" wire:model="correction" hint="State a concrete change the run owner can make before rerunning." />
                 <div class="flex flex-wrap gap-3"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="decide">Approve and admit</x-ui.button><x-ui.button type="button" variant="secondary" wire:click="decide('REJECTED')" wire:loading.attr="disabled" wire:target="decide">Reject output</x-ui.button></div>
             </form>@endif

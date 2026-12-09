@@ -7,7 +7,7 @@ test('the sidebar presents the reorganized navigation for administrators', funct
         ->get(route('dashboard'))
         ->assertSuccessful()
         ->assertSeeInOrder([
-            'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines',
+            'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines', 'Custom workflows',
             'Data warehouse', 'Catalogue', 'Applications', 'NHA working report',
             'System', 'Access control', 'Users', 'Roles', 'Authorization & audit',
             'Reference catalogues', 'Domain concepts', 'Geographies', 'Sources',
@@ -25,6 +25,7 @@ test('sidebar navigation respects existing permissions', function () {
     $this->actingAs(User::factory()->create())
         ->get(route('dashboard'))
         ->assertSuccessful()
+        ->assertSee('href="'.route('processing.workflows.index', [], false).'"', false)
         ->assertDontSee('sidebar-system-access-children', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
         ->assertDontSee('HSA');
@@ -36,6 +37,9 @@ test('direct navigation marks the current workspace as active', function () {
         ->assertSuccessful();
 
     expect($response->getContent())->toMatch('~href="'.preg_quote(route('processing.pipelines.index', [], false), '~').'"[^>]*data-sidebar-direct-link[^>]*aria-current="page"~');
+
+    $workflowPage = $this->get(route('processing.workflows.index'))->assertSuccessful();
+    expect($workflowPage->getContent())->toMatch('~href="'.preg_quote(route('processing.workflows.index', [], false), '~').'"[^>]*data-sidebar-direct-link[^>]*aria-current="page"~');
 });
 
 test('data foundation pages use the canonical layer names', function () {
@@ -48,7 +52,7 @@ test('data foundation pages use the canonical layer names', function () {
         ->assertSuccessful()->assertSee('Data warehouse')->assertSee('Dataset catalogue');
 
     $this->actingAs($administrator)->get(route('processing.workflows.index'))
-        ->assertSuccessful()->assertSee('grant-backed data lake versions');
+        ->assertSuccessful()->assertSee('Data lake inputs')->assertSee('Custom workflows');
 });
 
 test('dataset journeys use paths matching their data layer', function () {

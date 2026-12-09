@@ -85,7 +85,7 @@ new class extends Component
                         <tr>
                             <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Dataset / coverage</th>
                             <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Source</th>
-                            <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Version</th>
+                            <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Edition version / ID</th>
                             <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Collected</th>
                             <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Actions</th>
                         </tr>
@@ -95,7 +95,7 @@ new class extends Component
                             <tr wire:key="lake-version-row-{{ $entry->id }}">
                                 <td class="px-5 py-4 text-sm"><a class="font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" href="{{ route('warehouse.datasets.show', $entry->id) }}">{{ $entry->edition->series->name }}</a><span class="mt-1 block text-muted">{{ $entry->edition->coverage }}</span></td>
                                 <td class="px-5 py-4 text-sm text-muted">{{ $entry->edition->series->dataSource->name }}</td>
-                                <td class="px-5 py-4 text-sm text-foreground">v{{ $entry->version_number }} @if ($entry->edition->current_version_id === $entry->id)<x-ui.badge variant="info">Current</x-ui.badge>@endif</td>
+                                <td class="px-5 py-4 text-sm text-foreground">v{{ $entry->version_number }} @if ($entry->edition->current_version_id === $entry->id)<x-ui.badge variant="info">Current</x-ui.badge>@endif<span class="mt-1 block text-xs text-muted">Version ID #{{ $entry->id }}</span></td>
                                 <td class="px-5 py-4 text-sm text-muted">{{ $entry->created_at->format('j M Y') }}</td>
                                 <td class="px-5 py-4"><div class="flex items-center gap-2"><x-ui.button id="warehouse-preview-desktop-{{ $entry->id }}" type="button" size="compact" variant="secondary" wire:click="openPreview({{ $entry->id }}, 'desktop')" wire:loading.attr="disabled" wire:target="openPreview">Preview</x-ui.button>@if ($this->canCollectCorrection($entry))<x-ui.button size="compact" variant="quiet" :href="route('warehouse.datasets.correction', $entry->id)">Correct</x-ui.button>@endif</div></td>
                             </tr>
@@ -108,7 +108,8 @@ new class extends Component
                     <article wire:key="lake-version-card-{{ $entry->id }}" class="rounded border border-border bg-surface p-4 text-sm">
                         <h2 class="font-semibold text-foreground">{{ $entry->edition->series->name }}</h2>
                         <p class="mt-1 text-muted">{{ $entry->edition->coverage }} · {{ $entry->edition->series->dataSource->name }}</p>
-                        <div class="mt-3 flex flex-wrap items-center gap-2"><span class="text-muted">v{{ $entry->version_number }}</span>@if ($entry->edition->current_version_id === $entry->id)<x-ui.badge variant="info">Current</x-ui.badge>@endif</div>
+                        <div class="mt-3 flex flex-wrap items-center gap-2"><span class="text-muted">Edition version v{{ $entry->version_number }}</span>@if ($entry->edition->current_version_id === $entry->id)<x-ui.badge variant="info">Current</x-ui.badge>@endif</div>
+                        <p class="mt-1 text-xs text-muted">Version ID #{{ $entry->id }}</p>
                         <p class="mt-2 text-xs text-muted">Collected {{ $entry->created_at->format('j M Y') }}</p>
                         <div class="mt-3 flex flex-wrap gap-2">
                             <x-ui.button id="warehouse-preview-mobile-{{ $entry->id }}" type="button" variant="secondary" wire:click="openPreview({{ $entry->id }}, 'mobile')" wire:loading.attr="disabled" wire:target="openPreview">Preview dataset</x-ui.button>

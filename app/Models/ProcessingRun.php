@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property array<string, array<string, mixed>> $inputs
  * @property array<string, mixed> $results
  * @property array<string, mixed> $configuration
+ * @property array<string, mixed> $parameters
  * @property array<string, array<int, string>> $findings
  */
 class ProcessingRun extends Model
@@ -25,7 +26,7 @@ class ProcessingRun extends Model
     protected static function booted(): void
     {
         static::updating(function (self $run): void {
-            if ($run->getRawOriginal('status') !== 'RUNNING') {
+            if (! in_array($run->getRawOriginal('status'), ['RUNNING', 'AWAITING_VERIFICATION'], true)) {
                 throw new \LogicException('Completed processing runs are immutable.');
             }
         });

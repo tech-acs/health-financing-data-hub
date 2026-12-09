@@ -3,6 +3,7 @@
 use App\Models\BuiltInPipelineRun;
 use App\Models\ExchangeAdmissionReview;
 use App\Services\Processing\StandardizationService;
+use App\Services\Processing\TabularPreparationService;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -17,7 +18,7 @@ new class extends Component
     public function mount(int $run): void
     {
         $this->runId = $run;
-        $candidate = app(StandardizationService::class)->view(auth()->user(), BuiltInPipelineRun::findOrFail($run));
+        $candidate = $this->run;
         $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $candidate->id)->first();
         if ($candidate->status === 'SUCCEEDED' && $review !== null) {
             $this->redirectRoute('exchange.reviews.show', ['review' => $review->id]);
@@ -27,12 +28,23 @@ new class extends Component
     #[Computed]
     public function run(): BuiltInPipelineRun
     {
-        return app(StandardizationService::class)->view(auth()->user(), BuiltInPipelineRun::findOrFail($this->runId));
+        $run = BuiltInPipelineRun::findOrFail($this->runId);
+
+        return match ($run->pipeline) {
+            'standardize' => app(StandardizationService::class)->view(auth()->user(), $run),
+            'tabular' => app(TabularPreparationService::class)->view(auth()->user(), $run),
+            default => abort(404),
+        };
     }
 
-    public function cancel(StandardizationService $service): void
+    public function cancel(StandardizationService $standardization, TabularPreparationService $tabular): void
     {
-        $service->cancel(auth()->user(), $this->run);
+        $run = $this->run;
+        if ($run->pipeline === 'tabular') {
+            $tabular->cancel(auth()->user(), $run);
+        } else {
+            $standardization->cancel(auth()->user(), $run);
+        }
         unset($this->run);
     }
 
@@ -58,6 +70,9 @@ new class extends Component
     @elseif ($run->status === 'FAILED')
         <x-ui.alert variant="danger" title="Run failed">No warehouse candidate was created. Review the finding below, then start a new run after the cause is resolved. The original lake file was not changed.</x-ui.alert>
         <x-ui.button variant="secondary" :href="route('processing.tabular.start', ['version' => $run->warehouse_dataset_version_id])">Start a new run</x-ui.button>
+    @elseif ($run->status === 'SUCCEEDED' && $run->input->source_authorization_grant_id === null)
+        <x-ui.alert variant="warning" title="Private result cannot enter independent review">The prepared result remains in this run. Ask a source manager for an active grant and collection pipeline for this source, with an independent approver authorized to access and reuse it. Then collect a new source version and start a new run. This private version and its results will not be shared automatically.</x-ui.alert>
+        <x-ui.button variant="secondary" :href="route('warehouse.datasets.correction', ['corrects' => $run->warehouse_dataset_version_id])">Collect an authorized version</x-ui.button>
     @else
         <x-ui.alert variant="warning" :title="$run->status">No warehouse candidate was created from this run.</x-ui.alert>
     @endif

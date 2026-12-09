@@ -66,7 +66,7 @@ class WarehouseCollectionService
             $parser = $pipeline->steps->firstWhere('adapter_key', 'file_parser');
             $configuration = $parser?->getAttribute('configuration');
             $allowedFormats = is_array($configuration) ? ($configuration['allowed_formats'] ?? ['CSV', 'JSON', 'XLSX']) : ['CSV', 'JSON', 'XLSX'];
-            if (! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true)) {
+            if ($format !== 'PDF' && (! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true))) {
                 throw ValidationException::withMessages(['file' => 'This source format is not allowed by the selected pipeline.']);
             }
         }
@@ -74,10 +74,11 @@ class WarehouseCollectionService
             'CSV' => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
             'JSON' => ['application/json', 'text/plain'],
             'XLSX' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+            'PDF' => ['application/pdf'],
             default => [],
         };
         if (! $file->isValid() || ! $file->getSize() || ! in_array($file->getMimeType(), $mimes, true)) {
-            throw ValidationException::withMessages(['file' => 'Upload a non-empty CSV, JSON, or XLSX file with a supported file type.']);
+            throw ValidationException::withMessages(['file' => 'Upload a non-empty CSV, JSON, XLSX, or PDF file with a supported file type.']);
         }
         $payload = $file->get();
         if ($format === 'JSON' && ! json_validate($payload)) {
@@ -94,6 +95,9 @@ class WarehouseCollectionService
             if (! $isSpreadsheet) {
                 throw ValidationException::withMessages(['file' => 'The XLSX file is not a readable spreadsheet.']);
             }
+        }
+        if ($format === 'PDF' && (! str_starts_with($payload, '%PDF-') || ! str_contains(substr($payload, -2048), '%%EOF'))) {
+            throw ValidationException::withMessages(['file' => 'The PDF file is incomplete or is not a PDF document.']);
         }
         $disk = 'local';
         $path = 'warehouse/originals/'.Str::uuid();
@@ -422,7 +426,9 @@ class WarehouseCollectionService
         }
 
         if (! in_array($version->format, ['CSV', 'JSON', 'XLS', 'XLSX'], true)) {
-            return ['rows' => [], 'reason' => 'This file format cannot be previewed. Download the original to inspect it.'];
+            return ['rows' => [], 'reason' => $version->format === 'PDF'
+                ? 'PDFs remain preserved as documents. Download the original or start a custom extraction workflow to inspect a table.'
+                : 'This file format cannot be previewed. Download the original to inspect it.'];
         }
 
         $disk = Storage::disk($version->storageDisk());

@@ -21,6 +21,11 @@ class FileParserPipe
     {
         if ($context->warehousePreview !== null) {
             $format = strtoupper((string) ($context->metadata['format'] ?? ''));
+            if ($format === 'PDF') {
+                $context->manifest['parser_version'] = config('health_financing.ingestion.parser_version');
+
+                return $next($context);
+            }
             $allowedFormats = $this->configuration['allowed_formats'] ?? ['CSV', 'JSON', 'XLSX'];
             if (! in_array($format, ['CSV', 'JSON', 'XLSX'], true) || ! is_array($allowedFormats) || ! in_array($format, $allowedFormats, true)) {
                 $context->manifest['structural_findings'] = ['Unsupported format. Configure a CSV, JSON or XLSX source.'];

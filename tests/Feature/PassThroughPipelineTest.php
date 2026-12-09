@@ -1,14 +1,16 @@
 <?php
 
-use App\Models\ExchangeAdmissionPolicy;
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
+use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\PassThroughService;
 use App\Services\Warehouse\WarehouseCollectionService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 function passThroughInput(string $csv): array
@@ -28,14 +30,20 @@ function passThroughInput(string $csv): array
     return [$actor, $grant, $input];
 }
 
-test('pass-through admits the original CSV values and names without a mapping or transformation', function () {
+test('pass-through queues unchanged rows and admits them only after approver review', function () {
     $csv = file_get_contents(base_path('sample_data/synthetic-nha-report-ready.csv'));
-    [$actor, , $input] = passThroughInput($csv);
+    [$actor, $grant, $input] = passThroughInput($csv);
     $run = app(PassThroughService::class)->run($actor, $input->id);
 
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->statistics['transformed_rows'])->toBe(0)
         ->and($run->output)->toHaveCount(5);
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    expect($review->status)->toBe('PENDING')->and(ExchangeDataset::count())->toBe(0);
+    $approver = User::factory()->create();
+    $approver->assignRole('approver');
+    $grant->authorizedUsers()->attach($approver);
+    app(ExchangeDatasetService::class)->decide($approver, $review, 'APPROVED', '');
     $dataset = ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole();
     expect(array_column($dataset->metadata['fields'], 'name'))->toBe(['period', 'geography', 'expenditure_type', 'value', 'currency', 'HC', 'HC_version', 'HF', 'HF_version'])
         ->and($dataset->records[0]['data']['HC'])->toBe('HC.1.1')
@@ -57,7 +65,7 @@ test('pass-through blocks malformed CSV without creating a warehouse version', f
         ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse();
 });
 
-test('pass-through refuses source checksum drift and independently reviewed series', function () {
+test('pass-through refuses source checksum drift and queues a valid candidate', function () {
     [$actor, , $input] = passThroughInput("code,value\nHC.1,12.00\n");
     Storage::disk($input->storageDisk())->put($input->file_path, "code,value\nHC.1,13.00\n");
     $drifted = app(PassThroughService::class)->run($actor, $input->id);
@@ -65,14 +73,37 @@ test('pass-through refuses source checksum drift and independently reviewed seri
         ->and($drifted->findings[0]['message'])->toContain('checksum');
 
     Storage::disk($input->storageDisk())->put($input->file_path, "code,value\nHC.1,12.00\n");
-    ExchangeAdmissionPolicy::create([
-        'country_code' => $actor->country_code, 'dataset_key' => 'pass-through-'.$input->id,
-        'requires_review' => true, 'configured_by_user_id' => $actor->id,
-    ]);
     $reviewed = app(PassThroughService::class)->run($actor, $input->id);
-    expect($reviewed->status)->toBe('FAILED')
-        ->and($reviewed->findings[0]['message'])->toContain('requires independent review')
+    expect($reviewed->status)->toBe('SUCCEEDED')
+        ->and(ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $reviewed->id)->sole()->status)->toBe('PENDING')
         ->and(ExchangeDataset::query()->count())->toBe(0);
+});
+
+test('a rejected pass-through candidate stays outside the warehouse', function () {
+    [$actor, $grant, $input] = passThroughInput("code,value\nHC.1,12.00\n");
+    $approver = User::factory()->create();
+    $approver->assignRole('approver');
+    $grant->authorizedUsers()->attach($approver);
+    $run = app(PassThroughService::class)->run($actor, $input->id);
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    app(ExchangeDatasetService::class)->decide($approver, $review, 'REJECTED', 'The source values need verification.', 'Confirm the value with the source and rerun.');
+
+    expect($review->fresh()->status)->toBe('REJECTED')
+        ->and(ExchangeDataset::count())->toBe(0);
+});
+
+test('pass-through approval refuses a changed preserved source', function () {
+    [$actor, $grant, $input] = passThroughInput("code,value\nHC.1,12.00\n");
+    $approver = User::factory()->create();
+    $approver->assignRole('approver');
+    $grant->authorizedUsers()->attach($approver);
+    $run = app(PassThroughService::class)->run($actor, $input->id);
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    Storage::disk($input->storageDisk())->put($input->file_path, "code,value\nHC.1,13.00\n");
+
+    expect(fn () => app(ExchangeDatasetService::class)->decide($approver, $review, 'APPROVED', 'Checked original source checksum.'))
+        ->toThrow(ValidationException::class);
+    expect($review->fresh()->status)->toBe('PENDING')->and(ExchangeDataset::count())->toBe(0);
 });
 
 test('the separate pipeline explains no transformation and lists authorized inputs', function () {
@@ -84,6 +115,10 @@ test('the separate pipeline explains no transformation and lists authorized inpu
         ->assertSee('Classified test input')
         ->set('versionId', $input->id)->call('execute')
         ->assertRedirect(route('processing.pass-through.show', ['run' => 1]));
+    $review = ExchangeAdmissionReview::query()->sole();
+    $this->actingAs($actor)->get(route('processing.pass-through.show', ['run' => 1]))
+        ->assertSuccessful()->assertSee('Queued for warehouse review')->assertSee('Inspect candidate');
+    $this->get(route('exchange.reviews.show', $review))->assertSuccessful()->assertSee('Pass-through candidate');
 });
 
 test('pass-through rechecks source authorization and cannot be run by an unauthorized user', function () {

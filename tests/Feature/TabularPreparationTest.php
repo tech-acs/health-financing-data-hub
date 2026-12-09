@@ -2,6 +2,8 @@
 
 use App\Jobs\PrepareTabularDataset;
 use App\Models\BuiltInPipelineRun;
+use App\Models\ExchangeAdmissionReview;
+use App\Models\ExchangeDataset;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\TabularPreparationRevision;
@@ -23,6 +25,38 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function (): void {
     config(['tabular' => require base_path('config/tabular.php')]);
+});
+
+test('a governed tabular run queues a candidate and only an approver can admit it', function () {
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant->authorizedUsers()->attach($reviewer);
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+    expect($run->fresh()->status)->toBe('SUCCEEDED');
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    expect($review->status)->toBe('PENDING')->and(ExchangeDataset::count())->toBe(0);
+    expect(fn () => app(ExchangeDatasetService::class)->decide($actor, $review, 'APPROVED', 'Checked my own output.'))->toThrow(HttpException::class);
+    $this->actingAs($reviewer)->get(route('exchange.reviews.show', $review))->assertSuccessful()->assertSee('Approve and admit');
+    app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Verified the prepared table against the original.');
+    expect(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole()->records)->toBe($run->fresh()->output);
+});
+
+test('private preparation shows the explicit grant-backed collection path without queuing review', function () {
+    [$actor, $input, $revision, $service] = tabularScenario();
+    $run = $service->execute($actor, $input->id, $revision);
+    $service->process($run->id);
+
+    expect($run->fresh()->status)->toBe('SUCCEEDED')
+        ->and(ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse();
+    $this->actingAs($actor)->get(route('processing.tabular.show', $run))
+        ->assertSuccessful()
+        ->assertSee('Private result cannot enter independent review')
+        ->assertSee('Collect an authorized version')
+        ->assertSee(route('warehouse.datasets.correction', ['corrects' => $input->id]));
+    $this->get(route('warehouse.datasets.correction', ['corrects' => $input->id]))
+        ->assertSuccessful()->assertSee('No authorized collection pipeline');
 });
 
 test('concurrent managers allocate distinct immutable revisions on sqlite', function () {
@@ -200,7 +234,7 @@ test('run history and admission do not disclose a private reference to another m
     $run->save();
 
     expect(fn () => $service->view($manager, $run))->toThrow(HttpException::class)
-        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run))->toThrow(HttpException::class)
+        ->and(fn () => app(ExchangeDatasetService::class)->queueBuiltIn($manager, $run))->toThrow(HttpException::class)
         ->and($service->runs($manager)->pluck('id')->all())->not->toContain($run->id);
 });
 
@@ -219,7 +253,8 @@ test('managers see only safe metadata for governed runs without disclosure right
         ->and($service->runs($manager)->first()->getAttribute('output'))->toBeNull();
 
     $this->actingAs($manager);
-    $this->get(route('processing.tabular.show', $run->id))->assertForbidden();
+    $this->get(route('processing.tabular.show', $run->id))
+        ->assertRedirect(route('exchange.reviews.show', ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole()));
 
     $grant->authorizedUsers()->attach($manager);
     expect($service->view($manager, $run)->output[0]['data']['label'])->toBe('Secret clinic');
@@ -261,14 +296,10 @@ test('a copied revision does not disclose an inaccessible private origin', funct
 
 test('admitted provenance retains the reference input access conditions', function () {
     [$actor, $baseline, $revision, $service, $grant] = tabularScenario(governed: true);
-    $input = $baseline->replicate();
-    $input->source_authorization_grant_id = null;
-    $input->version_number = 2;
-    $input->save();
-    $run = $service->execute($actor, $input->id, $revision);
+    $run = $service->execute($actor, $baseline->id, $revision);
     $service->process($run->id);
     $warehouse = app(ExchangeDatasetService::class);
-    $dataset = $warehouse->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
 
     $grant->authorizedUsers()->detach($actor);
     expect(fn () => $warehouse->detail($actor, $dataset))->toThrow(HttpException::class);
@@ -349,11 +380,11 @@ test('unsupported historical settings are blocked instead of reinterpreted', fun
 ]);
 
 test('a changed field contract cannot enter another edition of the same target series', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
     $warehouse = app(ExchangeDatasetService::class);
-    $previous = $warehouse->admitBuiltIn($actor, $run);
+    $previous = approveTabularRun($run, $grant);
     $warehouse->selectCurrent($actor, $previous);
 
     $edition = $input->edition->replicate();
@@ -368,7 +399,7 @@ test('a changed field contract cannot enter another edition of the same target s
     $nextRun = $service->execute($actor, $next->id, $nextRevision);
     $service->process($nextRun->id);
 
-    expect(fn () => $warehouse->admitBuiltIn($actor, $nextRun))->toThrow(ValidationException::class)
+    expect(fn () => approveTabularRun($nextRun, $grant))->toThrow(ValidationException::class)
         ->and($warehouse->current($actor, $previous)?->id)->toBe($previous->id)
         ->and($warehouse->detail($actor, $previous)->records)->toBe($run->fresh()->output);
 
@@ -378,17 +409,17 @@ test('a changed field contract cannot enter another edition of the same target s
     $resolved = $service->makeAvailable($actor, $service->saveDraft($actor, $next->id, $settings));
     $resolvedRun = $service->execute($actor, $next->id, $resolved);
     $service->process($resolvedRun->id);
-    $admitted = $warehouse->admitBuiltIn($actor, $resolvedRun);
+    $admitted = approveTabularRun($resolvedRun, $grant);
     expect($admitted->metadata['fields'][1]['meaning'])->toBe('Different meaning')
         ->and($warehouse->current($actor, $previous)?->id)->toBe($previous->id)
         ->and($revision->fresh()->configuration['fields'][1]['meaning'])->toBe('Name');
 });
 
 test('a manager must be authorized to inspect a compatibility baseline', function () {
-    [$owner, $input, $revision, $service] = tabularScenario();
+    [$owner, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $run = $service->execute($owner, $input->id, $revision);
     $service->process($run->id);
-    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($owner, $run);
+    $baseline = approveTabularRun($run, $grant);
     $manager = User::factory()->create();
     $manager->assignRole('administrator');
     $otherInput = $input->replicate();
@@ -400,31 +431,31 @@ test('a manager must be authorized to inspect a compatibility baseline', functio
     $settings['compatibility_reason'] = 'Reviewed.';
     $settings['compatibility_acknowledged'] = true;
 
-    expect(fn () => $service->saveDraft($manager, $otherInput->id, $settings))->toThrow(HttpException::class);
+    expect(fn () => $service->saveDraft($manager, $otherInput->id, $settings))->toThrow(AuthorizationException::class);
 });
 
 test('a changed declared record grain requires an explicit compatibility decision', function () {
-    [$actor, $input, $original, $service] = tabularScenario();
+    [$actor, $input, $original, $service, $grant] = tabularScenario(governed: true);
     $settings = $original->configuration;
     $settings['grain'] = 'One row per facility';
     $firstRevision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
     $run = $service->execute($actor, $input->id, $firstRevision);
     $service->process($run->id);
-    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $baseline = approveTabularRun($run, $grant);
     $settings['grain'] = 'One row per facility and month';
     $nextRevision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
     $nextRun = $service->execute($actor, $input->id, $nextRevision);
     $service->process($nextRun->id);
-    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $nextRun))->toThrow(ValidationException::class);
+    expect(fn () => approveTabularRun($nextRun, $grant))->toThrow(ValidationException::class);
     expect($baseline->metadata['grain'])->toBe('One row per facility');
 });
 
 test('a legacy workflow cannot bypass an existing tabular target contract', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $tabular = $service->execute($actor, $input->id, $revision);
     $service->process($tabular->id);
     $warehouse = app(ExchangeDatasetService::class);
-    $previous = $warehouse->admitBuiltIn($actor, $tabular);
+    $previous = approveTabularRun($tabular, $grant);
     $workflow = app(ProcessingWorkflowService::class)->configure($actor, [
         'name' => 'Legacy fixture', 'inputs' => [['name' => 'source']],
         'steps' => [['type' => 'union', 'input' => 'source', 'with' => 'source', 'output' => 'combined']],
@@ -440,15 +471,21 @@ test('a legacy workflow cannot bypass an existing tabular target contract', func
         'results' => ['output' => [['data' => ['other' => 'value']]]],
     ]);
 
-    expect(fn () => $warehouse->admit($actor, $run))->toThrow(ValidationException::class)
+    $warehouse->admit($actor, $run);
+    $run->update(['status' => 'SUCCEEDED']);
+    $review = ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->sole();
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    expect(fn () => $warehouse->decide($reviewer, $review, 'APPROVED', 'Checked the legacy output.'))->toThrow(ValidationException::class)
+        ->and($review->fresh()->status)->toBe('PENDING')
         ->and($warehouse->detail($actor, $previous)->records[0]['data']['identifier'])->toBe('0007');
 });
 
 test('a manager records an explicit compatibility decision in a new draft', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
-    $baseline = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $baseline = approveTabularRun($run, $grant);
     $draft = $service->saveDraft($actor, $input->id, $revision->configuration);
     $this->actingAs($actor);
 
@@ -501,15 +538,18 @@ test('a manager explicitly copies an available revision to a different lake seri
 });
 
 test('a corrected header is blocked until a new revision resolves it without rewriting history', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $warehouse = app(ExchangeDatasetService::class);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
-    $previous = $warehouse->admitBuiltIn($actor, $run);
+    $previous = approveTabularRun($run, $grant);
     $warehouse->selectCurrent($actor, $previous);
-    $corrected = app(WarehouseCollectionService::class)->collectOriginal(
-        $actor, [], UploadedFile::fake()->createWithContent('correction.csv', "code,name\n0008,Other\n"), correction: $input,
-    );
+    $corrected = $input->replicate();
+    $corrected->version_number = 2;
+    $corrected->file_path = 'warehouse/originals/corrected-header.csv';
+    Storage::disk($input->storageDisk())->put($corrected->file_path, "code,name\n0008,Other\n");
+    $corrected->checksum = hash('sha256', "code,name\n0008,Other\n");
+    $corrected->save();
     expect($corrected->warehouse_dataset_edition_id)->toBe($input->warehouse_dataset_edition_id)
         ->and($service->preview($actor, $corrected->id, $revision)['findings'][0]['code'])->toBe('headers');
     $settings = $revision->configuration;
@@ -599,13 +639,13 @@ test('parser findings locate the failing record rather than the preceding valid 
 });
 
 test('admitted typed detail and downloads preserve false and exact identifiers', function () {
-    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,no\n0008,\n");
+    [$actor, $input, $old, $service, $grant] = tabularScenario("id,name\n0007,no\n0008,\n", governed: true);
     $settings = $old->configuration;
     $settings['fields'][1] += ['type' => 'boolean', 'true_tokens' => ['yes'], 'false_tokens' => ['no']];
     $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
     $this->actingAs($actor);
     $this->get(route('exchange.datasets.show', $dataset))->assertSuccessful()->assertSee('false')->assertSee('Missing (empty)');
     $this->get(route('exchange.datasets.export', $dataset))->assertSuccessful()->assertStreamedContent("identifier,label\n0007,false\n0008,\n");
@@ -637,7 +677,7 @@ test('all excluded output blocks admission with complete counts and a bounded pr
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('FAILED')->and($run->statistics['scan_complete'])->toBeTrue()
         ->and($run->statistics['issue_counts'])->toBe(['empty_output' => 1])
-        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class);
+        ->and(fn () => $service->authorizeAdmission($actor, $run))->toThrow(ValidationException::class);
 });
 
 test('strict conversion distinguishes missing invalid and zero without numeric loss', function (string $source, array $rules, mixed $expected, string $state) {
@@ -655,9 +695,10 @@ test('strict conversion distinguishes missing invalid and zero without numeric l
     if ($state === 'invalid') {
         expect($run->output)->toBe([])->and($run->statistics['scan_complete'])->toBeTrue()
             ->and($run->findings[0])->toMatchArray(['code' => 'invalid_type', 'record' => 2, 'source_column' => 2, 'state' => 'invalid'])
-            ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class);
+            ->and(fn () => $service->authorizeAdmission($actor, $run))->toThrow(ValidationException::class);
     } else {
-        expect(app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run)->records[0]['data']['label'])->toBe($expected);
+        expect($run->output[0]['data']['label'])->toBe($expected)
+            ->and(ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse();
     }
 })->with([
     ['922337203685477580812345', ['type' => 'integer', 'group_separator' => ''], '922337203685477580812345', 'present'],
@@ -717,7 +758,7 @@ test('coordinate and blank exclusions preserve overlaps and trimming counts with
 });
 
 test('declared types preserve exact values and configured order through preview execution and admission', function () {
-    [$actor, $input, $old, $service] = tabularScenario("id,name\n0007,\"1.234,50\"\n0008,\"0,00\"\n");
+    [$actor, $input, $old, $service, $grant] = tabularScenario("id,name\n0007,\"1.234,50\"\n0008,\"0,00\"\n", governed: true);
     $settings = $old->configuration;
     $settings['fields'] = [
         ['position' => 2, 'name' => 'amount', 'meaning' => 'Amount', 'required' => true, 'type' => 'decimal',
@@ -733,7 +774,7 @@ test('declared types preserve exact values and configured order through preview 
     $service->process($run->id);
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('SUCCEEDED')->and($run->output[0]['data'])->toBe($preview['rows'][0]['data']);
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
     expect($dataset->records)->toBe($run->output)
         ->and($dataset->metadata['fields'][0])->toMatchArray(['type' => 'decimal', 'unit' => 'ETB', 'precision' => 24, 'scale' => 2]);
 });
@@ -768,10 +809,21 @@ function tabularScenario(string $bytes = "id,name\n0007,Clinic\n", bool $review 
     return [$actor, $input, $revision, $service, $grant];
 }
 
+function approveTabularRun(BuiltInPipelineRun $run, SourceAuthorizationGrant $grant): ExchangeDataset
+{
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant->authorizedUsers()->attach($reviewer);
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Checked the preserved source and output contract.');
+
+    return ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+}
+
 test('explicit CSV dialects preserve decoded values and original coordinates through admission', function (string $encoding, string $delimiter, string $bom) {
     $text = "id{$delimiter}name\r\n0007{$delimiter}\"Café\r\n\"\"Clinic\"\"\"\r\n0008{$delimiter}Next\r\n";
     $bytes = $bom.mb_convert_encoding($text, $encoding, 'UTF-8');
-    [$actor, $input, $original, $service] = tabularScenario($bytes);
+    [$actor, $input, $original, $service, $grant] = tabularScenario($bytes, governed: true);
     $settings = $original->configuration;
     $settings['parser'] = ['format' => 'CSV', 'encoding' => $encoding, 'delimiter' => $delimiter, 'header_record' => 1];
     $revision = $service->makeAvailable($actor, $service->saveDraft($actor, $input->id, $settings));
@@ -786,7 +838,7 @@ test('explicit CSV dialects preserve decoded values and original coordinates thr
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->configuration['parser'])->toBe($settings['parser']);
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
     expect($dataset->records)->toBe($run->output)
         ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($bytes)
         ->and($original->fresh()->configuration['parser']['encoding'])->toBe('UTF-8');
@@ -798,7 +850,7 @@ test('explicit CSV dialects preserve decoded values and original coordinates thr
 ]);
 
 test('later and irregular headers retain positional labels and explicit output names', function () {
-    [$actor, $input, $old, $service] = tabularScenario("Report title\n,,name,name\n0007,A,B,C\n");
+    [$actor, $input, $old, $service, $grant] = tabularScenario("Report title\n,,name,name\n0007,A,B,C\n", governed: true);
     $settings = $old->configuration;
     $settings['parser']['header_record'] = 2;
     $settings['expected_headers'] = ['', '', 'name', 'name'];
@@ -817,7 +869,7 @@ test('later and irregular headers retain positional labels and explicit output n
     $service->process($run->id);
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('SUCCEEDED');
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
     expect($dataset->records[0]['data']['label'])->toBe('C');
     $settings['fields'][1]['name'] = 'identifier';
     expect(fn () => $service->saveDraft($actor, $input->id, $settings))->toThrow(ValidationException::class);
@@ -836,7 +888,7 @@ test('explicit dialect failures block preview and admission without fallback or 
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('FAILED')->and($run->output)->toBe([])
         ->and(array_column($run->findings, 'code'))->toContain($code)
-        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class)
+        ->and(fn () => $service->authorizeAdmission($actor, $run))->toThrow(ValidationException::class)
         ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($bytes);
 })->with([
     ["\xFF\xFEi\0d\0", 'UTF-8', ',', 'bom'],
@@ -923,7 +975,8 @@ test('headerless preparation requires acknowledged weaker assurance and retains 
     $service->process($run->id);
     $run = $service->view($actor, $run);
     expect($run->status)->toBe('SUCCEEDED');
-    expect(app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run)->records)->toHaveCount(2);
+    expect($run->output)->toHaveCount(2)
+        ->and(ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse();
 });
 
 test('a manager makes an immutable series scoped text preparation revision available', function () {
@@ -962,11 +1015,9 @@ test('a manager makes an immutable series scoped text preparation revision avail
     $run = $service->view($manager, $run);
     expect($run->status)->toBe('SUCCEEDED')
         ->and($run->output[0]['data'])->toBe(['label' => 'Clinic', 'identifier' => '0007']);
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run);
-    expect($dataset->records)->toBe($run->output)
-        ->and($dataset->is_current)->toBeFalse()
-        ->and(app(ExchangeDatasetService::class)->admitBuiltIn($manager, $run)->id)->toBe($dataset->id);
-    expect(app(ExchangeDatasetService::class)->preview($manager, $dataset)[0]['data']['identifier'])->toBe('0007');
+    expect($run->output)->toHaveCount(1)
+        ->and(ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse()
+        ->and(ExchangeDataset::query()->where('built_in_pipeline_run_id', $run->id)->exists())->toBeFalse();
 });
 
 test('invalid text tables fail completely without changing originals', function (string $bytes, string $code) {
@@ -977,7 +1028,7 @@ test('invalid text tables fail completely without changing originals', function 
     expect($run->status)->toBe('FAILED')->and($run->output)->toBe([])
         ->and(array_column($run->findings, 'code'))->toContain($code)
         ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($bytes)
-        ->and(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class);
+        ->and(fn () => $service->authorizeAdmission($actor, $run))->toThrow(ValidationException::class);
 })->with([
     'required' => ["id,name\n,Missing\n", 'required'],
     'unterminated' => ["id,name\n7,\"unclosed\n", 'quoting'],
@@ -1101,11 +1152,11 @@ test('malformed preview is incomplete rather than a validated empty source', fun
 });
 
 test('admission rechecks original bytes after a successful run', function () {
-    [$actor, $input, $revision, $service] = tabularScenario();
+    [$actor, $input, $revision, $service] = tabularScenario(governed: true);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
     Storage::disk($input->storageDisk())->put($input->file_path, "id,name\n0007,Changed\n");
-    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))
+    expect(fn () => app(ExchangeDatasetService::class)->queueBuiltIn($actor, $run->fresh()))
         ->toThrow(ValidationException::class, 'checksum');
 });
 
@@ -1122,12 +1173,13 @@ test('successful redelivery is idempotent and another logical run is explicit', 
 });
 
 test('required review blocks admission and catalogue viewing is not admission authority', function () {
-    [$actor, $input, $revision, $service] = tabularScenario(review: true);
+    [$actor, $input, $revision, $service, $grant] = tabularScenario(governed: true);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
-    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run))->toThrow(ValidationException::class, 'Independent review');
+    $review = ExchangeAdmissionReview::query()->where('built_in_pipeline_run_id', $run->id)->sole();
+    expect($review->status)->toBe('PENDING')->and(ExchangeDataset::count())->toBe(0);
     $actor->syncRoles(['exchange-analyst']);
-    expect(fn () => app(ExchangeDatasetService::class)->admitBuiltIn($actor->fresh(), $run))->toThrow(HttpException::class);
+    expect(fn () => app(ExchangeDatasetService::class)->decide($actor->fresh(), $review, 'APPROVED', 'Checked the candidate.'))->toThrow(HttpException::class);
 });
 
 test('private and cross-country callers cannot disclose or execute a prepared input', function () {
@@ -1209,7 +1261,7 @@ test('retention disposal includes candidates diagnostics and admitted values', f
     $grant->update(['operations' => [...$grant->operations, 'retention']]);
     $run = $service->execute($actor, $input->id, $revision);
     $service->process($run->id);
-    $dataset = app(ExchangeDatasetService::class)->admitBuiltIn($actor, $run);
+    $dataset = approveTabularRun($run, $grant);
     $governance = app(SourceAuthorizationGrantService::class);
     $withdrawal = $governance->withdraw($actor, $grant, ['concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'operations' => ['retention']], 'Dispose of all retained source material.');
     expect($governance->impact($actor, $grant)['built_in_run'])->toContain($run->id);

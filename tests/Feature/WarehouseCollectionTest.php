@@ -298,6 +298,28 @@ test('corrections stay in their coverage edition without replacing other edition
     expect(fn () => $march->update(['status' => 'UNREADABLE']))->toThrow(LogicException::class);
 });
 
+test('collected dataset listings distinguish edition versions from unique workflow input version IDs', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $service = app(WarehouseCollectionService::class);
+    $march = $service->collect($user, warehouseInput($grant), UploadedFile::fake()->createWithContent('march.csv', "department,amount\nClinic,3"));
+    $april = $service->collect($user, [...warehouseInput($grant), 'coverage' => 'April 2024'], UploadedFile::fake()->createWithContent('april.csv', "department,amount\nClinic,4"));
+
+    expect($march->version_number)->toBe(1)
+        ->and($april->version_number)->toBe(1)
+        ->and($march->id)->not->toBe($april->id);
+
+    $this->actingAs($user)->get(route('warehouse.datasets.index'))
+        ->assertSuccessful()
+        ->assertSee('Edition version')
+        ->assertSee('Version ID #'.$march->id)
+        ->assertSee('Version ID #'.$april->id);
+    $this->get(route('warehouse.datasets.show', $april))
+        ->assertSuccessful()
+        ->assertSee('Version ID #'.$april->id);
+});
+
 test('messy and unsupported inputs are preserved without attempting to parse them', function () {
     Storage::fake(config('filesystems.default'));
     $user = User::factory()->create();

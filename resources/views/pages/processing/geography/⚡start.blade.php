@@ -124,7 +124,7 @@ new class extends Component
                     @error('levels')<p class="mt-1 text-sm text-danger" role="alert">{{ $message }}</p>@enderror
                 </fieldset>
                 <div class="sm:col-span-2">
-                    <x-ui.textarea id="rollup-contracts" label="Warehouse contracts by output (JSON, optional)" wire:model="exchangeContract" hint='For each output you want submitted, provide a distinct dataset_key, name, coverage, requires_review, and fields for geography, grouping dimensions and value. Example: {"totals_region":{"dataset_key":"budget-region","name":"Budget by region","coverage":"2024","requires_review":true,"fields":[{"name":"geography","type":"string","meaning":"Geography code at region level"},{"name":"amount","type":"decimal","meaning":"Budget allocation"}]}}. Uncontracted outputs remain inspectable in the run.' />
+                    <x-ui.textarea id="rollup-contracts" label="Warehouse contracts by output (JSON, optional)" wire:model="exchangeContract" hint='For each output you want submitted for review, provide a distinct dataset_key, name, coverage, and fields for geography, grouping dimensions and value. Example: {"totals_region":{"dataset_key":"budget-region","name":"Budget by region","coverage":"2024","fields":[{"name":"geography","type":"string","meaning":"Geography code at region level"},{"name":"amount","type":"decimal","meaning":"Budget allocation"}]}}. Uncontracted outputs remain inspectable in the run.' />
                 </div>
                 <div class="sm:col-span-2"><x-ui.button type="submit" wire:loading.attr="disabled" wire:target="configure">Save recipe</x-ui.button></div>
             </form>

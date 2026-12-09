@@ -15,6 +15,7 @@ use App\Jobs\ProcessSimulatorRun;
 use App\Models\CanonicalShaFact;
 use App\Models\DataSource;
 use App\Models\DerivedIndicator;
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ExchangeDataset;
 use App\Models\IndicatorContract;
 use App\Models\ReleasePackageItem;
@@ -245,6 +246,14 @@ test('the Ethiopia product contract runs from authorized source to published rel
     ]);
     expect(ExchangeDataset::count())->toBe(0);
     $processingRun = app(ProcessingWorkflowService::class)->execute($analyst, $workflow, []);
+    $warehouseReviewer = tracerApprover(['approve:review']);
+    $exchangeGrant->authorizedUsers()->attach($warehouseReviewer);
+    app(ExchangeDatasetService::class)->decide(
+        $warehouseReviewer,
+        ExchangeAdmissionReview::query()->where('processing_run_id', $processingRun->id)->sole(),
+        'APPROVED',
+        'Checked preserved SHA evidence and its declared output contract.',
+    );
     $input = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
     expect($processingRun->status)->toBe('SUCCEEDED')
         ->and($input->metadata['provenance']['inputs']['spending']['version_id'])->toBe($warehouse->id);

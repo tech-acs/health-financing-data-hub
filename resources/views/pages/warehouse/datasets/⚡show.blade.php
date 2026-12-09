@@ -89,7 +89,7 @@ new class extends Component
     @endif
     @if ($this->selectedVersion)
         @php($version = $this->selectedVersion)
-        <x-ui.panel :title="$version->edition->series->name" :description="$version->edition->coverage.' · Version '.$version->version_number.' · '.$version->edition->series->dataSource->name">
+        <x-ui.panel :title="$version->edition->series->name" :description="$version->edition->coverage.' · Edition version v'.$version->version_number.' · '.$version->edition->series->dataSource->name">
             <div class="flex flex-wrap items-center gap-3 text-sm text-muted">
                 @if ($version->edition->current_version_id === $version->id)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif
                 <span>{{ $version->format }} · Collected {{ $version->created_at->format('j M Y') }}</span>
@@ -107,6 +107,7 @@ new class extends Component
                 @endif
             </div>
             <div class="mt-5 grid gap-3 border-t border-border pt-4 text-sm sm:grid-cols-2">
+                <div><span class="font-semibold text-foreground">Version ID</span><p class="mt-1 text-muted">Version ID #{{ $version->id }}</p></div>
                 <div><span class="font-semibold text-foreground">Original file</span><p class="mt-1 break-all text-muted">{{ $version->original_filename ?? 'Connector acquisition' }}</p></div>
                 <div><span class="font-semibold text-foreground">Pipeline version</span><p class="mt-1 text-muted">{{ $version->pipeline_manifest['pipeline_version'] ?? 'Unknown' }}</p></div>
                 <div><span class="font-semibold text-foreground">Provenance</span><p class="mt-1 break-all text-muted">{{ $version->provenance_uri ?: 'Not supplied' }}</p></div>

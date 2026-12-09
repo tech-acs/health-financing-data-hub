@@ -63,25 +63,15 @@ test('review decisions are version-specific and cannot be bypassed by execution 
     $this->actingAs($analyst)->get(route('exchange.datasets.export', $dataset))->assertSuccessful();
 
     $direct = $processing->configure($manager, [...$definition, 'name' => 'Direct budget', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'requires_review' => false]]]);
-    expect($processing->execute($steward, $direct, [])->status)->toBe('SUCCEEDED')
-        ->and($exchange->catalogue($analyst))->toHaveCount(2);
-    expect(fn () => $exchange->requireReview($steward, 'Budget totals', true))->toThrow(HttpException::class);
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.create')->set('reviewDatasetKey', 'budget-totals')->call('save')->assertHasNoErrors()->assertRedirect();
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.index')->assertSee('Separate review required');
-    Livewire::actingAs($steward)->test('pages::exchange.datasets.requirements.create')->set('reviewDatasetKey', 'budget-totals')->call('save')->assertForbidden();
-    $policy = $exchange->reviewRequirements($manager)->sole();
-    $this->actingAs($manager)->get(route('exchange.datasets.requirements.edit', $policy))->assertSuccessful()->assertSee('Edit admission requirement');
-    $this->actingAs($steward)->get(route('exchange.datasets.requirements.edit', $policy))->assertForbidden();
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.edit', ['requirement' => $policy->id])
-        ->set('requiresReview', false)->call('save')->assertHasNoErrors()->assertRedirect();
-    expect($policy->fresh()->requires_review)->toBeFalse();
-    Livewire::actingAs($manager)->test('pages::exchange.datasets.requirements.edit', ['requirement' => $policy->id])
-        ->set('requiresReview', true)->call('save')->assertHasNoErrors();
+    $directRun = $processing->execute($steward, $direct, []);
+    expect($directRun->status)->toBe('SUCCEEDED')
+        ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $directRun->id)->status)->toBe('PENDING')
+        ->and($exchange->catalogue($analyst))->toHaveCount(1);
     $renamed = $processing->configure($manager, [...$definition, 'name' => 'Renamed workflow', 'exchange' => ['totals' => [...$definition['exchange']['totals'], 'name' => 'Renamed budget display', 'requires_review' => false]]]);
     $alternateRun = $processing->execute($steward, $renamed, []);
     expect($alternateRun->status)->toBe('SUCCEEDED')
         ->and($exchange->reviews($reviewer)->firstWhere('processing_run_id', $alternateRun->id)->status)->toBe('PENDING')
-        ->and($exchange->catalogue($analyst))->toHaveCount(2);
+        ->and($exchange->catalogue($analyst))->toHaveCount(1);
     $legacy = $processing->configure($manager, [...$definition, 'name' => 'Previously saved workflow']);
     $oldContract = $legacy->exchange;
     unset($oldContract['totals']['dataset_key']);
@@ -103,4 +93,13 @@ test('review decisions are version-specific and cannot be bypassed by execution 
 
 test('the review queue denies users without reviewer capability', function () {
     $this->actingAs(User::factory()->create())->get(route('exchange.reviews.index'))->assertForbidden();
+});
+
+test('admission requirement policy pages are unavailable and the catalogue links to the review queue', function () {
+    $manager = User::factory()->administrator()->create();
+    $this->actingAs($manager)->get('/data-warehouse/admission-requirements')->assertNotFound();
+    $this->get('/data-warehouse/admission-requirements/create')->assertNotFound();
+    $this->get('/data-warehouse/admission-requirements/1/edit')->assertNotFound();
+    $this->get(route('exchange.datasets.index'))->assertSuccessful()
+        ->assertSee('Admission review queue')->assertDontSee('Admission requirements');
 });

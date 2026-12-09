@@ -13,6 +13,9 @@ class ProcessingFieldSemantics
 
         return match ($step['type']) {
             'map' => $this->map($sourceFields, $step['mapping']['fields']),
+            'check' => $sourceFields,
+            'convert_unit' => $this->convertUnit($sourceFields, $step),
+            'extract_pdf' => array_map(fn (string $name): array => ['name' => $name, 'type' => 'string'], $step['columns']),
             'aggregate' => $this->aggregate($sourceFields, $step),
             'union' => $this->union($sourceFields, $fieldsByNode[$step['with']] ?? []),
             'join' => [...$sourceFields, ...collect($fieldsByNode[$step['with']] ?? [])->flatMap(function (array $field) use ($step): array {
@@ -20,6 +23,20 @@ class ProcessingFieldSemantics
             })->all()],
             default => throw ValidationException::withMessages(['steps' => 'The pinned workflow contains an unsupported step. Ask a manager to configure a supported workflow.']),
         };
+    }
+
+    /** @param array<int, array<string, mixed>> $fields @param array<string, mixed> $step @return array<int, array<string, mixed>> */
+    private function convertUnit(array $fields, array $step): array
+    {
+        $source = collect($fields)->firstWhere('name', $step['value_field']);
+        if ($source === null || ($source['unit'] ?? null) !== $step['source_unit'] || filled($source['currency'] ?? null)) {
+            throw ValidationException::withMessages(['steps' => 'Conversion requires a pinned source field description with the declared source unit and no currency.']);
+        }
+        if (collect($fields)->contains('name', $step['target_field'])) {
+            throw ValidationException::withMessages(['steps' => 'The conversion target field already exists in the source description.']);
+        }
+
+        return [...$fields, [...$source, 'name' => $step['target_field'], 'type' => 'decimal', 'unit' => $step['target_unit']]];
     }
 
     /** @param array<int, array<string, mixed>> $fields @param array<string, mixed> $step @return array<int, array<string, mixed>> */

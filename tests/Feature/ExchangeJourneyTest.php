@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
@@ -18,8 +19,10 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     $steward = User::factory()->create();
     $analyst = User::factory()->create();
     $analyst->assignRole('exchange-analyst');
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
     $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export'], 'data_usage_terms' => 'Internal analysis only']);
-    $grant->authorizedUsers()->attach([$steward->id, $analyst->id]);
+    $grant->authorizedUsers()->attach([$steward->id, $analyst->id, $reviewer->id]);
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,3\nClinic,4"));
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
@@ -28,6 +31,8 @@ test('a steward explicitly processes a budget extract and an authorized analyst 
     expect($exchange->catalogue($analyst))->toBeEmpty();
     $run = $processing->execute($steward, $workflow, []);
     expect($run->status)->toBe('SUCCEEDED');
+    expect($exchange->catalogue($analyst))->toBeEmpty();
+    $exchange->decide($reviewer, $exchange->reviews($reviewer)->firstWhere('processing_run_id', $run->id), 'APPROVED', 'Checked original budget extract and aggregated output.');
     $dataset = $exchange->catalogue($analyst)->sole();
     expect($dataset->metadata['fields'][1]['unit'])->toBe('ETB')
         ->and($dataset->metadata['access_conditions'][0]['terms'])->toBe('Internal analysis only')
@@ -106,6 +111,7 @@ test('an organization register and a budget extract share the lifecycle but keep
     $definition = ['name' => 'Prepare organizations', 'inputs' => [['name' => 'register', 'default_version_id' => $organizations->id]], 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $first->id, 'output' => 'organizations']], 'outputs' => ['organizations'], 'exchange' => ['organizations' => $contract]];
     $workflow = $processing->configure($manager, $definition);
     $run = $processing->execute($steward, $workflow, []);
+    approveJourneyRun($run, $grant);
     $organizationDataset = $exchange->catalogue($analyst)->sole();
     expect($run->status)->toBe('SUCCEEDED')
         ->and($exchange->preview($analyst, $organizationDataset)[0]['data'])->toBe(['organization_id' => '001', 'category' => 'Health centre', 'name' => 'North Clinic'])
@@ -118,6 +124,7 @@ test('an organization register and a budget extract share the lifecycle but keep
     $second = $mappings->configure($manager, ['name' => 'Organization fields', 'fields' => [...array_slice($fields, 0, 1), [...$fields[1], 'replacements' => ['HC' => 'Clinic']], $fields[2]]]);
     $secondWorkflow = $processing->configure($manager, [...$definition, 'name' => 'Prepare organization categories', 'steps' => [['type' => 'map', 'input' => 'register', 'mapping_id' => $second->id, 'output' => 'organizations']]]);
     $secondRun = $processing->execute($steward, $secondWorkflow, []);
+    approveJourneyRun($secondRun, $grant);
     expect($second->version)->toBe(2)
         ->and($secondRun->status)->toBe('SUCCEEDED')
         ->and($run->fresh()->results['organizations'][0]['data']['category'])->toBe('Health centre')
@@ -126,7 +133,9 @@ test('an organization register and a budget extract share the lifecycle but keep
         ->and($secondRun->configuration['steps'][0]['mapping']['version'])->toBe(2);
 
     $budgetWorkflow = $processing->configure($manager, ['name' => 'Budget totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $budget->id]], 'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'], 'exchange' => ['totals' => ['dataset_key' => 'budget', 'name' => 'Budget', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget amount']]]]]);
-    expect($processing->execute($steward, $budgetWorkflow, [])->status)->toBe('SUCCEEDED')
+    $budgetRun = $processing->execute($steward, $budgetWorkflow, []);
+    approveJourneyRun($budgetRun, $grant);
+    expect($budgetRun->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(3);
     $this->actingAs($analyst)->get(route('exchange.datasets.show', $organizationDataset))->assertSuccessful()->assertSee('Organizations');
     $this->actingAs($analyst)->get(route('exchange.datasets.export', $organizationDataset))->assertSuccessful();
@@ -151,7 +160,9 @@ test('a register mapping reports a missing required source without changing unre
     $contract = ['dataset_key' => 'identifiers', 'name' => 'Identifiers', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier']]];
     $base = ['inputs' => [['name' => 'register', 'default_version_id' => $version->id]], 'outputs' => ['organizations']];
     $passing = $processing->configure($manager, ['name' => 'Identifiers', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $good->id]], 'exchange' => ['organizations' => $contract]]);
-    expect($processing->execute($steward, $passing, [])->status)->toBe('SUCCEEDED');
+    $passingRun = $processing->execute($steward, $passing, []);
+    approveJourneyRun($passingRun, $grant);
+    expect($passingRun->status)->toBe('SUCCEEDED');
     $dataset = app(ExchangeDatasetService::class)->catalogue($analyst)->sole();
     $mapping = $mappings->configure($manager, ['name' => 'Register category', 'fields' => [['source' => 'Kind', 'target' => 'category', 'required' => true]]]);
     $workflow = $processing->configure($manager, ['name' => 'Categories', ...$base, 'steps' => [['type' => 'map', 'input' => 'register', 'output' => 'organizations', 'mapping_id' => $mapping->id]], 'exchange' => ['organizations' => ['dataset_key' => 'categories', 'name' => 'Categories', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'category', 'type' => 'string', 'meaning' => 'Category']]]]]);
@@ -183,13 +194,17 @@ test('independent output contracts admit unlike schemas while invalid and review
     $contract = ['dataset_key' => 'insurance-premiums', 'name' => 'Insurance premiums', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'premium', 'type' => 'decimal', 'meaning' => 'Collected premiums', 'unit' => 'ETB']]];
     $households = ['dataset_key' => 'covered-households', 'name' => 'Covered households', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'scheme', 'type' => 'string', 'meaning' => 'Insurance scheme'], ['name' => 'households', 'type' => 'integer', 'meaning' => 'Households covered']]];
     $workflow = $processing->configure($manager, ['name' => 'Insurance', ...$base, 'steps' => [...$base['steps'], ['type' => 'aggregate', 'input' => 'source', 'group_by' => ['scheme'], 'value_field' => 'households', 'output' => 'coverage']], 'outputs' => ['premiums', 'coverage'], 'exchange' => ['premiums' => $contract, 'coverage' => $households]]);
-    expect($processing->execute($steward, $workflow, [])->status)->toBe('SUCCEEDED')
+    $run = $processing->execute($steward, $workflow, []);
+    expect($run->status)->toBe('SUCCEEDED')
+        ->and($exchange->catalogue($analyst))->toBeEmpty();
+    approveJourneyRun($run, $grant);
+    expect($run->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($analyst))->toHaveCount(2)
-        ->and($exchange->catalogue($analyst)->first()->metadata['fields'][1]['name'])->toBe('households');
+        ->and($exchange->catalogue($analyst)->map(fn ($dataset) => $dataset->metadata['fields'][1]['name'])->all())->toContain('households', 'premium');
 
     $review = $processing->configure($manager, ['name' => 'Reviewed insurance', ...$base, 'exchange' => ['premiums' => [...$contract, 'requires_review' => true]]]);
     $reviewRun = $processing->execute($steward, $review, []);
-    expect($reviewRun->status)->toBe('SUCCEEDED')->and($reviewRun->findings['admission'][0])->toContain('separate review')
+    expect($reviewRun->status)->toBe('SUCCEEDED')->and($reviewRun->findings['admission'][0])->toContain('queued for review')
         ->and($exchange->catalogue($analyst))->toHaveCount(2);
 
     $badReview = $processing->configure($manager, ['name' => 'Invalid review output', ...$base, 'exchange' => ['premiums' => [...$contract, 'requires_review' => true, 'fields' => [['name' => 'missing', 'type' => 'string', 'meaning' => 'Missing']]]]]);
@@ -222,7 +237,8 @@ test('a source grant and Exchange capability are both required for direct access
             ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Amount'],
         ]]],
     ]);
-    $processing->execute($steward, $workflow, []);
+    $run = $processing->execute($steward, $workflow, []);
+    approveJourneyRun($run, $grant);
     $exchange = app(ExchangeDatasetService::class);
     $dataset = $exchange->catalogue($analyst)->sole();
     $analyst->update(['country_code' => 'KEN']);
@@ -240,9 +256,17 @@ test('a manager configures an admission contract on screen and an ordinary user 
     $grant->authorizedUsers()->attach($steward);
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => '2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,9"));
     $contract = ['totals' => ['dataset_key' => 'clinic-totals', 'name' => 'Clinic totals', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
-    Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Clinic totals')->set('defaultVersionId', $version->id)->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
+    Livewire::actingAs($manager)->test('pages::processing.workflows.create')
+        ->set('name', 'Clinic totals')->set('inputName', 'budget')->set('defaultVersionId', $version->id)
+        ->set('groupBy', 'department')->set('valueField', 'amount')->set('outputName', 'totals')
+        ->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->firstOrFail();
-    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Browse data warehouse');
+    Livewire::actingAs($steward)->test('pages::processing.workflows.start', ['workflow' => $workflow])->call('execute')->assertHasNoErrors();
+    $run = app(ProcessingWorkflowService::class)->runs($steward)->firstOrFail();
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSee('queued for review');
+    expect(app(ExchangeDatasetService::class)->catalogue($steward))->toBeEmpty();
+    approveJourneyRun($run, $grant);
+    $this->get(route('processing.runs.show', $run))->assertSee('Browse data warehouse');
     $this->actingAs($steward)->get(route('exchange.datasets.index'))
         ->assertSuccessful()->assertSee('Clinic totals')
         ->assertSee('Dataset / coverage')->assertSee('Output')->assertSee('View details')
@@ -254,6 +278,16 @@ test('a manager configures an admission contract on screen and an ordinary user 
         ->assertDontSee('No admitted datasets')->assertDontSee('Clinic totals');
 });
 
+function approveJourneyRun(ProcessingRun $run, SourceAuthorizationGrant $grant): void
+{
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant->authorizedUsers()->attach($reviewer);
+    foreach (ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->get() as $review) {
+        app(ExchangeDatasetService::class)->decide($reviewer, $review, 'APPROVED', 'Checked preserved inputs and the output contract.');
+    }
+}
+
 test('managers version register mappings on screen while ordinary users can only execute their pinned workflows', function () {
     Storage::fake(config('filesystems.default'));
     $manager = User::factory()->administrator()->create();
@@ -262,15 +296,18 @@ test('managers version register mappings on screen while ordinary users can only
     $grant->authorizedUsers()->attach($steward);
     $version = app(WarehouseCollectionService::class)->collect($steward, ['grant_id' => $grant->id, 'series_name' => 'Organizations', 'coverage' => '2024', 'concept' => 'organizations', 'period' => '2024', 'geography' => 'national'], UploadedFile::fake()->createWithContent('orgs.csv', "Org ID,Title\n001,North Clinic"));
     $fields = [['source' => 'Org ID', 'target' => 'organization_id', 'required' => true], ['source' => 'Title', 'target' => 'name', 'required' => true]];
-    Livewire::actingAs($manager)->test('pages::processing.workflows.index')
-        ->set('mappingName', 'Register')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertHasNoErrors()->assertSee('Mapping version saved');
+    Livewire::actingAs($manager)->test('pages::processing.workflows.mappings.create')
+        ->set('mappingName', 'Register')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertHasNoErrors()
+        ->assertRedirect(route('processing.workflows.mappings.index'));
     $mapping = app(ProcessingMappingService::class)->mappings($manager)->sole();
     $contract = ['organizations' => ['dataset_key' => 'register', 'name' => 'Register', 'coverage' => '2024', 'requires_review' => false, 'fields' => [['name' => 'organization_id', 'type' => 'string', 'meaning' => 'Identifier'], ['name' => 'name', 'type' => 'string', 'meaning' => 'Name']]]];
-    Livewire::actingAs($manager)->test('pages::processing.workflows.index')->set('name', 'Register')->set('inputName', 'register')->set('defaultVersionId', $version->id)
+    Livewire::actingAs($manager)->test('pages::processing.workflows.create')->set('name', 'Register')->set('inputName', 'register')->set('defaultVersionId', $version->id)
         ->set('outputName', 'organizations')->set('selectedOutputs', 'organizations')->set('useMapping', true)->set('mappingId', $mapping->id)
         ->set('exchangeContract', json_encode($contract))->call('configure')->assertHasNoErrors();
     $workflow = app(ProcessingWorkflowService::class)->workflows($steward)->sole();
-    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->assertSee('Configuration is manager-only')->assertDontSee('Field rules (JSON list)')
-        ->set('workflowId', $workflow->id)->call('execute')->assertHasNoErrors()->assertSee('Mapping: Register')->assertSee('North Clinic');
-    Livewire::actingAs($steward)->test('pages::processing.workflows.index')->set('mappingName', 'Denied')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertForbidden();
+    $this->actingAs($steward)->get(route('processing.workflows.mappings.create'))->assertForbidden();
+    Livewire::actingAs($steward)->test('pages::processing.workflows.start', ['workflow' => $workflow])->call('execute')->assertHasNoErrors();
+    $run = app(ProcessingWorkflowService::class)->runs($steward)->firstOrFail();
+    $this->actingAs($steward)->get(route('processing.runs.show', $run))->assertSee('Mapping: Register')->assertSee('North Clinic');
+    Livewire::actingAs($steward)->test('pages::processing.workflows.mappings.create')->set('mappingName', 'Denied')->set('mappingFields', json_encode($fields))->call('saveMapping')->assertForbidden();
 });

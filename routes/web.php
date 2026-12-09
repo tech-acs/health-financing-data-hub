@@ -92,6 +92,10 @@ Route::middleware([
     Route::livewire('/data-lake/datasets/create', 'pages::warehouse.datasets.create')
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
+    Route::livewire('/processing/workflows/create', 'pages::processing.workflows.create')->can('manage:ingestion-pipelines')->name('processing.workflows.create');
+    Route::livewire('/processing/workflows/mappings', 'pages::processing.workflows.mappings.index')->can('manage:ingestion-pipelines')->name('processing.workflows.mappings.index');
+    Route::livewire('/processing/workflows/mappings/create', 'pages::processing.workflows.mappings.create')->can('manage:ingestion-pipelines')->name('processing.workflows.mappings.create');
+    Route::livewire('/processing/workflows/{workflow}/run', 'pages::processing.workflows.start')->name('processing.workflows.start');
     Route::livewire('/processing/pipelines', 'pages::processing.pipelines.index')->name('processing.pipelines.index');
     Route::livewire('/processing/pass-through', 'pages::processing.pass-through.index')->name('processing.pass-through.index');
     Route::livewire('/processing/pass-through/runs/{run}', 'pages::processing.pass-through.index')->name('processing.pass-through.show');
@@ -104,11 +108,9 @@ Route::middleware([
     Route::livewire('/processing/hapt', 'pages::processing.hapt.index')->name('processing.hapt.index');
     Route::livewire('/processing/hapt/start', 'pages::processing.hapt.start')->name('processing.hapt.start');
     Route::livewire('/processing/hapt/runs/{run}', 'pages::processing.hapt.show')->name('processing.hapt.show');
-    Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.index')->name('processing.runs.show');
+    Route::livewire('/processing/runs/{run}', 'pages::processing.workflows.show')->name('processing.runs.show');
+    Route::livewire('/processing/runs/{run}/verify', 'pages::processing.workflows.verify')->name('processing.runs.verify');
     Route::livewire('/data-warehouse/datasets', 'pages::exchange.datasets.index')->name('exchange.datasets.index');
-    Route::livewire('/data-warehouse/admission-requirements', 'pages::exchange.datasets.requirements.index')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.index');
-    Route::livewire('/data-warehouse/admission-requirements/create', 'pages::exchange.datasets.requirements.create')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.create');
-    Route::livewire('/data-warehouse/admission-requirements/{requirement}/edit', 'pages::exchange.datasets.requirements.edit')->can('manage:ingestion-pipelines')->name('exchange.datasets.requirements.edit');
     Route::livewire('/data-warehouse/reviews', 'pages::exchange.reviews.index')->name('exchange.reviews.index');
     Route::livewire('/data-warehouse/reviews/{review}', 'pages::exchange.reviews.index')->name('exchange.reviews.show');
     Route::livewire('/data-warehouse/datasets/{dataset}', 'pages::exchange.datasets.show')->name('exchange.datasets.show');

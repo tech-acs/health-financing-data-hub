@@ -51,7 +51,6 @@ class PassThroughService
     public function run(User $actor, int $inputId): BuiltInPipelineRun
     {
         Gate::forUser($actor)->authorize('execute:tabular-preparation');
-        Gate::forUser($actor)->authorize('admit:tabular-datasets');
         $input = WarehouseDatasetVersion::query()->findOrFail($inputId);
         $this->authorizeInput($actor, $input);
         $run = BuiltInPipelineRun::create([
@@ -69,7 +68,7 @@ class PassThroughService
             }
             $this->authorizeInput($actor->fresh(), $input->fresh());
             $run->update(['output' => $output, 'statistics' => ['scan_complete' => true, 'rows' => count($output), 'transformed_rows' => 0]]);
-            $this->exchange->admitPassThrough($actor, $run, $headers);
+            $this->exchange->queuePassThrough($actor, $run, $headers);
             $run->update(['status' => 'SUCCEEDED', 'completed_at' => now()]);
         } catch (Throwable $exception) {
             $message = $exception instanceof ValidationException

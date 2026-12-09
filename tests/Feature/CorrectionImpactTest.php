@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ExchangeAdmissionReview;
 use App\Models\ProcessingRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
@@ -21,8 +22,10 @@ test('a correction flags versioned downstream results without starting a run or 
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
     $user->assignRole('exchange-analyst');
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
     $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget', 'insurance'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export', 'retention']]);
-    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id, $reviewer->id]);
     $warehouse = app(WarehouseCollectionService::class);
     $collect = fn (string $csv) => $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March 2024', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', $csv));
     $first = $collect("department,amount\nClinic,10");
@@ -32,8 +35,8 @@ test('a correction flags versioned downstream results without starting a run or 
         'steps' => [['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals']], 'outputs' => ['totals'],
         'exchange' => ['totals' => ['dataset_key' => 'monthly-budget', 'name' => 'Monthly budget', 'coverage' => 'March 2024', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB', 'currency' => 'ETB']]]]]);
     $run = $processing->execute($user, $workflow, []);
-    expect($run->findings)->toBe([]);
     $exchange = app(ExchangeDatasetService::class);
+    $exchange->decide($reviewer, $exchange->reviews($reviewer)->firstWhere('processing_run_id', $run->id), 'APPROVED', 'Verified the initial budget output.');
     $old = $exchange->catalogue($user)->sole();
     $impact = app(SourceAuthorizationGrantService::class)->impact($manager, $grant);
     expect($impact['warehouse'])->toContain($first->id)
@@ -55,6 +58,7 @@ test('a correction flags versioned downstream results without starting a run or 
         ->assertSee('Processing runs using this version')->assertSee('Run #'.$run->id);
     $this->actingAs($manager)->get(route('warehouse.datasets.show', $first->id))->assertSuccessful()->assertSee('Run #'.$run->id);
     $rerun = $processing->execute($user, $workflow, ['budget' => $corrected->id]);
+    $exchange->decide($reviewer, $exchange->reviews($reviewer)->firstWhere('processing_run_id', $rerun->id), 'APPROVED', 'Verified the corrected budget output.');
     $new = $exchange->catalogue($user)->first();
     expect($rerun->status)->toBe('SUCCEEDED')
         ->and($new->id)->not->toBe($old->id)
@@ -67,16 +71,12 @@ test('a correction flags versioned downstream results without starting a run or 
     expect(fn () => $exchange->selectCurrent($user, $old))->toThrow(HttpException::class);
     Livewire::actingAs($user)->test('pages::exchange.datasets.show', ['dataset' => $old->id])->call('chooseCurrent')->assertForbidden();
     $this->actingAs($user)->get(route('exchange.datasets.export', $old))->assertSuccessful();
-    $reviewer = User::factory()->create();
-    $reviewer->assignRole('approver');
-    $grant->authorizedUsers()->attach($reviewer);
-    $exchange->requireReview($manager, 'monthly-budget', true);
     $third = $collect("department,amount\nClinic,14");
     $reviewRun = $processing->execute($user, $workflow, ['budget' => $third->id]);
     expect($reviewRun->status)->toBe('SUCCEEDED')
         ->and($exchange->catalogue($user))->toHaveCount(2)
         ->and($exchange->current($user, $old)->id)->toBe($new->id);
-    $review = $exchange->reviews($reviewer)->sole();
+    $review = $exchange->reviews($reviewer)->firstWhere('processing_run_id', $reviewRun->id);
     expect($review->status)->toBe('PENDING');
     $exchange->decide($reviewer, $review, 'APPROVED', 'Verified corrected source and output.');
     $approved = $exchange->catalogue($user)->first();
@@ -134,8 +134,10 @@ test('impact ignores versions already consumed alongside an earlier edition vers
     $manager = User::factory()->administrator()->create();
     $user = User::factory()->create();
     $user->assignRole('exchange-analyst');
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
     $grant = SourceAuthorizationGrant::factory()->create(['status' => 'ACTIVE', 'concepts' => ['budget'], 'periods' => ['2024'], 'geographies' => ['national'], 'operations' => ['staging', 'access', 'transformation', 'reuse', 'export']]);
-    $grant->authorizedUsers()->attach([$user->id, $manager->id]);
+    $grant->authorizedUsers()->attach([$user->id, $manager->id, $reviewer->id]);
     $warehouse = app(WarehouseCollectionService::class);
     $attributes = ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national',
         'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]];
@@ -143,32 +145,39 @@ test('impact ignores versions already consumed alongside an earlier edition vers
     $second = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,12"));
     $processing = app(ProcessingWorkflowService::class);
     $exchange = app(ExchangeDatasetService::class);
+    $approveRun = function (ProcessingRun $run) use ($exchange, $reviewer): void {
+        $exchange->decide($reviewer, $exchange->reviews($reviewer)->firstWhere('processing_run_id', $run->id), 'APPROVED', 'Checked the source versions and combined output.');
+    };
     $contract = fn (string $key) => ['combined' => ['dataset_key' => $key, 'name' => $key, 'coverage' => 'March', 'requires_review' => false,
         'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Budget allocation', 'unit' => 'ETB']]]];
     $inputs = [['name' => 'old', 'default_version_id' => $first->id], ['name' => 'new', 'default_version_id' => $second->id]];
     $steps = [['type' => 'union', 'input' => 'old', 'with' => 'new', 'output' => 'combined']];
     $combined = $processing->configure($manager, ['name' => 'Combined Warehouse versions', 'inputs' => $inputs, 'steps' => $steps, 'outputs' => ['combined'], 'exchange' => $contract('warehouse-combined')]);
-    expect($processing->execute($user, $combined, [])->status)->toBe('SUCCEEDED');
+    $combinedRun = $processing->execute($user, $combined, []);
+    expect($combinedRun->status)->toBe('SUCCEEDED');
+    $approveRun($combinedRun);
     $warehouseResult = $exchange->catalogue($user)->first();
     expect($exchange->impact($user, $warehouseResult)['updated_inputs'])->toBeFalse();
 
     $upstreamInputs = [['name' => 'old', 'default_version_id' => $first->id]];
     $upstreamSteps = [['type' => 'union', 'input' => 'old', 'with' => 'old', 'output' => 'combined']];
     $upstream = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => $upstreamInputs, 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
-    $processing->execute($user, $upstream, []);
+    $approveRun($processing->execute($user, $upstream, []));
     $oldExchange = $exchange->catalogue($user)->first();
     $upstreamNew = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $second->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
-    $processing->execute($user, $upstreamNew, []);
+    $approveRun($processing->execute($user, $upstreamNew, []));
     $newExchange = $exchange->catalogue($user)->first();
     $downstream = $processing->configure($manager, ['name' => 'Combined source versions', 'inputs' => [['name' => 'old', 'default_version_id' => $first->id], ['name' => 'new', 'default_version_id' => $second->id]],
         'steps' => $steps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-combined')]);
-    expect($processing->execute($user, $downstream, [])->status)->toBe('SUCCEEDED');
+    $downstreamRun = $processing->execute($user, $downstream, []);
+    expect($downstreamRun->status)->toBe('SUCCEEDED');
+    $approveRun($downstreamRun);
     $exchangeResult = $exchange->catalogue($user)->first();
     expect($exchange->impact($user, $exchangeResult)['updated_inputs'])->toBeFalse();
     $third = $warehouse->collect($user, $attributes, UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,14"));
     expect($exchange->impact($user, $warehouseResult)['newer_versions'])->toContain(['source' => 'warehouse', 'version_id' => $third->id]);
     $upstreamThird = $processing->configure($manager, ['name' => 'Exchange versions', 'inputs' => [['name' => 'old', 'default_version_id' => $third->id]], 'steps' => $upstreamSteps, 'outputs' => ['combined'], 'exchange' => $contract('exchange-version')]);
-    $processing->execute($user, $upstreamThird, []);
+    $approveRun($processing->execute($user, $upstreamThird, []));
     $thirdExchange = $exchange->catalogue($user)->first();
     expect($thirdExchange->version_number)->toBe(3)
         ->and($exchange->impact($user, $exchangeResult)['newer_versions'])->toContain(['source' => 'warehouse', 'version_id' => $third->id]);
@@ -475,10 +484,18 @@ test('version dependencies trace independently prepared outputs back to lake ver
     $contract = fn (string $key) => ['totals' => ['dataset_key' => $key, 'name' => $key, 'coverage' => 'March', 'requires_review' => false, 'fields' => [['name' => 'department', 'type' => 'string', 'meaning' => 'Department'], ['name' => 'amount', 'type' => 'decimal', 'meaning' => 'Allocation', 'unit' => 'ETB']]]];
     $step = ['type' => 'aggregate', 'input' => 'budget', 'group_by' => ['department'], 'value_field' => 'amount', 'output' => 'totals'];
     $prepare = $processing->configure($manager, ['name' => 'Prepare budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget')]);
-    $processing->execute($user, $prepare, []);
+    $reviewer = User::factory()->create();
+    $reviewer->assignRole('approver');
+    $grant->authorizedUsers()->attach($reviewer);
+    $exchange = app(ExchangeDatasetService::class);
+    $approveRun = function (ProcessingRun $run) use ($exchange, $reviewer): void {
+        $review = ExchangeAdmissionReview::query()->where('processing_run_id', $run->id)->sole();
+        $exchange->decide($reviewer, $review, 'APPROVED', 'Checked source version and output contract.');
+    };
+    $approveRun($processing->execute($user, $prepare, []));
     $upstream = app(ExchangeDatasetService::class)->catalogue($user)->sole();
     $followup = $processing->configure($manager, ['name' => 'Further totals', 'inputs' => [['name' => 'budget', 'default_version_id' => $first->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $contract('budget-further')]);
-    $processing->execute($user, $followup, []);
+    $approveRun($processing->execute($user, $followup, []));
     $downstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
     $corrected = $warehouse->collect($user, ['grant_id' => $grant->id, 'series_name' => 'Budget', 'coverage' => 'March', 'concept' => 'budget', 'period' => '2024', 'geography' => 'national', 'field_descriptions' => [['name' => 'department', 'meaning' => 'Department'], ['name' => 'amount', 'meaning' => 'Disbursed budget', 'unit' => 'ETB']]], UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nClinic,12"));
     $dependencies = app(DatasetDependencyService::class);
@@ -488,14 +505,15 @@ test('version dependencies trace independently prepared outputs back to lake ver
     $changedContract['totals']['fields'][1]['meaning'] = 'Disbursed budget';
     $reconfigured = $processing->configure($manager, ['name' => 'Prepare budget', 'inputs' => [['name' => 'budget', 'default_version_id' => $corrected->id]], 'steps' => [$step], 'outputs' => ['totals'], 'exchange' => $changedContract]);
     $newRun = $processing->execute($user, $reconfigured, []);
-    expect($newRun->findings)->toBe([]);
+    expect($newRun->findings['admission'][0])->toContain('queued for review');
     expect($newRun->status)->toBe('SUCCEEDED');
+    $approveRun($newRun);
     $newUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
     expect($processing->resolveInputs($user, $followup, ['budget' => $corrected->id])['budget']['message'])->toContain('meaning')
         ->and($downstream->records[0]['data']['amount'])->toBe('10');
     $unbound = $processing->configure($manager, ['name' => 'Unbound downstream', 'inputs' => [['name' => 'budget']], 'steps' => [$step], 'outputs' => ['totals']]);
     expect($processing->resolveInputs($user, $unbound, ['budget' => $corrected->id])['budget']['message'])->toContain('meaning');
-    $processing->execute($user, $reconfigured, []);
+    $approveRun($processing->execute($user, $reconfigured, []));
     $thirdUpstream = app(ExchangeDatasetService::class)->catalogue($user)->first();
     expect($thirdUpstream->version_number)->toBe(3)
         ->and($processing->resolveInputs($user, $unbound, ['budget' => $corrected->id])['budget']['status'])->toBe('incompatible');

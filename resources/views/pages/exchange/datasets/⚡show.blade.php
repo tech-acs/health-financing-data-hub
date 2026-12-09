@@ -90,7 +90,7 @@ new class extends Component
     <x-layout.page-header eyebrow="Data warehouse" :title="$metadata['name']" description="Admitted warehouse version. Admission does not publish data publicly or establish fitness for a particular application." />
     <x-ui.panel :title="$metadata['name']" :description="'Coverage: '.$metadata['coverage'].' · Edition version '.($dataset->version_number ?? '#'.$dataset->id).' · ID #'.$dataset->id">
         @if ($selectionMessage)<x-ui.alert variant="success" title="Current selection">{{ $selectionMessage }}</x-ui.alert>@endif
-        <div class="flex flex-wrap items-center gap-3"><x-ui.badge variant="success">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · not publicly published</span></div>
+        <div class="flex flex-wrap items-center gap-3"><x-ui.badge :variant="($metadata['quality']['status'] ?? 'PASSED') === 'WARNING' ? 'warning' : 'success'">Admitted · {{ $metadata['quality']['status'] ?? 'PASSED' }}</x-ui.badge>@if ($dataset->is_current)<x-ui.badge variant="info">Current selection</x-ui.badge>@endif<span class="text-sm text-muted">Dataset key: {{ $metadata['dataset_key'] }} · Warehouse only · not publicly published</span></div>
         <nav aria-label="Dataset actions" class="mt-4 flex flex-wrap items-center gap-2 lg:flex-nowrap lg:overflow-x-auto">
             <x-ui.button variant="secondary" class="shrink-0" :href="route('exchange.datasets.relationships.index', $dataset)">View relationships</x-ui.button>
             @if ($this->canExport)
@@ -117,6 +117,7 @@ new class extends Component
         <section class="mt-6" aria-label="Provenance and use conditions"><h2 class="text-sm font-semibold text-foreground">Provenance and access</h2><p class="mt-2 text-sm text-muted">Processing run #{{ $metadata['provenance']['run_id'] }} · {{ $metadata['provenance']['workflow'] }} v{{ $metadata['provenance']['workflow_version'] }}</p>
             @foreach ($metadata['access_conditions'] as $condition)<p class="mt-2 text-sm text-muted">Source grant #{{ $condition['grant_id'] }} · {{ $condition['terms'] }}</p>@endforeach
             @foreach ($metadata['provenance']['inputs'] as $name => $input)<p class="mt-2 text-sm text-muted">{{ $name }}: {{ ($input['source'] ?? 'warehouse') === 'exchange' ? 'Data warehouse' : 'Data lake' }} version #{{ $input['version_id'] }}</p>@endforeach
+            @foreach ($metadata['quality']['checks'] ?? [] as $check)<p class="mt-2 text-sm text-muted">{{ $check }}</p>@endforeach
             @forelse ($metadata['quality']['findings'] ?? [] as $finding)<p class="mt-2 text-sm text-muted">{{ $finding }}</p>@empty <p class="mt-2 text-sm text-muted">No additional findings recorded.</p>@endforelse
             <div class="mt-4"><x-ui.button id="dataset-technical-details-trigger" type="button" size="compact" variant="secondary" aria-haspopup="dialog" wire:click="openTechnicalDetails" wire:loading.attr="disabled" wire:target="openTechnicalDetails">View technical details</x-ui.button></div>
         </section>

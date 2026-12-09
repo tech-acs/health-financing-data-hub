@@ -187,12 +187,19 @@ class TabularPreparationService
             if (! $successful) {
                 $statistics['diagnostic_sample'] = array_slice($result['rows'], 0, 100);
             }
-            $updated = BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
-                'status' => $successful ? 'SUCCEEDED' : 'FAILED', 'completed_at' => now(),
-                'output' => json_encode($successful ? $result['rows'] : [], JSON_THROW_ON_ERROR),
-                'findings' => json_encode($result['findings'], JSON_THROW_ON_ERROR),
-                'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
-            ]);
+            $updated = DB::transaction(function () use ($runId, $successful, $result, $statistics, $actor, $run): int {
+                $updated = BuiltInPipelineRun::query()->whereKey($runId)->where('status', 'RUNNING')->where('deadline_at', '>', now())->update([
+                    'status' => $successful ? 'SUCCEEDED' : 'FAILED', 'completed_at' => now(),
+                    'output' => json_encode($successful ? $result['rows'] : [], JSON_THROW_ON_ERROR),
+                    'findings' => json_encode($result['findings'], JSON_THROW_ON_ERROR),
+                    'statistics' => json_encode($statistics, JSON_THROW_ON_ERROR),
+                ]);
+                if ($updated !== 0 && $successful && $run->input->source_authorization_grant_id !== null) {
+                    app(ExchangeDatasetService::class)->queueBuiltIn($actor, BuiltInPipelineRun::findOrFail($runId));
+                }
+
+                return $updated;
+            });
             if ($updated === 0) {
                 $this->expire();
                 $statistics['scan_complete'] = false;

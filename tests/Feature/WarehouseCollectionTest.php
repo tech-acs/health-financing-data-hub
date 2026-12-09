@@ -1,5 +1,7 @@
 <?php
 
+use App\Enums\CollectionRunStatus;
+use App\Models\CollectionRun;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceIngestionPipelineStep;
@@ -34,6 +36,16 @@ function warehouseInput(SourceAuthorizationGrant $grant): array
         'concept' => 'budget', 'period' => '2024', 'geography' => 'national',
         'provenance_uri' => 'https://example.test/budget'];
 }
+
+test('collection runs pin their source and cannot be rewritten after completion', function () {
+    $run = CollectionRun::factory()->create();
+
+    expect($run->data_source_id)->toBe($run->pipeline->data_source_id);
+    $run->update(['status' => CollectionRunStatus::Collected, 'completed_at' => now()]);
+
+    expect(fn () => $run->update(['scope' => ['period' => 'changed']]))
+        ->toThrow(LogicException::class);
+});
 
 test('source-wide grants permit collection without reporting dimensions', function () {
     Storage::fake(config('filesystems.default'));
@@ -88,6 +100,33 @@ test('collection preserves raw generic rows without requiring an accounting roun
         ->and($version->pipeline_manifest['pipeline_version'])->toBe('v1')
         ->and(WarehouseDatasetVersion::count())->toBe(1);
     expect(Storage::disk(config('filesystems.default'))->get($version->file_path))->toBe($raw);
+    expect(CollectionRun::query()->sole()->status)->toBe(CollectionRunStatus::Collected)
+        ->and(CollectionRun::query()->sole()->warehouse_dataset_version_id)->toBe($version->id);
+});
+
+test('repeating an unchanged lake collection reuses the latest version and records each attempt', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $service = app(WarehouseCollectionService::class);
+    $input = warehouseInput($grant);
+
+    $first = $service->collect($user, $input, UploadedFile::fake()->createWithContent('first.csv', "item,amount\nA,10"));
+    $unchanged = $service->collect($user, $input, UploadedFile::fake()->createWithContent('again.csv', "item,amount\nA,10"));
+    $corrected = $service->collect($user, $input, UploadedFile::fake()->createWithContent('corrected.csv', "item,amount\nA,11"));
+    $repeatedCorrection = $service->collect($user, $input, UploadedFile::fake()->createWithContent('again.csv', "item,amount\nA,11"));
+
+    expect($unchanged->id)->toBe($first->id)
+        ->and($corrected->id)->not->toBe($first->id)
+        ->and($corrected->version_number)->toBe(2)
+        ->and($repeatedCorrection->id)->toBe($corrected->id)
+        ->and(WarehouseDatasetVersion::query()->count())->toBe(2)
+        ->and(CollectionRun::query()->orderBy('id')->pluck('status')->all())->toBe([
+            CollectionRunStatus::Collected, CollectionRunStatus::Unchanged,
+            CollectionRunStatus::Collected, CollectionRunStatus::Unchanged,
+        ])
+        ->and(CollectionRun::query()->latest('id')->firstOrFail()->warehouse_dataset_version_id)->toBe($corrected->id);
+    Storage::disk(config('filesystems.default'))->assertExists([$first->file_path, $corrected->file_path]);
 });
 
 test('a collector can use the selected active pipeline for their authorized source', function () {
@@ -142,6 +181,7 @@ test('a collector cannot run a pipeline belonging to a different source', functi
         ...warehouseInput($grant), 'pipeline_id' => $otherPipeline->id,
     ], UploadedFile::fake()->createWithContent('budget.csv', "item,amount\nA,10")))
         ->toThrow(ValidationException::class);
+    expect(CollectionRun::query()->count())->toBe(0);
 });
 
 test('a collector chooses an authorized source and pipeline on the collection page', function () {
@@ -438,6 +478,33 @@ test('an assigned API pipeline acquires and preserves structured data without re
         ->and($version->pipeline_manifest['acquisition']['adapter'])->toBe('api_pull');
     Storage::disk(config('filesystems.default'))->assertExists($version->file_path);
     expect(app(WarehouseCollectionService::class)->previewSample($user, $version)['rows'][0]['department'])->toBe('Hospital');
+
+    $unchanged = app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant));
+    expect($unchanged->id)->toBe($version->id)
+        ->and(WarehouseDatasetVersion::query()->count())->toBe(1)
+        ->and(CollectionRun::query()->latest('id')->firstOrFail()->status)->toBe(CollectionRunStatus::Unchanged);
+    Http::assertSentCount(2);
+});
+
+test('a failed API collection records its attempt without creating a lake version', function () {
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $grant = warehouseGrant($user);
+    $pipeline = $grant->dataSource->ingestionPipelines()->firstOrFail();
+    $pipeline->steps()->delete();
+    $pipeline->steps()->create([
+        'position' => 1, 'adapter_key' => 'api_pull', 'adapter_version' => '1.0.0',
+        'configuration' => ['connection' => 'warehouse', 'path' => '/budget', 'format' => 'JSON'],
+    ]);
+    config(['services.ingestion_api_connections.warehouse' => ['base_url' => 'https://source.example.test']]);
+    Http::fake(['source.example.test/budget' => Http::response('unavailable', 503)]);
+
+    expect(fn () => app(WarehouseCollectionService::class)->collect($user, warehouseInput($grant)))
+        ->toThrow(ValidationException::class);
+    expect(WarehouseDatasetVersion::query()->count())->toBe(0)
+        ->and(CollectionRun::query()->sole()->status)->toBe(CollectionRunStatus::Failed)
+        ->and(CollectionRun::query()->sole()->failure_code)->toBe('VALIDATION_FAILED')
+        ->and(CollectionRun::query()->sole()->completed_at)->not->toBeNull();
 });
 
 test('a contributor can execute the assigned pipeline from the warehouse screen', function () {
@@ -453,6 +520,16 @@ test('a contributor can execute the assigned pipeline from the warehouse screen'
         ->call('save')->assertHasNoErrors();
 
     expect(WarehouseDatasetVersion::query()->firstOrFail()->status)->toBe('PRESERVED');
+
+    $version = WarehouseDatasetVersion::query()->sole();
+    Livewire::actingAs($contributor)->test('pages::warehouse.datasets.create')
+        ->set('grantId', $grant->id)->set('pipelineId', $grant->dataSource->ingestionPipelines()->firstOrFail()->id)
+        ->set('seriesName', 'Budget extract')->set('coverage', 'March 2024')
+        ->set('concept', 'budget')->set('period', '2024')->set('geography', 'national')
+        ->set('file', UploadedFile::fake()->createWithContent('budget.csv', "department,amount\nHospital,125"))
+        ->call('save')->assertHasNoErrors()->assertRedirect(route('warehouse.datasets.show', $version));
+    $this->actingAs($contributor)->get(route('warehouse.datasets.show', $version))
+        ->assertSuccessful()->assertSee('No new data');
 });
 
 test('quoted multiline CSV and late structural errors do not affect preservation', function () {

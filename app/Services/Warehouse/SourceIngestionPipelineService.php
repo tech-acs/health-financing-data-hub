@@ -2,14 +2,17 @@
 
 namespace App\Services\Warehouse;
 
+use App\Enums\CollectionRunStatus;
 use App\Enums\CurrencyBasis;
 use App\Enums\GeographyLevel;
 use App\Enums\SourceIngestionPipelineStatus;
 use App\Enums\SourcePeriodType;
+use App\Models\CollectionRun;
 use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceSubmission;
+use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\SourceAuthorizationGrantService;
 use App\Services\SourceIngestionPipelines\IngestionPipelineContext;
@@ -22,6 +25,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class SourceIngestionPipelineService
 {
@@ -216,7 +220,23 @@ class SourceIngestionPipelineService
                 'geography' => $geography,
             ]);
         }
-        $context = $this->runner->collect($pipeline, new IngestionPipelineContext(
+        $dataSource = $pipeline->dataSource;
+        if ($dataSource === null) {
+            throw ValidationException::withMessages(['pipeline' => 'The pipeline must belong to a source system before it can be run.']);
+        }
+        $run = CollectionRun::create([
+            'country_code' => $pipeline->country_code,
+            'data_source_id' => $dataSource->id,
+            'source_ingestion_pipeline_id' => $pipeline->id,
+            'source_authorization_grant_id' => $grant->id,
+            'attempted_by_user_id' => $operator->id,
+            'channel' => 'submission',
+            'status' => CollectionRunStatus::Running,
+            'scope' => ['concepts' => $concepts, 'period' => $period, 'geography' => $geography, 'vintage' => $metadata['vintage']],
+            'started_at' => now(),
+        ]);
+
+        $acquisitionContext = new IngestionPipelineContext(
             actor: $operator,
             payload: '',
             metadata: [
@@ -226,33 +246,89 @@ class SourceIngestionPipelineService
                 'period' => $period,
                 'geography' => $geography,
             ],
-        ));
+        );
+        try {
+            $context = $this->runner->collect($pipeline, $acquisitionContext);
+            $checksum = hash('sha256', $context->payload);
+            $run->update(['checksum' => $checksum]);
 
-        $dataSource = $pipeline->dataSource;
-        if ($dataSource === null) {
-            throw ValidationException::withMessages(['pipeline' => 'The pipeline must belong to a source system before it can be run.']);
+            return DB::transaction(function () use ($operator, $pipeline, $grant, $dataSource, $metadata, $attributes, $concepts, $period, $geography, $context, $checksum, $run): SourceSubmission {
+                DataSource::query()->whereKey($dataSource->id)->lockForUpdate()->firstOrFail();
+                foreach ($concepts as $concept) {
+                    $this->grantService->authorizeForStaging($operator, [
+                        'grant_id' => $grant->id, 'concept' => $concept,
+                        'period' => $period, 'geography' => $geography,
+                    ]);
+                }
+                $latest = SourceSubmission::query()
+                    ->where('data_source_id', $dataSource->id)
+                    ->where('source_authorization_grant_id', $grant->id)
+                    ->where('provenance_uri', $metadata['provenance_uri'])
+                    ->where('period', $period)
+                    ->where('geography', $geography)
+                    ->where('vintage', $metadata['vintage'])
+                    ->latest('id')
+                    ->first();
+
+                if ($latest !== null && $latest->getRawOriginal('status') === 'STAGED'
+                    && $latest->checksum === $checksum
+                    && $latest->period_type === $metadata['period_type']
+                    && count(array_diff($concepts, $latest->concepts ?? [])) === 0
+                    && count(array_diff($latest->concepts ?? [], $concepts)) === 0
+                    && StagedSource::query()->where('source_submission_id', $latest->id)
+                        ->where('source_ingestion_pipeline_id', $pipeline->id)->exists()) {
+                    $run->update([
+                        'status' => CollectionRunStatus::Unchanged,
+                        'source_submission_id' => $latest->id,
+                        'completed_at' => now(),
+                    ]);
+
+                    return $latest;
+                }
+
+                $sourceOwner = $grant->sourceOwner;
+                $submission = $this->submissionService->create($operator, [
+                    'country_code' => $pipeline->country_code,
+                    'grant_id' => $grant->id,
+                    'publisher' => data_get($sourceOwner, 'name') ?? data_get($dataSource->provider, 'name'),
+                    'source_name' => $dataSource->name,
+                    'source_system' => $dataSource->code,
+                    'concepts' => $concepts,
+                    'period' => $period,
+                    'period_type' => $metadata['period_type'],
+                    'geography' => $geography,
+                    'format' => $context->metadata['format'] ?? 'JSON',
+                    'units' => $context->metadata['units'] ?? (config('health_financing.source_submission.units')[0] ?? 'ETB'),
+                    'currency_basis' => $attributes['currency_basis'] ?? CurrencyBasis::NotApplicable->value,
+                    'vintage' => $metadata['vintage'],
+                    'extracted_at' => $metadata['extracted_at'],
+                    'contact' => $dataSource->contact ?? data_get($sourceOwner, 'contact'),
+                    'provenance_uri' => $metadata['provenance_uri'],
+                    'payload' => $context->payload,
+                ], preparedContext: $context);
+                $run->update([
+                    'status' => $submission->getRawOriginal('status') === 'STAGED' ? CollectionRunStatus::Collected : CollectionRunStatus::Quarantined,
+                    'source_submission_id' => $submission->id,
+                    'completed_at' => now(),
+                ]);
+
+                return $submission;
+            });
+        } catch (Throwable $exception) {
+            $run->refresh();
+            $acquired = array_key_exists('acquisition', $acquisitionContext->manifest);
+            $failedBeforePreservation = $run->checksum === null;
+            $run->update([
+                'status' => CollectionRunStatus::Failed,
+                'checksum' => $acquired && $failedBeforePreservation ? hash('sha256', $acquisitionContext->payload) : $run->checksum,
+                'failure_code' => $exception instanceof ValidationException
+                    ? ($failedBeforePreservation ? ($acquired ? 'PAYLOAD_INVALID' : 'ACQUISITION_FAILED') : 'VALIDATION_FAILED')
+                    : 'COLLECTION_FAILED',
+                'completed_at' => now(),
+            ]);
+
+            throw $exception;
         }
-        $sourceOwner = $grant->sourceOwner;
-
-        return $this->submissionService->create($operator, [
-            'country_code' => $pipeline->country_code,
-            'grant_id' => $grant->id,
-            'publisher' => data_get($sourceOwner, 'name') ?? data_get($dataSource->provider, 'name'),
-            'source_name' => $dataSource->name,
-            'source_system' => $dataSource->code,
-            'concepts' => $concepts,
-            'period' => $period,
-            'period_type' => $metadata['period_type'],
-            'geography' => $geography,
-            'format' => $context->metadata['format'] ?? 'JSON',
-            'units' => $context->metadata['units'] ?? (config('health_financing.source_submission.units')[0] ?? 'ETB'),
-            'currency_basis' => $attributes['currency_basis'] ?? CurrencyBasis::NotApplicable->value,
-            'vintage' => $metadata['vintage'],
-            'extracted_at' => $metadata['extracted_at'],
-            'contact' => $dataSource->contact ?? data_get($sourceOwner, 'contact'),
-            'provenance_uri' => $metadata['provenance_uri'],
-            'payload' => $context->payload,
-        ], preparedContext: $context);
     }
 
     /** @return array<string, mixed> */

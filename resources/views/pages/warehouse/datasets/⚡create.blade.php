@@ -76,6 +76,9 @@ new class extends Component
             'provenance_uri' => $this->provenanceUri ?: null, 'field_descriptions' => $descriptions,
         ], $this->file);
 
+        if (! $version->wasRecentlyCreated) {
+            session()->flash('collection_outcome', 'No new source data was found. The existing dataset version was reused.');
+        }
         $this->redirectRoute('warehouse.datasets.show', $version);
     }
 };

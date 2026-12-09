@@ -2,7 +2,9 @@
 
 namespace App\Services\Warehouse;
 
+use App\Enums\CollectionRunStatus;
 use App\Enums\SourceIngestionPipelineStatus;
+use App\Models\CollectionRun;
 use App\Models\DataSource;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
@@ -236,26 +238,36 @@ class WarehouseCollectionService
         if ($file !== null) {
             Validator::make(['file' => $file], ['file' => ['required', 'file', 'max:102400']])->validate();
         }
-        $context = $this->runner->preserve($pipeline, new IngestionPipelineContext($actor, $file?->get() ?? '', [
-            'format' => strtoupper(substr((string) ($file?->getClientOriginalExtension() ?: 'BINARY'), 0, 20)),
-            'uploaded' => $file !== null,
-        ]));
-        $format = strtoupper((string) ($context->metadata['format'] ?? 'BINARY'));
-        $preview = [];
-        $findings = [];
-        $status = 'PRESERVED';
         $descriptions = $input['field_descriptions'] ?? [];
         if (count(array_unique(array_column($descriptions, 'name'))) !== count($descriptions)) {
             throw ValidationException::withMessages(['field_descriptions' => 'Field descriptions must name distinct source columns.']);
         }
+        $scope = ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']];
+        $run = CollectionRun::create([
+            'country_code' => $grant->country_code,
+            'data_source_id' => $grant->data_source_id,
+            'source_ingestion_pipeline_id' => $pipeline->id,
+            'source_authorization_grant_id' => $grant->id,
+            'attempted_by_user_id' => $actor->id,
+            'channel' => 'lake',
+            'status' => CollectionRunStatus::Running,
+            'scope' => [...$scope, 'series_name' => $input['series_name'], 'coverage' => $input['coverage']],
+            'started_at' => now(),
+        ]);
         $disk = config('filesystems.default');
         $path = 'warehouse/originals/'.Str::uuid();
-        if (! Storage::disk($disk)->put($path, $context->payload)) {
-            throw ValidationException::withMessages(['file' => 'The original could not be preserved. Retry collection.']);
-        }
+        $stored = false;
 
         try {
-            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $preview, $findings, $status, $disk): WarehouseDatasetVersion {
+            $context = $this->runner->preserve($pipeline, new IngestionPipelineContext($actor, $file?->get() ?? '', [
+                'format' => strtoupper(substr((string) ($file?->getClientOriginalExtension() ?: 'BINARY'), 0, 20)),
+                'uploaded' => $file !== null,
+            ]));
+            $format = strtoupper((string) ($context->metadata['format'] ?? 'BINARY'));
+            $checksum = hash('sha256', $context->payload);
+            $run->update(['checksum' => $checksum]);
+
+            return DB::transaction(function () use ($actor, $input, $grant, $pipeline, $context, $format, $file, $path, $disk, $descriptions, $scope, $checksum, $run, &$stored): WarehouseDatasetVersion {
                 $series = WarehouseDatasetSeries::query()->firstOrCreate(
                     ['data_source_id' => $grant->data_source_id, 'name' => $input['series_name']],
                     ['country_code' => $grant->country_code],
@@ -264,28 +276,71 @@ class WarehouseCollectionService
                     'warehouse_dataset_series_id' => $series->id, 'coverage' => $input['coverage'],
                 ]);
                 $edition = WarehouseDatasetEdition::query()->whereKey($edition->id)->lockForUpdate()->firstOrFail();
+                $this->grants->authorizeForStaging($actor, [
+                    'grant_id' => $grant->id,
+                    'concept' => $scope['concept'],
+                    'period' => $scope['period'],
+                    'geography' => $scope['geography'],
+                ]);
 
-                return $edition->versions()->create([
+                $latest = $edition->versions()->latest('version_number')->first();
+                if ($latest !== null && $latest->checksum === $checksum
+                    && $latest->source_ingestion_pipeline_id === $pipeline->id
+                    && $latest->source_authorization_grant_id === $grant->id
+                    && $latest->format === $format
+                    && $latest->provenance_uri === ($input['provenance_uri'] ?? null)
+                    && $latest->authorized_scope === $scope
+                    && data_get($latest->pipeline_manifest, 'field_descriptions', []) === $descriptions) {
+                    $run->update([
+                        'status' => CollectionRunStatus::Unchanged,
+                        'warehouse_dataset_version_id' => $latest->id,
+                        'completed_at' => now(),
+                    ]);
+
+                    return $latest;
+                }
+
+                if (! Storage::disk($disk)->put($path, $context->payload)) {
+                    throw ValidationException::withMessages(['file' => 'The original could not be preserved. Retry collection.']);
+                }
+                $stored = true;
+
+                $version = $edition->versions()->create([
                     'source_ingestion_pipeline_id' => $pipeline->id,
                     'source_authorization_grant_id' => $grant->id,
                     'collected_by_user_id' => $actor->id,
                     'country_code' => $grant->country_code,
                     'version_number' => ($edition->versions()->max('version_number') ?? 0) + 1,
-                    'status' => $status,
+                    'status' => 'PRESERVED',
                     'format' => $format,
                     'original_filename' => $file?->getClientOriginalName(),
                     'provenance_uri' => $input['provenance_uri'] ?? null,
                     'file_path' => $path,
-                    'checksum' => hash('sha256', $context->payload),
-                    'preview' => $preview,
-                    'findings' => $findings,
+                    'checksum' => $checksum,
+                    'preview' => [],
+                    'findings' => [],
                     'pipeline_manifest' => [...$context->manifest, 'storage_disk' => $disk, 'mime_type' => $file?->getMimeType(), 'field_descriptions' => $input['field_descriptions'] ?? [], 'pipeline_id' => $pipeline->pipeline_id, 'pipeline_version' => $pipeline->version,
                         'parser_configuration' => $pipeline->steps->firstWhere('adapter_key', 'file_parser')->configuration ?? []],
-                    'authorized_scope' => ['concept' => $input['concept'], 'period' => $input['period'], 'geography' => $input['geography']],
+                    'authorized_scope' => $scope,
                 ]);
+                $run->update([
+                    'status' => CollectionRunStatus::Collected,
+                    'warehouse_dataset_version_id' => $version->id,
+                    'completed_at' => now(),
+                ]);
+
+                return $version;
             });
         } catch (Throwable $exception) {
-            Storage::disk($disk)->delete($path);
+            if ($stored) {
+                Storage::disk($disk)->delete($path);
+            }
+            $run->refresh();
+            $run->update([
+                'status' => CollectionRunStatus::Failed,
+                'failure_code' => $exception instanceof ValidationException ? 'VALIDATION_FAILED' : 'COLLECTION_FAILED',
+                'completed_at' => now(),
+            ]);
 
             throw $exception;
         }

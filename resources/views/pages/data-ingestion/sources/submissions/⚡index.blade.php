@@ -310,7 +310,12 @@ new class extends Component
         ]);
 
         $this->resetForm();
-        $this->successMessage = 'Source dataset retrieved and staged successfully ('.$submission->submission_id.').';
+        $this->successMessage = $submission->wasRecentlyCreated && $submission->getRawOriginal('status') === SourceSubmissionStatus::Staged->value
+            ? 'Source dataset retrieved and staged successfully ('.$submission->submission_id.').'
+            : null;
+        $this->warningMessage = ! $submission->wasRecentlyCreated
+            ? 'No new source data was found. The existing staged submission ('.$submission->submission_id.') was reused.'
+            : ($this->successMessage === null ? 'The retrieved submission requires review before staging.' : null);
         $this->view = 'index';
     }
 

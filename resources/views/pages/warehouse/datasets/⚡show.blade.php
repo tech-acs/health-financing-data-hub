@@ -81,6 +81,7 @@ new class extends Component
 <div class="space-y-6" x-on:warehouse-preview-closed.window="$nextTick(() => document.getElementById($event.detail.target)?.focus())">
     <x-layout.breadcrumbs :items="[['label' => 'Collected datasets', 'url' => route('warehouse.datasets.index')], ['label' => 'Version detail']]" />
     <x-layout.page-header eyebrow="Data lake" title="Dataset version" description="Inspect the preserved source and processing runs using this version." />
+    @if (session('collection_outcome'))<x-ui.alert variant="info" title="No new data">{{ session('collection_outcome') }}</x-ui.alert>@endif
     @if ($message)<x-ui.alert variant="success" title="Collection updated">{{ $message }}</x-ui.alert>@endif
     @if ($errors->any())
         <x-ui.alert variant="danger" title="Collection needs attention">

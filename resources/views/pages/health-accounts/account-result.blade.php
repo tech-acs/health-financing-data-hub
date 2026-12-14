@@ -36,7 +36,7 @@
                 <h2 class="text-lg font-semibold text-foreground">{{ $account->period }} · {{ $account->geography }} · {{ $account->version }}</h2>
                 <p class="mt-2 text-sm text-muted">Round: {{ $account->accountingRound?->name ?? 'Not recorded' }} · Currency: {{ $result['currency'] ?? 'Unavailable' }} · Method: {{ $account->method_version }} · Account ID: {{ $account->account_id }}</p>
                 @foreach ($account->source_lineage ?? [] as $source)
-                    <p class="mt-2 text-sm text-muted">Pinned warehouse input #{{ $source['exchange_version_id'] ?? 'Unavailable' }} · version {{ $source['version_number'] ?? 'Unavailable' }} · {{ $source['dataset_key'] ?? 'Prepared evidence' }} · Selection: {{ $source['selection_reason'] ?? 'Not recorded' }}</p>
+                    <p class="mt-2 text-sm text-muted">Pinned warehouse input #{{ $source['exchange_version_id'] ?? 'Unavailable' }} · version {{ $source['version_number'] ?? 'Unavailable' }} · {{ $source['dataset_key'] ?? 'Prepared evidence' }} · Role: {{ $source['role'] ?? 'Not recorded' }} · Coverage: {{ $source['coverage'] ?? 'Not recorded' }} · Selection: {{ $source['selection_reason'] ?? 'Not recorded' }}</p>
                 @endforeach
                 <details class="mt-3 border-t border-border pt-3 text-sm">
                     <summary class="cursor-pointer font-semibold text-foreground">Mapping and processing provenance</summary>

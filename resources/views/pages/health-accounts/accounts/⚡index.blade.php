@@ -32,6 +32,18 @@ new class extends Component
 
     public string $sourceSelectionReason = '';
 
+    public array $additionalInputs = [];
+
+    public function addInput(): void
+    {
+        $this->additionalInputs[] = ['exchange_dataset_id' => '', 'role' => '', 'coverage' => '', 'reason' => ''];
+    }
+
+    public function removeInput(int $index): void
+    {
+        array_splice($this->additionalInputs, $index, 1);
+    }
+
     public array $allocations = [];
 
     public function addAllocation(): void
@@ -118,6 +130,7 @@ new class extends Component
     {
         $this->allocations = [];
         $this->exchangeDatasetId = '';
+        $this->additionalInputs = [];
         $round = $this->accountingRounds->firstWhere('id', (int) $this->round);
         if ($round === null) {
             throw ValidationException::withMessages(['round' => 'Select an open accounting round.']);
@@ -156,7 +169,9 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         $allocations = array_values(array_map(fn (array $allocation): array => [...$allocation, 'splits' => array_values($allocation['splits'])], $this->allocations));
-        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
+        $inputs = [['exchange_dataset_id' => $this->exchangeDatasetId, 'role' => 'Primary expenditure evidence',
+            'coverage' => $this->period.' / '.$this->geography, 'reason' => $this->sourceSelectionReason], ...$this->additionalInputs];
+        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'inputs' => $inputs, 'allocations' => $allocations]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
         $this->redirectRoute('applications.nha.tables', ['account' => $account->id], navigate: true);
@@ -439,6 +454,23 @@ new class extends Component
                                     @endforeach
                                 </x-ui.select>
                                 <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
+                                @foreach ($additionalInputs as $index => $input)
+                                    <fieldset class="mt-4 grid gap-4 border border-border p-4 sm:grid-cols-2" wire:key="nha-input-{{ $index }}">
+                                        <legend class="font-semibold text-foreground">Complementary input {{ $index + 2 }}</legend>
+                                        <x-ui.select :id="'nha-input-'.$index" label="Pinned Exchange version" wire:model="additionalInputs.{{ $index }}.exchange_dataset_id" required>
+                                            <option value="">Select exact version</option>
+                                            @foreach ($this->exchangeInputs as $candidate)
+                                                <option value="{{ $candidate->id }}">{{ $candidate->metadata['name'] ?? $candidate->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $candidate->version_number ?? $candidate->id }}</option>
+                                            @endforeach
+                                        </x-ui.select>
+                                        <x-ui.input :id="'nha-role-'.$index" label="Evidence role" wire:model="additionalInputs.{{ $index }}.role" required />
+                                        <x-ui.input :id="'nha-coverage-'.$index" label="Coverage (scope and population)" wire:model="additionalInputs.{{ $index }}.coverage" required />
+                                        <x-ui.textarea :id="'nha-reason-'.$index" label="Selection rationale" wire:model="additionalInputs.{{ $index }}.reason" required />
+                                        <x-ui.button type="button" variant="secondary" wire:click="removeInput({{ $index }})">Remove input</x-ui.button>
+                                    </fieldset>
+                                @endforeach
+                                <x-ui.button class="mt-4" type="button" variant="secondary" wire:click="addInput">Add complementary input</x-ui.button>
+                                @error('inputs') <x-ui.alert variant="danger" title="Inputs cannot be combined">{{ $message }}</x-ui.alert> @enderror
                                 <details class="mt-4 border-t border-border pt-4">
                                     <summary class="cursor-pointer text-sm font-semibold text-foreground">Optional proportional allocation</summary>
                                     <p class="mt-2 text-sm text-muted">Choose source rows and split each across HC codes. Proportions for each row must add up to 1.</p>

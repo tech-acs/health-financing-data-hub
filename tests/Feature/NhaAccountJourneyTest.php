@@ -11,6 +11,7 @@ use App\Services\ShaAccountService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 function nhaJourney(User $actor, array $rows, bool $restricted = false): array
 {
@@ -179,4 +180,105 @@ test('earlier account versions remain selectable when a new result is assembled'
     $this->get(route('applications.nha.tables', ['account' => $second->id]))
         ->assertSuccessful()->assertSee('sha-account-v2')->assertSee('sha-account-v1');
     expect($first->fresh()->version)->toBe('sha-account-v1');
+});
+
+test('complementary pinned versions contribute distinct rows and retain per-input lineage', function () {
+    [$round, $first] = nhaJourney($this->actor, [nhaRows()[0]], restricted: true);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'nha-complement', 'version_number' => 1,
+        'metadata' => [...$first->metadata, 'dataset_key' => 'nha-complement', 'provenance' => ['mappings' => ['HC' => 'v2']]],
+        'records' => [['data' => nhaRows()[1], 'lineage' => ['warehouse_version_id' => 42]]],
+    ]);
+    $inputs = [
+        ['exchange_dataset_id' => $first->id, 'role' => 'Government actuals', 'coverage' => 'Inpatient',
+            'reason' => 'Government actual expenditure covers inpatient care.'],
+        ['exchange_dataset_id' => $second->id, 'role' => 'Partner actuals', 'coverage' => 'Outpatient',
+            'reason' => 'Partner actual expenditure covers outpatient care.'],
+    ];
+    $attributes = ['accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => $inputs];
+    $this->actingAs($this->actor)->get(route('workspace.sha.accounts.create', ['round' => $round->id]))
+        ->assertSuccessful()->assertSee('Add complementary input');
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes);
+    expect($account->rows)->toHaveCount(2)
+        ->and($account->source_lineage)->toHaveCount(2)
+        ->and($account->rows->last()->lineage)->toMatchArray(['exchange_version_id' => $second->id, 'row' => 1, 'upstream' => ['warehouse_version_id' => 42]])
+        ->and($account->mapping_lineage[1]['mappings']['HC'])->toBe('v2');
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Government actuals')->assertSee('Outpatient');
+    $this->get(route('applications.nha.account.csv', $account))->assertSuccessful()->assertDownload();
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())->toContain('Partner actuals');
+
+    ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'replacement', 'version_number' => 2,
+        'metadata' => $second->metadata, 'records' => [['data' => [...nhaRows()[1], 'value' => '900.00']]],
+    ]);
+    expect($account->fresh()->rows->pluck('value')->all())->toBe(['100.00000000', '0.00000000']);
+});
+
+test('multi-input assembly rejects overlap and incompatible currency, basis, boundary and missing scope', function () {
+    [$round, $first] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $attributes = ['accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Government actuals', 'coverage' => 'Inpatient', 'reason' => 'Actual government expenditure for inpatient care.'],
+            ['exchange_dataset_id' => 0, 'role' => 'Partner actuals', 'coverage' => 'Outpatient', 'reason' => 'Actual partner expenditure for outpatient care.'],
+        ]];
+    $service = app(ShaAccountService::class);
+    foreach ([
+        'overlap' => [],
+        'currency' => ['fields' => array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'USD'] : $field, $first->metadata['fields'])],
+        'basis' => ['accounting_basis' => 'cash'],
+        'data type' => ['data_type' => 'BUDGET_ALLOCATION'],
+        'boundary' => ['expenditure_type' => 'CAPITAL'],
+        'period' => [],
+    ] as $case => $metadata) {
+        $second = ExchangeDataset::create([
+            'country_code' => $this->actor->country_code, 'output_name' => "second-{$case}", 'version_number' => 1,
+            'metadata' => [...$first->metadata, ...$metadata],
+            'records' => [['data' => $case === 'period' ? [...nhaRows()[0], 'period' => '2023'] : nhaRows()[0]]],
+        ]);
+        $attributes['inputs'][1]['exchange_dataset_id'] = $second->id;
+        try {
+            $service->assembleFromExchange($this->actor, $attributes);
+            throw new LogicException("{$case} should block assembly");
+        } catch (ValidationException $exception) {
+            expect($exception->errors())->toHaveKey('inputs');
+        }
+    }
+});
+
+test('every selected grant is rechecked for viewing and export after withdrawal', function () {
+    [$round, $first] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'concepts' => ['health_expenditure'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'operations' => ['access', 'transformation', 'reuse', 'export'],
+    ]);
+    $grant->authorizedUsers()->attach($this->actor->id);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'restricted-complement', 'version_number' => 1,
+        'metadata' => [...$first->metadata, 'access_conditions' => [['grant_id' => $grant->id,
+            'scope' => ['concept' => 'health_expenditure', 'period' => '2024', 'geography' => 'national']]]],
+        'records' => [['data' => nhaRows()[1]]],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Government', 'coverage' => 'Inpatient', 'reason' => 'Actual government evidence for inpatient care.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Partner', 'coverage' => 'Outpatient', 'reason' => 'Actual partner evidence for outpatient care.'],
+        ],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.account.csv', $account))->assertSuccessful();
+    $grant->update(['operations' => ['access', 'transformation', 'reuse']]);
+    $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
+    $grant->update(['operations' => ['access', 'transformation']]);
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v2',
+        'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Government', 'coverage' => 'Inpatient', 'reason' => 'Actual government evidence for inpatient care.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Partner', 'coverage' => 'Outpatient', 'reason' => 'Actual partner evidence for outpatient care.'],
+        ],
+    ]))->toThrow(HttpException::class);
+    $grant->update(['status' => 'REVOKED']);
+    $this->get(route('applications.nha.tables', ['account' => $account->id]))->assertNotFound();
+    $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
 });

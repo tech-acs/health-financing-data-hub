@@ -149,11 +149,16 @@ class ShaAccountService
         Gate::forUser($analyst)->authorize('create', ShaAccount::class);
         $validated = validator($attributes, [
             'accounting_round_id' => ['required', 'integer'],
-            'exchange_dataset_id' => ['required', 'integer'],
+            'exchange_dataset_id' => ['required_without:inputs', 'integer'],
+            'inputs' => ['required_without:exchange_dataset_id', 'array', 'min:1'],
+            'inputs.*.exchange_dataset_id' => ['required', 'integer', 'distinct'],
+            'inputs.*.role' => ['required', 'string', 'min:2', 'max:100'],
+            'inputs.*.coverage' => ['required', 'string', 'min:2', 'max:200'],
+            'inputs.*.reason' => ['required', 'string', 'min:10', 'max:2000'],
             'period' => ['required', 'string', 'max:50'],
             'geography' => ['required', 'string', 'max:100'],
             'version' => ['required', 'string', 'max:50'],
-            'source_selection_reason' => ['required', 'string', 'min:10', 'max:2000'],
+            'source_selection_reason' => ['required_without:inputs', 'string', 'min:10', 'max:2000'],
             'expected_total' => ['nullable', 'numeric'],
             'allocations' => ['sometimes', 'array'],
             'allocations.*.row' => ['required', 'integer', 'min:1', 'distinct'],
@@ -166,19 +171,66 @@ class ShaAccountService
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
             throw ValidationException::withMessages(['accounting_round_id' => 'Choose an open round that declares this reporting period.']);
         }
-        $dataset = $this->exchange->processingInput($analyst, $validated['exchange_dataset_id']);
-        if (! $this->isCompatible($dataset)) {
-            throw ValidationException::withMessages(['exchange_dataset_id' => 'This Exchange version does not satisfy Health Accounts input requirements. Ask a manager to prepare a compatible version using processing and mappings.']);
-        }
-        $records = collect($dataset->records)->filter(fn (array $record): bool => ($record['data']['period'] ?? null) === $validated['period']
-            && ($record['data']['geography'] ?? null) === $validated['geography']);
-        if ($records->isEmpty()) {
-            throw ValidationException::withMessages(['exchange_dataset_id' => 'The selected Exchange version has no rows for this account period and geography.']);
-        }
+        $selections = $validated['inputs'] ?? [[
+            'exchange_dataset_id' => $validated['exchange_dataset_id'],
+            'role' => 'Primary expenditure evidence', 'coverage' => $validated['period'].' / '.$validated['geography'],
+            'reason' => $validated['source_selection_reason'],
+        ]];
+        $datasets = collect();
+        $records = collect();
         $currency = $round->reporting_currency;
-        $amountField = collect($dataset->metadata['fields'])->firstWhere('name', 'value');
-        if (($amountField['currency'] ?? null) !== $currency) {
-            throw ValidationException::withMessages(['exchange_dataset_id' => 'The input amount currency differs from the accounting round currency. Prepare a compatible version in Data Processing.']);
+        $basis = null;
+        $dataType = null;
+        $seen = [];
+        foreach ($selections as $selection) {
+            $dataset = $this->exchange->processingInput($analyst, $selection['exchange_dataset_id']);
+            if (! $this->isCompatible($dataset)) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} is not eligible: check quality, observed data type and required SHA field meanings."]);
+            }
+            foreach ($dataset->metadata['access_conditions'] ?? [] as $condition) {
+                if (! is_array($condition) || ! isset($condition['grant_id'])
+                    || ! $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], 'reuse')) {
+                    throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} lacks current source-use permission for account assembly. Ask the source steward to authorize reuse."]);
+                }
+            }
+            $amountField = collect($dataset->metadata['fields'])->firstWhere('name', 'value');
+            if (($amountField['currency'] ?? null) !== $currency) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} currency differs from the accounting round ({$currency}). Prepare a compatible version in Data Processing."]);
+            }
+            $inputBasis = $dataset->metadata['accounting_basis'] ?? null;
+            if ($datasets->isNotEmpty() && $inputBasis !== $basis) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} has a different accounting basis. Harmonize the inputs before assembly."]);
+            }
+            $basis = $inputBasis;
+            $inputType = $dataset->metadata['data_type'] ?? 'OBSERVED';
+            if ($datasets->isNotEmpty() && $inputType !== $dataType) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} has a different data type. Do not mix actuals, budgets or estimates in an expenditure account."]);
+            }
+            $dataType = $inputType;
+            $scoped = collect($dataset->records)->filter(fn (array $record): bool => ($record['data']['period'] ?? null) === $validated['period']
+                && ($record['data']['geography'] ?? null) === $validated['geography']);
+            if ($scoped->isEmpty()) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} has no records for {$validated['period']} / {$validated['geography']}."]);
+            }
+            foreach ($scoped as $index => $record) {
+                $data = $record['data'] ?? [];
+                $boundary = $dataset->metadata['expenditure_type'] ?? null;
+                if ($boundary !== null && ($data['expenditure_type'] ?? null) !== $boundary) {
+                    throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} row ".($index + 1).' crosses its declared current/capital boundary.']);
+                }
+                foreach ($seen as $prior) {
+                    if ($dataset->id !== $prior['dataset_id']
+                        && ((($data['expenditure_type'] ?? null) === ($prior['data']['expenditure_type'] ?? null)
+                            && $this->overlappingCoordinates($data['HC'] ?? null, $prior['data']['HC'] ?? null))
+                            || (! empty($record['lineage']) && $record['lineage'] === ($prior['lineage'] ?? null)))) {
+                        throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} row ".($index + 1)." may overlap input #{$prior['dataset_id']} row {$prior['row']}. Resolve competing evidence or disaggregate the coverage before assembly."]);
+                    }
+                }
+                $seen[] = ['data' => $data, 'dataset_id' => $dataset->id, 'row' => $index + 1, 'lineage' => $record['lineage'] ?? null];
+                $records->put(count($selections) === 1 ? $index : $records->count(),
+                    [...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1]);
+            }
+            $datasets->push(['dataset' => $dataset, 'selection' => $selection]);
         }
         foreach ($records as $record) {
             $data = $record['data'] ?? [];
@@ -218,16 +270,28 @@ class ShaAccountService
             }
         }
 
-        return DB::transaction(function () use ($analyst, $validated, $round, $dataset, $records, $currency, $allocations): ShaAccount {
+        if ($datasets->count() > 1 && $allocations->isNotEmpty()) {
+            throw ValidationException::withMessages(['allocations' => 'Proportional allocation with multiple inputs is not yet supported. Prepare allocated input versions first.']);
+        }
+
+        return DB::transaction(function () use ($analyst, $validated, $round, $datasets, $records, $currency, $allocations): ShaAccount {
             $account = ShaAccount::create([
                 'account_id' => (string) Str::uuid(), 'country_code' => $analyst->country_code,
                 'accounting_round_id' => $round->id, 'period' => $validated['period'], 'geography' => $validated['geography'],
                 'version' => $validated['version'], 'status' => ShaAccountStatus::Draft,
                 'method_version' => $round->methodology_version, 'created_by_user_id' => $analyst->id,
-                'is_partial' => false, 'source_lineage' => [['exchange_version_id' => $dataset->id, 'version_number' => $dataset->version_number,
-                    'dataset_key' => $dataset->metadata['dataset_key'] ?? null, 'selection_reason' => $validated['source_selection_reason'],
-                    'processing_provenance' => $dataset->metadata['provenance'] ?? null]],
-                'mapping_lineage' => $dataset->metadata['provenance']['mappings'] ?? [],
+                'is_partial' => false, 'source_lineage' => $datasets->map(fn (array $input): array => [
+                    'exchange_version_id' => $input['dataset']->id, 'version_number' => $input['dataset']->version_number,
+                    'dataset_key' => $input['dataset']->metadata['dataset_key'] ?? null,
+                    'role' => $input['selection']['role'], 'coverage' => $input['selection']['coverage'],
+                    'selection_reason' => $input['selection']['reason'],
+                    'processing_provenance' => $input['dataset']->metadata['provenance'] ?? null,
+                ])->all(),
+                'mapping_lineage' => $datasets->count() === 1
+                    ? ($datasets->first()['dataset']->metadata['provenance']['mappings'] ?? [])
+                    : $datasets->map(fn (array $input): array => [
+                        'exchange_version_id' => $input['dataset']->id, 'mappings' => $input['dataset']->metadata['provenance']['mappings'] ?? [],
+                    ])->all(),
             ]);
             foreach ($records as $index => $record) {
                 $data = $record['data'];
@@ -248,7 +312,7 @@ class ShaAccountService
                     $cumulativeValue = $sourceValue->multipliedBy($cumulativeRatio)->toScale(8, RoundingMode::HalfUp);
                     $value = $cumulativeValue->minus($allocated);
                     $allocated = $cumulativeValue;
-                    $lineage = ['exchange_version_id' => $dataset->id, 'row' => $index + 1, 'upstream' => $record['lineage'] ?? [], ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
+                    $lineage = ['exchange_version_id' => $record['input_dataset_id'], 'row' => $record['input_row'], 'upstream' => $record['lineage'] ?? [], ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
                     $row = ShaAccountRow::create([
                         'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
                         'value' => (string) $value, 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
@@ -260,12 +324,20 @@ class ShaAccountService
                     ])->all());
                 }
             }
-            $this->dependencies->record($analyst->country_code, 'exchange', $dataset->id, 'sha_account', $account->id);
+            foreach ($datasets as $input) {
+                $this->dependencies->record($analyst->country_code, 'exchange', $input['dataset']->id, 'sha_account', $account->id);
+            }
             $this->reconciliationService->run($account);
             $this->reconcile($account, isset($validated['expected_total']) ? (float) $validated['expected_total'] : null);
 
             return $account->load(['rows.dimensions.classification', 'rows.dimensions.code', 'reconciliationChecks']);
         });
+    }
+
+    private function overlappingCoordinates(mixed $left, mixed $right): bool
+    {
+        return is_string($left) && is_string($right)
+            && ($left === $right || str_starts_with($left, $right.'.') || str_starts_with($right, $left.'.'));
     }
 
     public function assemble(User $analyst, array $attributes): ShaAccount

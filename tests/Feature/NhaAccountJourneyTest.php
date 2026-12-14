@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\ExchangeDataset;
+use App\Models\ExchangeDatasetEdition;
 use App\Models\IchaClassification;
 use App\Models\ReportingPeriod;
 use App\Models\SourceAuthorizationGrant;
@@ -245,6 +246,13 @@ test('multi-input assembly rejects overlap and incompatible currency, basis, bou
             expect($exception->errors())->toHaveKey('inputs');
         }
     }
+    $distinct = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'same-population',
+        'version_number' => 1, 'metadata' => $first->metadata, 'records' => [['data' => nhaRows()[1]]],
+    ]);
+    $attributes['inputs'][1]['exchange_dataset_id'] = $distinct->id;
+    $attributes['inputs'][1]['coverage'] = $attributes['inputs'][0]['coverage'];
+    expect(fn () => $service->assembleFromExchange($this->actor, $attributes))->toThrow(ValidationException::class);
 });
 
 test('every selected grant is rechecked for viewing and export after withdrawal', function () {
@@ -281,4 +289,57 @@ test('every selected grant is rechecked for viewing and export after withdrawal'
     $grant->update(['status' => 'REVOKED']);
     $this->get(route('applications.nha.tables', ['account' => $account->id]))->assertNotFound();
     $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
+});
+
+test('a newer version of one selected input makes the historical account ineligible for approval', function () {
+    [$round, $sample] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $edition = ExchangeDatasetEdition::create([
+        'country_code' => $this->actor->country_code, 'dataset_key' => 'inpatient-actuals',
+        'coverage' => '2024 national inpatient', 'last_version' => 1,
+    ]);
+    $first = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'inpatient-actuals',
+        'exchange_dataset_edition_id' => $edition->id, 'version_number' => 1,
+        'metadata' => $sample->metadata, 'records' => [['data' => nhaRows()[0]]],
+    ]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'outpatient-actuals',
+        'version_number' => 1, 'metadata' => $sample->metadata, 'records' => [['data' => nhaRows()[1]]],
+    ]);
+    $service = app(ShaAccountService::class);
+    $account = $service->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Government', 'coverage' => 'Inpatient', 'reason' => 'Actual government inpatient expenditure.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Partner', 'coverage' => 'Outpatient', 'reason' => 'Actual partner outpatient expenditure.'],
+        ],
+    ]);
+    $service->verifyExchangeAccess($account, $this->actor);
+    ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'inpatient-actuals',
+        'exchange_dataset_edition_id' => $edition->id, 'version_number' => 2,
+        'metadata' => $sample->metadata, 'records' => [['data' => [...nhaRows()[0], 'value' => '120.00']]],
+    ]);
+    expect(fn () => $service->verifyExchangeAccess($account, $this->actor))->toThrow(ValidationException::class);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Input version updated')->assertSee('100.00');
+    expect($account->fresh()->rows->first()->value)->toBe('100.00000000');
+});
+
+test('current and capital records remain separate across complementary inputs', function () {
+    [$round, $current] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $capital = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'capital',
+        'version_number' => 1, 'metadata' => [...$current->metadata, 'expenditure_type' => 'CAPITAL'],
+        'records' => [['data' => nhaRows()[2]]],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => [
+            ['exchange_dataset_id' => $current->id, 'role' => 'Current', 'coverage' => 'Current care', 'reason' => 'Observed current health care spending.'],
+            ['exchange_dataset_id' => $capital->id, 'role' => 'Capital', 'coverage' => 'Capital investment', 'reason' => 'Observed capital health investment.'],
+        ],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.dashboard', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB');
 });

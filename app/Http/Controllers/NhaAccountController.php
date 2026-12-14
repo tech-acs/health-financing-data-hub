@@ -48,8 +48,9 @@ class NhaAccountController extends Controller
         }
         $result = $selected === null ? null : $this->results->result($selected);
         $canExport = $selected !== null && $this->canExport($request, $selected);
+        $inputFinding = $selected === null ? null : $this->accounts->updatedExchangeInputFinding($selected);
 
-        return view('pages.health-accounts.account-result', compact('available', 'result', 'tab', 'canExport'));
+        return view('pages.health-accounts.account-result', compact('available', 'result', 'tab', 'canExport', 'inputFinding'));
     }
 
     public function csv(Request $request, ShaAccount $account): StreamedResponse

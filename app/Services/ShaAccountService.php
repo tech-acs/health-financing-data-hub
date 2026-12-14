@@ -184,6 +184,9 @@ class ShaAccountService
         $seen = [];
         foreach ($selections as $selection) {
             $dataset = $this->exchange->processingInput($analyst, $selection['exchange_dataset_id']);
+            if ($datasets->contains(fn (array $input): bool => $input['selection']['coverage'] === $selection['coverage'])) {
+                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} repeats the same declared coverage as another input. Specify distinct, non-overlapping coverage or resolve the competing evidence."]);
+            }
             if (! $this->isCompatible($dataset)) {
                 throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} is not eligible: check quality, observed data type and required SHA field meanings."]);
             }
@@ -601,6 +604,26 @@ class ShaAccountService
                 $this->exchange->inspectProcessingInput($actor, (int) $input['exchange_version_id']);
             }
         }
+        if ($finding = $this->updatedExchangeInputFinding($account)) {
+            throw ValidationException::withMessages(['account' => $finding]);
+        }
+    }
+
+    public function updatedExchangeInputFinding(ShaAccount $account): ?string
+    {
+        foreach ($account->getAttribute('source_lineage') ?? [] as $source) {
+            if (! isset($source['exchange_version_id'])) {
+                continue;
+            }
+            $dataset = ExchangeDataset::query()->where('country_code', $account->country_code)->find($source['exchange_version_id']);
+            if ($dataset?->exchange_dataset_edition_id !== null
+                && ExchangeDataset::query()->where('exchange_dataset_edition_id', $dataset->exchange_dataset_edition_id)
+                    ->where('version_number', '>', $dataset->version_number)->exists()) {
+                return "Input #{$dataset->id} has a newer version. Review its impact and assemble a new account before approval; this historical result remains unchanged.";
+            }
+        }
+
+        return null;
     }
 
     private function finding(ShaAccount $account, string $code, ShaQualitySeverity $severity, string $message): ShaAccountQualityFinding

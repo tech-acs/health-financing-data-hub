@@ -32,6 +32,9 @@
             </x-ui.card>
             @php $account = $result['account']; @endphp
             <x-ui.alert variant="warning" title="Working account, not an approved statistical release">Account status: {{ $account->status->value }}. Even an approved account requires separate release governance before publication. Recorded expenditure may not represent national completeness.</x-ui.alert>
+            @if ($inputFinding)
+                <x-ui.alert variant="warning" title="Input version updated">{{ $inputFinding }}</x-ui.alert>
+            @endif
             <x-ui.card>
                 <h2 class="text-lg font-semibold text-foreground">{{ $account->period }} · {{ $account->geography }} · {{ $account->version }}</h2>
                 <p class="mt-2 text-sm text-muted">Round: {{ $account->accountingRound?->name ?? 'Not recorded' }} · Currency: {{ $result['currency'] ?? 'Unavailable' }} · Method: {{ $account->method_version }} · Account ID: {{ $account->account_id }}</p>

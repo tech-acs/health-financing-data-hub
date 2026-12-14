@@ -2,6 +2,7 @@
 
 use App\Enums\PresentationModule;
 use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\NhaInputInventoryController;
 use App\Http\Controllers\NhaWorkingReportController;
 use App\Http\Middleware\EnsureCountryScope;
 use App\Http\Middleware\EnsureInstanceConfigured;
@@ -82,6 +83,8 @@ Route::middleware([
     Route::view('/design-system', 'design-system')->name('design-system');
     Route::get('/applications/nha/report', NhaWorkingReportController::class)
         ->can('view:exchange-datasets')->name('applications.nha.report');
+    Route::get('/applications/nha/inventory', NhaInputInventoryController::class)
+        ->can('view:exchange-datasets')->name('applications.nha.inventory');
     Route::get('/applications/nha/report/{dataset}/csv', [NhaWorkingReportController::class, 'csv'])
         ->can('export:exchange-datasets')->name('applications.nha.report.csv');
     Route::get('/applications/nha/report/{dataset}/pdf', [NhaWorkingReportController::class, 'pdf'])

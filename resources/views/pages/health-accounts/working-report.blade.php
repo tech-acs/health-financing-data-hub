@@ -4,6 +4,14 @@
 
     <div class="mt-8 space-y-6">
         <x-ui.card>
+            <h2 class="font-semibold text-foreground">Country-year input inventory</h2>
+            <p class="mt-1 text-sm text-muted">Inspect available and missing source evidence before choosing a dataset. No accounting round is required.</p>
+            <form method="GET" action="{{ route('applications.nha.inventory') }}" class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                <x-ui.input id="inventory-year" name="year" type="number" min="1900" max="2100" required label="Reporting year" :value="date('Y')" />
+                <x-ui.button type="submit" variant="secondary">Assess inputs</x-ui.button>
+            </form>
+        </x-ui.card>
+        <x-ui.card>
             <form method="GET" action="{{ route('applications.nha.report') }}" class="flex flex-col gap-4 sm:flex-row sm:items-end">
                 <x-ui.select id="dataset" name="dataset" label="Warehouse dataset version" class="min-w-0 flex-1">
                     <option value="">Select a dataset</option>

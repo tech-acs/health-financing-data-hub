@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>NHA working account {{ $result['account']->version }}</title></head>
+<body>
+    <h1>NHA working account — not an approved statistical release</h1>
+    <p>Account status: {{ $result['account']->status->value }} · {{ $result['account']->account_id }} · {{ $result['account']->version }}</p>
+    <p>Period: {{ $result['account']->period }} · Geography: {{ $result['account']->geography }} · Currency: {{ $result['currency'] }} · Method: {{ $result['account']->method_version }}</p>
+    @foreach ($result['account']->source_lineage ?? [] as $source)
+        <p>Input: warehouse #{{ $source['exchange_version_id'] ?? 'Unavailable' }} version {{ $source['version_number'] ?? 'Unavailable' }} · Selection: {{ $source['selection_reason'] ?? 'Not recorded' }}</p>
+    @endforeach
+    <p>Mapping lineage: {{ json_encode($result['account']->mapping_lineage ?? []) }}</p>
+    <p>Limitations: {{ json_encode($result['account']->limitations ?? []) }}. Recorded expenditure may not represent national completeness.</p>
+    <p>Recorded CHE: {{ $result['che'] ?? 'Unavailable' }} · Capital (separate): {{ $result['capital'] ?? 'Unavailable' }} {{ $result['currency'] }}</p>
+    @foreach (['hc' => 'HC', 'hf' => 'HF'] as $key => $dimension)
+        <h2>{{ $dimension }} — {{ $result[$key]['status'] }}</h2>
+        <p>{{ $result[$key]['reason'] }}</p>
+        @if ($result[$key]['unclassified'] !== null)<p>Unclassified {{ strtoupper($key) }} expenditure: {{ $result[$key]['unclassified'] }} (not zero).</p>@endif
+        <table><thead><tr><th>Code</th><th>Label</th><th>Version</th><th>Amount</th></tr></thead><tbody>
+            @foreach ($result[$key]['rows'] as $row)
+                <tr><td>{{ $row['code'] }}</td><td>{{ $row['label'] }}</td><td>{{ $row['version'] }}</td><td>{{ $row['amount'] }}</td></tr>
+            @endforeach
+        </tbody></table>
+    @endforeach
+    @foreach ($result['account']->qualityFindings as $finding)<p>Finding: {{ $finding->message }}</p>@endforeach
+</body>
+</html>

@@ -17,7 +17,9 @@
                     </div>
                     <div class="space-y-1">
                     @foreach ($module['items'] as $item)
-                @if ($item['unavailable'] ?? false)
+                @if (isset($item['children']))
+                    <x-layout.sidebar-collapsible :label="$item['label']" :section="$item['section']" :icon="$item['icon']" :children="$item['children']" :active="$item['active']" :active-paths="$item['active_paths']" />
+                @elseif ($item['unavailable'] ?? false)
                     <span class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted">
                         <x-ui.icon :name="$item['icon']" size="4.5" />{{ $item['label'] }} <span class="text-xs">Unavailable</span>
                     </span>

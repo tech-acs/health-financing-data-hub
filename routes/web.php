@@ -2,6 +2,7 @@
 
 use App\Enums\PresentationModule;
 use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\NhaAccountController;
 use App\Http\Controllers\NhaInputInventoryController;
 use App\Http\Controllers\NhaWorkingReportController;
 use App\Http\Middleware\EnsureCountryScope;
@@ -81,6 +82,14 @@ Route::middleware([
     Route::livewire('/dashboard', 'pages::dashboard.index')->name('dashboard');
 
     Route::view('/design-system', 'design-system')->name('design-system');
+    Route::get('/applications/nha/dashboard', [NhaAccountController::class, 'dashboard'])
+        ->can('viewAny', ShaAccount::class)->name('applications.nha.dashboard');
+    Route::get('/applications/nha/tables', [NhaAccountController::class, 'tables'])
+        ->can('viewAny', ShaAccount::class)->name('applications.nha.tables');
+    Route::get('/applications/nha/accounts/{account}/csv', [NhaAccountController::class, 'csv'])
+        ->can('viewAny', ShaAccount::class)->name('applications.nha.account.csv');
+    Route::get('/applications/nha/accounts/{account}/pdf', [NhaAccountController::class, 'pdf'])
+        ->can('viewAny', ShaAccount::class)->name('applications.nha.account.pdf');
     Route::get('/applications/nha/report', NhaWorkingReportController::class)
         ->can('view:exchange-datasets')->name('applications.nha.report');
     Route::get('/applications/nha/inventory', NhaInputInventoryController::class)

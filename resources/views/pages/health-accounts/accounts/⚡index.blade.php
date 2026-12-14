@@ -156,9 +156,10 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         $allocations = array_values(array_map(fn (array $allocation): array => [...$allocation, 'splits' => array_values($allocation['splits'])], $this->allocations));
-        $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
+        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'exchange_dataset_id' => $this->exchangeDatasetId, 'source_selection_reason' => $this->sourceSelectionReason, 'allocations' => $allocations]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
+        $this->redirectRoute('applications.nha.tables', ['account' => $account->id], navigate: true);
     }
 
     public function reconcile(int $accountId): void

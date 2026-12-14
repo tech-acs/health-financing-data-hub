@@ -6,6 +6,7 @@ use App\Models\DataSource;
 use App\Models\DomainConcept;
 use App\Models\Geography;
 use App\Models\ReportingPeriod;
+use App\Models\ShaAccount;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceIngestionPipeline;
 use App\Models\SourceOwner;
@@ -56,7 +57,10 @@ class Sidebar extends Component
             [
                 'label' => 'Applications',
                 'items' => array_filter([
-                    $this->child('NHA working report', 'applications.nha.report', visible: Gate::allows('view:exchange-datasets')) + ['icon' => 'accounts'],
+                    $this->group('NHA', 'applications-nha', 'accounts', [
+                        $this->child('Dashboard', 'applications.nha.dashboard'),
+                        $this->child('Tables', 'applications.nha.tables', activeRoutes: ['applications.nha.tables', 'workspace.sha.accounts.create']),
+                    ]) + ['visible' => Gate::allows('viewAny', ShaAccount::class)],
                 ], $this->visibleItem(...)),
             ],
         ], fn (array $module): bool => $module['items'] !== []));
@@ -107,7 +111,7 @@ class Sidebar extends Component
     private function decorateModules(array $modules): array
     {
         return array_map(function (array $module): array {
-            $module['items'] = array_map(fn (array $item): array => ($item['unavailable'] ?? false) ? $item : $this->decorateChild($item), $module['items']);
+            $module['items'] = array_map(fn (array $item): array => ($item['unavailable'] ?? false) ? $item : (isset($item['children']) ? $this->decorateGroups([$item])[0] : $this->decorateChild($item)), $module['items']);
 
             return $module;
         }, $modules);

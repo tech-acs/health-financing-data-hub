@@ -86,7 +86,7 @@ class ShaAccountService
             if (isset($lineage['exchange_version_id'])) {
                 $dataset = ExchangeDataset::query()->where('country_code', $account->country_code)->find($lineage['exchange_version_id']);
                 $conditions = $dataset?->metadata['access_conditions'] ?? null;
-                if (! is_array($conditions) || $conditions === [] || collect($conditions)->contains(
+                if (! is_array($conditions) || collect($conditions)->contains(
                     fn ($condition): bool => ! is_array($condition) || ! isset($condition['grant_id'])
                         || ! $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], $operation)
                 )) {
@@ -184,10 +184,21 @@ class ShaAccountService
             $data = $record['data'] ?? [];
             if (! is_array($data) || ($data['period'] ?? null) !== $validated['period'] || ($data['geography'] ?? null) !== $validated['geography']
                 || ! in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true) || ! is_numeric($data['value'] ?? null)
+                || BigDecimal::of((string) $data['value'])->isNegative()
                 || blank($data['HC'] ?? null) || blank($data['HC_version'] ?? null)
+                || (filled($data['HF'] ?? null) !== filled($data['HF_version'] ?? null))
                 || ShaValueType::tryFrom((string) ($data['value_type'] ?? 'REPORTED')) === null
                 || ($data['value_type'] ?? 'REPORTED') === ShaValueType::Modeled->value) {
                 throw ValidationException::withMessages(['exchange_dataset_id' => 'Every input row must match the account scope and declare a valid expenditure type, amount and HC code.']);
+            }
+        }
+        foreach (['HC', 'HF'] as $dimension) {
+            $codes = $records->filter(fn (array $record): bool => ($record['data']['expenditure_type'] ?? null) === 'CURRENT')
+                ->pluck('data.'.$dimension)->filter()->unique()->values();
+            foreach ($codes as $code) {
+                if ($codes->contains(fn (string $other): bool => $other !== $code && str_starts_with($other, $code.'.'))) {
+                    throw ValidationException::withMessages(['exchange_dataset_id' => "The selected {$dimension} codes include a parent and child that could double count the same expenditure."]);
+                }
             }
         }
         $allocations = collect($validated['allocations'] ?? [])->keyBy('row');
@@ -226,7 +237,13 @@ class ShaAccountService
                 $cumulativeRatio = BigDecimal::zero();
                 $allocated = BigDecimal::zero();
                 foreach ($splits as $split) {
-                    $coordinates = $this->resolveCoordinates($round, ['HC' => $split['code']], ['HC' => $data['HC_version']]);
+                    $dimensions = ['HC' => $split['code']];
+                    $versions = ['HC' => $data['HC_version']];
+                    if (filled($data['HF'] ?? null)) {
+                        $dimensions['HF'] = $data['HF'];
+                        $versions['HF'] = $data['HF_version'];
+                    }
+                    $coordinates = $this->resolveCoordinates($round, $dimensions, $versions);
                     $cumulativeRatio = $cumulativeRatio->plus((string) $split['ratio']);
                     $cumulativeValue = $sourceValue->multipliedBy($cumulativeRatio)->toScale(8, RoundingMode::HalfUp);
                     $value = $cumulativeValue->minus($allocated);

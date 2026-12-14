@@ -8,12 +8,14 @@ test('the sidebar presents the reorganized navigation for administrators', funct
         ->assertSuccessful()
         ->assertSeeInOrder([
             'Data lake', 'Collected datasets', 'Data processing', 'Built-in pipelines', 'Custom workflows',
-            'Data warehouse', 'Catalogue', 'Applications', 'NHA working report',
+            'Data warehouse', 'Catalogue', 'Applications', 'NHA', 'Dashboard', 'Tables',
             'System', 'Access control', 'Users', 'Roles', 'Authorization & audit',
             'Reference catalogues', 'Domain concepts', 'Geographies', 'Reporting periods', 'Provider types',
             'Sources', 'Providers', 'Source systems', 'Authorization grants', 'Ingestion pipelines',
         ])
-        ->assertSee('href="'.route('applications.nha.report', [], false).'"', false)
+        ->assertSee('href="'.route('applications.nha.dashboard', [], false).'"', false)
+        ->assertSee('href="'.route('applications.nha.tables', [], false).'"', false)
+        ->assertDontSee('href="'.route('applications.nha.report', [], false).'"', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
         ->assertDontSee('HSA')
         ->assertDontSee('data-sidebar-context', false)
@@ -28,6 +30,7 @@ test('sidebar navigation respects existing permissions', function () {
         ->assertSee('href="'.route('processing.workflows.index', [], false).'"', false)
         ->assertDontSee('sidebar-system-access-children', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
+        ->assertDontSee('sidebar-applications-nha-children', false)
         ->assertDontSee('HSA');
 });
 

@@ -33,6 +33,13 @@
             @foreach ($cross['rows'] as $row)<tr><th>{{ $row['code'] }} {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($cross['columns'] as $key => $column)<td>{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td>{{ $row['total'] }}</td></tr>@endforeach
             <tr><th>Total</th>@foreach ($cross['columns'] as $key => $column)<td>{{ $cross['column_totals'][$key] }}</td>@endforeach<td>{{ $cross['total'] }}</td></tr>
         </tbody></table>
+        @if ($cross['details'] !== [])
+            <h3>Contributing source details</h3>
+            <p>Account-row amounts may differ from source values where an allocation or evidence decision was applied.</p>
+            @foreach ($cross['details'] as $detail)
+                <p>{{ $detail['code'] }} ({{ $detail['version'] }}) · {{ $detail['location'] }} · {{ $detail['amount'] }} {{ $result['currency'] }} · {{ $detail['source'] }}</p>
+            @endforeach
+        @endif
     @endif
     @endforeach
     @foreach ($result['account']->qualityFindings as $finding)<p>Finding: {{ $finding->message }}</p>@endforeach

@@ -116,6 +116,20 @@
                                 </tbody>
                             </table>
                         </x-data.table>
+                        @if ($cross['details'] !== [])
+                            <details class="rounded-md border border-border bg-surface p-4 text-sm">
+                                <summary class="cursor-pointer font-semibold text-foreground">Contributing source details</summary>
+                                <p class="mt-2 text-muted">Account-row amounts may differ from source values where an allocation or evidence decision was applied.</p>
+                                <ul class="mt-3 space-y-3">
+                                    @foreach ($cross['details'] as $detail)
+                                        <li class="border-t border-border pt-3">
+                                            <p class="font-medium text-foreground">{{ $detail['code'] }} ({{ $detail['version'] }}) · {{ $detail['location'] }} · {{ $detail['amount'] }} {{ $result['currency'] }}</p>
+                                            <p class="mt-1 break-words text-muted">{{ $detail['source'] }}</p>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </details>
+                        @endif
                     @endif
                 </section>
                 @endforeach

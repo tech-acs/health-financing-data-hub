@@ -105,6 +105,31 @@ test('financing by function is not partial because provider coverage differs', f
             && $result['hf_hc']['total'] === '120.00' && $result['che'] === '120.00');
 });
 
+test('financing by function retains the source details behind grouped other expenditure', function () {
+    $rows = array_slice(nhaRows(), 0, 2);
+    $rows[0] = [...$rows[0], 'HC' => 'HC.9', 'value' => '40.00', 'service_description' => 'Community outreach'];
+    $rows[1] = [...$rows[1], 'HC' => 'HC.9', 'value' => '60.00', 'service_description' => 'Mobile screening'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('HC.9')->assertSee('Community outreach')->assertSee('Mobile screening');
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
+        ->toContain('Community outreach', 'Mobile screening', 'HF.1.1 / HC.9');
+    Storage::fake('local');
+    $this->mock(NationalReportRenderer::class)->shouldReceive('render')->once()->andReturnUsing(function (string $html, string $id, string $path): string {
+        expect($html)->toContain('Community outreach', 'Mobile screening', 'HC.9');
+        Storage::disk('local')->put($path, '%PDF-1.4 test');
+
+        return 'checksum';
+    });
+    $this->get(route('applications.nha.account.pdf', $account))->assertDownload();
+});
+
 test('financing by function reports failed account reconciliation', function () {
     [$round, $dataset] = nhaJourney($this->actor, nhaRows());
     $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [

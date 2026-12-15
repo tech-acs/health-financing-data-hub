@@ -75,6 +75,9 @@ class NhaAccountController extends Controller
                 foreach ($cross['findings'] as $finding) {
                     $this->writeCsv($stream, $result, [$section, '', $finding, '', $result['currency'] ?? '', '']);
                 }
+                foreach ($cross['details'] as $detail) {
+                    $this->writeCsv($stream, $result, [$section.' source detail', $detail['code'], $detail['location'].'; source data: '.$detail['source'], $detail['amount'], $result['currency'] ?? '', $detail['version']]);
+                }
                 foreach ($cross['rows'] as $row) {
                     foreach ($row['cells'] as $key => $amount) {
                         $column = $cross['columns'][$key];

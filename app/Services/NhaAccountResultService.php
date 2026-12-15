@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaReconciliationStatus;
+use App\Models\ExchangeDataset;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\ShaReconciliationCheck;
@@ -13,7 +14,7 @@ use Illuminate\Support\Collection;
 
 /**
  * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
- * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>}
+ * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>, details: list<array{code: string, version: string, location: string, amount: string, source: string}>}
  * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable}
  */
 class NhaAccountResultService
@@ -24,6 +25,8 @@ class NhaAccountResultService
         $account->loadMissing(['accountingRound', 'rows.dimensions.classification', 'rows.dimensions.code', 'qualityFindings', 'reconciliationChecks']);
         $current = $account->rows->where('expenditure_type', 'CURRENT');
         $capital = $account->rows->where('expenditure_type', 'CAPITAL');
+        $inputIds = collect($account->source_lineage ?? [])->pluck('exchange_version_id')->filter()->all();
+        $inputs = ExchangeDataset::query()->where('country_code', $account->country_code)->whereIn('id', $inputIds)->get()->keyBy('id');
 
         return [
             'account' => $account,
@@ -34,12 +37,12 @@ class NhaAccountResultService
             'hf' => $this->table($current, 'HF'),
             'hp' => $this->table($current, 'HP'),
             'hf_hp' => $this->crossTable($current, $account, 'HP'),
-            'hf_hc' => $this->crossTable($current, $account, 'HC'),
+            'hf_hc' => $this->crossTable($current, $account, 'HC', $inputs),
         ];
     }
 
-    /** @param Collection<int, ShaAccountRow> $rows @return NhaCrossTable */
-    private function crossTable(Collection $rows, ShaAccount $account, string $dimension): array
+    /** @param Collection<int, ShaAccountRow> $rows @param Collection<int, ExchangeDataset>|null $inputs @return NhaCrossTable */
+    private function crossTable(Collection $rows, ShaAccount $account, string $dimension, ?Collection $inputs = null): array
     {
         $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate($dimension) !== null && $row->value !== null);
         $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate($dimension) === null);
@@ -84,6 +87,7 @@ class NhaAccountResultService
         $groups = [];
         $columns = [];
         $columnTotals = [];
+        $details = [];
         foreach ($joint as $row) {
             $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
             $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
@@ -94,6 +98,22 @@ class NhaAccountResultService
             $groups[$schemeKey]['cells'][$columnKey] = ($groups[$schemeKey]['cells'][$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
             $groups[$schemeKey]['total'] = $groups[$schemeKey]['total']->plus((string) $row->value);
             $columnTotals[$columnKey] = ($columnTotals[$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
+            if ($inputs !== null) {
+                $lineage = $row->getAttribute('lineage');
+                $lineage = is_array($lineage) ? $lineage : [];
+                $inputId = $lineage['exchange_version_id'] ?? null;
+                $inputRow = $lineage['row'] ?? null;
+                $dataset = $inputs->get($inputId);
+                $source = $dataset instanceof ExchangeDataset && is_numeric($inputRow) && (int) $inputRow > 0
+                    ? ($dataset->records[(int) $inputRow - 1]['data'] ?? null) : null;
+                $details[] = [
+                    'code' => $scheme->code->code.' / '.$columnDimension->code->code,
+                    'version' => $scheme->classification->version.' / '.$columnDimension->classification->version,
+                    'location' => $dataset instanceof ExchangeDataset && $inputRow !== null ? "input #{$inputId} row {$inputRow}" : "account row #{$row->id}",
+                    'amount' => (string) $row->value,
+                    'source' => is_array($source) ? (json_encode($source, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'Source detail unavailable') : 'Source detail unavailable',
+                ];
+            }
         }
         ksort($groups);
         ksort($columns);
@@ -124,6 +144,7 @@ class NhaAccountResultService
             'total' => $joint->isEmpty() ? null : $formatCross($joint->reduce(fn (BigDecimal $sum, ShaAccountRow $row): BigDecimal => $sum->plus((string) $row->value), BigDecimal::zero())),
             'unclassified' => $missing->isEmpty() || $missing->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($missing),
             'findings' => $findings,
+            'details' => $details,
         ];
     }
 

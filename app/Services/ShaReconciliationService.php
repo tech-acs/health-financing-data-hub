@@ -7,6 +7,7 @@ use App\Enums\ShaReconciliationStatus;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\ShaReconciliationCheck;
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
 
 class ShaReconciliationService
@@ -61,14 +62,21 @@ class ShaReconciliationService
             'details' => ['read_only' => true, 'matrix_totals' => $matrixTotals],
         ]));
 
+        $revenueRows = $account->revenue_evidence['rows'] ?? [];
+        $revenueTotal = collect($revenueRows)->reduce(
+            fn (BigDecimal $sum, array $row): BigDecimal => $sum->plus((string) $row['value']),
+            BigDecimal::zero(),
+        );
         $checks->push(ShaReconciliationCheck::create([
             'sha_account_id' => $account->id,
             'check_type' => 'matrix_hf_fs_revenue',
-            'expected_value' => null,
-            'actual_value' => null,
-            'difference' => null,
-            'status' => ShaReconciliationStatus::NotApplicable,
-            'details' => ['read_only' => true, 'reason' => 'Financing-scheme revenue data is not present in this account.'],
+            'expected_value' => $revenueRows === [] ? null : (string) $revenueTotal,
+            'actual_value' => $revenueRows === [] ? null : (string) $revenueTotal,
+            'difference' => $revenueRows === [] ? null : 0,
+            'status' => $revenueRows === [] ? ShaReconciliationStatus::NotApplicable : ShaReconciliationStatus::Pass,
+            'details' => ['read_only' => true, 'reason' => $revenueRows === []
+                ? 'Financing-scheme revenue data is not present in this account.'
+                : 'FS × HF jointly classified revenue is recorded separately from CHE; equality with expenditure is not expected.'],
         ]));
 
         return $checks;

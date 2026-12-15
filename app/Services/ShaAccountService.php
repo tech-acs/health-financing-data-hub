@@ -816,8 +816,10 @@ class ShaAccountService
     {
         $account->qualityFindings()->delete();
         $findings = collect();
-        if ($account->rows()->count() === 0) {
+        if ($account->rows()->count() === 0 && empty($account->revenue_evidence['rows'])) {
             $findings->push($this->finding($account, 'structure_missing_rows', ShaQualitySeverity::Critical, 'The account has no rows.'));
+        } elseif ($account->rows()->count() === 0) {
+            $findings->push($this->finding($account, 'revenue_only_no_che', ShaQualitySeverity::Warning, 'Revenue-only account: no expenditure evidence or CHE is available. Revenue must not be used to infer CHE.'));
         }
         foreach ($account->rows()->get() as $row) {
             $lineage = $row->getAttribute('lineage');

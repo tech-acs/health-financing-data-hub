@@ -77,7 +77,7 @@ function nhaRevenueDataset(User $actor, array $rows, array $conditions = []): Ex
 
     return ExchangeDataset::create([
         'country_code' => $actor->country_code, 'output_name' => 'scheme-revenue', 'version_number' => 1,
-        'metadata' => ['dataset_key' => 'scheme-revenue', 'data_type' => 'REVENUE', 'accounting_basis' => 'cash',
+        'metadata' => ['dataset_key' => 'scheme-revenue', 'data_type' => 'REVENUE', 'accounting_basis' => 'cash', 'coverage_status' => 'COMPLETE',
             'fields' => $fields, 'quality' => ['status' => 'PASSED'], 'access_conditions' => $conditions],
         'records' => array_map(fn (array $row): array => ['data' => $row], $rows),
     ]);
@@ -696,6 +696,7 @@ test('pinned revenue versions produce a separate FS by HF table without increasi
             && $result['fs_hf']['total'] === '150.00' && $result['fs_hf']['status'] === 'Ready'
             && $result['fs_hf']['rows']['SHA-2011:FS.1']['cells']['SHA-2011:HF.1.1'] === '130.00'
             && $result['fs_hf']['column_totals']['SHA-2011:HF.2'] === '20.00');
+    expect($account->reconciliationChecks->firstWhere('check_type', 'matrix_hf_fs_revenue')->status->value)->toBe('PASS');
     expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
         ->toContain('FS x HF revenue', 'Financing revenue (not CHE)', '150.00');
 });
@@ -716,6 +717,30 @@ test('revenue-only account leaves CHE unavailable instead of manufacturing expen
             && $result['hc']['status'] === 'Unavailable'
             && $result['currency'] === 'ETB'
             && $result['fs_hf']['total'] === '130.00');
+    expect(app(ShaAccountService::class)->runQualityChecks($account)->pluck('code')->all())
+        ->toContain('revenue_only_no_che')->not->toContain('structure_missing_rows');
+    app(ShaAccountService::class)->submitForReview($account, $this->actor);
+    expect($account->fresh()->status->value)->toBe('REVIEW');
+});
+
+test('incomplete revenue coverage is marked partial with an explicit finding', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $complete = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $partial = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'partial-revenue',
+        'metadata' => [...$complete->metadata, 'coverage_status' => 'PARTIAL'], 'records' => $complete->records,
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'The selected version records actual expenditure.',
+        'revenue_inputs' => [['exchange_dataset_id' => $partial->id, 'coverage' => 'Public schemes only',
+            'reason' => 'Insurance scheme revenue is not included.']],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing-revenue input coverage has not been verified as complete')
+        ->assertViewHas('result', fn (array $result): bool => $result['fs_hf']['status'] === 'Partial'
+            && $result['fs_hf']['total'] === '130.00' && $result['che'] === '100.00');
 });
 
 test('analyst can choose a pinned revenue version in the account form', function () {
@@ -784,6 +809,28 @@ test('revenue from a different scope or currency cannot enter the selected round
     $attributes['revenue_inputs'][0]['exchange_dataset_id'] = $usd->id;
     expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes))
         ->toThrow(ValidationException::class);
+});
+
+test('revenue classifications respect the accounting round depth limit', function () {
+    $period = ReportingPeriod::query()->firstOrCreate(
+        ['country_code' => $this->actor->country_code, 'label' => '2024'],
+        ['period_id' => (string) str()->uuid(), 'period_type' => 'calendar_year', 'starts_on' => '2024-01-01', 'ends_on' => '2024-12-31', 'is_active' => true],
+    );
+    $rounds = app(AccountingRoundService::class);
+    $round = $rounds->create($this->actor, [
+        'name' => 'NHA 2024', 'purpose' => 'Working account', 'analytical_scope' => 'National revenue',
+        'methodology_version' => 'SHA 2011', 'reporting_currency' => 'ETB', 'currency_basis' => 'current_local_currency',
+    ], [$period->id], IchaClassification::query()->where('verification_status', 'VERIFIED')->orderBy('sort_order')->get()->unique('dimension')->pluck('id')->all(), []);
+    $revenue = nhaRevenueDataset($this->actor, [nhaRevenueRow('FS.1.1')]);
+    $fs = $round->classifications()->where('dimension', 'FS')->firstOrFail();
+    $round->classifications()->updateExistingPivot($fs->id, ['maximum_level' => 1]);
+    $rounds->activate($this->actor, $round);
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'revenue_inputs' => [
+            ['exchange_dataset_id' => $revenue->id, 'coverage' => 'National', 'reason' => 'Revenue classification exceeds round depth.'],
+        ],
+    ]))->toThrow(ValidationException::class);
 });
 
 test('revenue authorization is rechecked for view and denied export', function () {

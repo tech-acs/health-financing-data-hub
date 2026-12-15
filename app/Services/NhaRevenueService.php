@@ -102,6 +102,11 @@ class NhaRevenueService
                     if (! is_string($code) || $classification === null || ! $classification->codes->contains(fn ($item): bool => $item->code === $code && $item->is_selectable)) {
                         throw ValidationException::withMessages(['revenue_inputs' => "Revenue input #{$dataset->id} row ".($index + 1)." has a missing or invalid {$dimension} classification for this round."]);
                     }
+                    $maximumLevel = $classification->pivot->getAttribute('maximum_level');
+                    $classificationCode = $classification->codes->firstWhere('code', $code);
+                    if (is_numeric($maximumLevel) && $classificationCode->level > (int) $maximumLevel) {
+                        throw ValidationException::withMessages(['revenue_inputs' => "Revenue input #{$dataset->id} row ".($index + 1)." exceeds the round's {$dimension} classification depth."]);
+                    }
                     $coordinates[$dimension][$code] = true;
                 }
                 $rows[] = ['FS' => $data['FS'], 'FS_version' => $data['FS_version'], 'HF' => $data['HF'],
@@ -114,6 +119,7 @@ class NhaRevenueService
             $inputs[] = ['exchange_version_id' => $dataset->id, 'version_number' => $dataset->version_number,
                 'dataset_key' => $dataset->metadata['dataset_key'] ?? null, 'role' => 'Financing revenue',
                 'coverage' => $selection['coverage'], 'selection_reason' => $selection['reason'],
+                'coverage_status' => $dataset->metadata['coverage_status'] ?? null,
                 'accounting_basis' => $basis, 'processing_provenance' => $dataset->metadata['provenance'] ?? null];
         }
         foreach ($coordinates as $dimension => $codes) {
@@ -132,7 +138,10 @@ class NhaRevenueService
         return ['inputs' => $inputs, 'rows' => $rows, 'findings' => []];
     }
 
-    /** @param array<string, mixed>|null $evidence @return array<string, mixed> */
+    /**
+     * @param  array<string, mixed>|null  $evidence
+     * @return array{status: string, reason: string, rows: array<string, array<string, mixed>>, columns: array<string, array<string, mixed>>, column_totals: array<string, string>, total: ?string, findings: array<int, string>, inputs: array<int, array<string, mixed>>}
+     */
     public function table(?array $evidence, ?AccountingRound $round, ?string $che): array
     {
         $unavailable = ['status' => 'Unavailable', 'reason' => 'No eligible financing-revenue evidence was selected for this account.', 'rows' => [], 'columns' => [], 'column_totals' => [], 'total' => null, 'findings' => [], 'inputs' => []];
@@ -165,11 +174,15 @@ class NhaRevenueService
         ksort($rows);
         ksort($columns);
         $findings = $evidence['findings'] ?? [];
+        if (collect($evidence['inputs'])->contains(fn (array $input): bool => ($input['coverage_status'] ?? null) !== 'COMPLETE')) {
+            $findings[] = 'Financing-revenue input coverage has not been verified as complete for its declared scope. Shown classified amounts are partial, not a complete scheme-revenue total.';
+        }
         if ($che !== null && ! $total->isEqualTo(BigDecimal::of($che))) {
             $findings[] = 'Revenue differs from recorded CHE by '.$format($total->minus(BigDecimal::of($che))).' '.$round->reporting_currency.'; timing, reserves and accounting adjustments may explain the difference. No expenditure is inferred from revenue.';
         }
 
-        return ['status' => 'Ready', 'reason' => 'Financing revenue is separate from current expenditure and is not a decomposition of CHE; national completeness is not implied.',
+        return ['status' => collect($evidence['inputs'])->every(fn (array $input): bool => ($input['coverage_status'] ?? null) === 'COMPLETE') ? 'Ready' : 'Partial',
+            'reason' => 'Financing revenue is separate from current expenditure and is not a decomposition of CHE; national completeness is not implied.',
             'rows' => $rows, 'columns' => $columns, 'column_totals' => array_map($format, $columnTotals),
             'total' => $format($total), 'findings' => $findings, 'inputs' => $evidence['inputs']];
     }

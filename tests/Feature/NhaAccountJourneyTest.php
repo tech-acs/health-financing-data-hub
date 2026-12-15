@@ -71,6 +71,66 @@ test('NHA destinations show an honest empty account state', function () {
         ->assertSuccessful()->assertSee('No accessible SHA accounts');
 });
 
+test('financing by function reports jointly classified evidence and reconciles', function () {
+    [$round, $dataset] = nhaJourney($this->actor, nhaRows());
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing scheme by function (HF × HC)')
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Ready'
+            && $result['hf_hc']['total'] === '100.00'
+            && $result['hf_hc']['rows']['SHA-2011:HF.1.1']['cells'] === ['SHA-2011:HC.1.1' => '100.00', 'SHA-2011:HC.2' => '0.00']
+            && $result['hf_hc']['column_totals'] === ['SHA-2011:HC.1.1' => '100.00', 'SHA-2011:HC.2' => '0.00']);
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
+        ->toContain('HF x HC', 'HF.1.1 / HC.1.1');
+});
+
+test('financing by function identifies incomplete complementary evidence without inventing cells', function () {
+    $rows = nhaRows();
+    $rows[1]['value'] = '20.00';
+    unset($rows[1]['HF'], $rows[1]['HF_version']);
+    [$round, $first] = nhaJourney($this->actor, [$rows[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'function-only', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => $rows[1]]],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Inpatient', 'coverage' => 'Inpatient', 'reason' => 'Inpatient expenditure evidence.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Other', 'coverage' => 'Other care', 'reason' => 'Other expenditure evidence.'],
+        ],
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee("input #{$second->id} row 1: missing HF")
+        ->assertViewHas('result', fn (array $result): bool => $result['che'] === '120.00'
+            && $result['hf_hc']['status'] === 'Partial'
+            && $result['hf_hc']['total'] === '100.00'
+            && $result['hf_hc']['unclassified'] === '20.00'
+            && count($result['hf_hc']['columns']) === 1);
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
+        ->toContain('HF x HC', 'Unclassified joint expenditure', '20.00');
+});
+
+test('financing by function is unavailable when no current row has both dimensions', function () {
+    $rows = nhaRows();
+    unset($rows[0]['HF'], $rows[0]['HF_version'], $rows[1]['HF'], $rows[1]['HF_version']);
+    [$round, $dataset] = nhaJourney($this->actor, array_slice($rows, 0, 2));
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Unavailable'
+            && $result['hf_hc']['rows'] === [] && $result['hf_hc']['total'] === null);
+});
+
 test('financing by provider uses jointly classified account evidence', function () {
     $rows = nhaRows();
     $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];

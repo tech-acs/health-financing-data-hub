@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
 /**
  * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
  * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>}
- * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable}
+ * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable}
  */
 class NhaAccountResultService
 {
@@ -33,22 +33,23 @@ class NhaAccountResultService
             'hc' => $this->table($current, 'HC'),
             'hf' => $this->table($current, 'HF'),
             'hp' => $this->table($current, 'HP'),
-            'hf_hp' => $this->crossTable($current, $account),
+            'hf_hp' => $this->crossTable($current, $account, 'HP'),
+            'hf_hc' => $this->crossTable($current, $account, 'HC'),
         ];
     }
 
     /** @param Collection<int, ShaAccountRow> $rows @return NhaCrossTable */
-    private function crossTable(Collection $rows, ShaAccount $account): array
+    private function crossTable(Collection $rows, ShaAccount $account, string $dimension): array
     {
-        $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate('HP') !== null && $row->value !== null);
-        $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate('HP') === null);
+        $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate($dimension) !== null && $row->value !== null);
+        $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate($dimension) === null);
         $findings = [];
         foreach ($missing as $row) {
             $lineage = $row->getAttribute('lineage');
             $lineage = is_array($lineage) ? $lineage : [];
             $location = isset($lineage['exchange_version_id'], $lineage['row'])
                 ? "input #{$lineage['exchange_version_id']} row {$lineage['row']}" : "account row #{$row->id}";
-            $dimensions = collect(['HF', 'HP'])->filter(fn (string $dimension): bool => $row->coordinate($dimension) === null)->implode(' and ');
+            $dimensions = collect(['HF', $dimension])->filter(fn (string $item): bool => $row->coordinate($item) === null)->implode(' and ');
             $findings[] = "{$location}: missing {$dimensions}; amount ".($row->value === null ? 'unavailable' : $this->format(BigDecimal::of((string) $row->value)));
         }
         foreach ($rows as $row) {
@@ -63,20 +64,27 @@ class NhaAccountResultService
             $findings[] = 'The account has partial coverage.';
         }
         foreach ($account->reconciliationChecks->sortByDesc('id')->unique('check_type') as $check) {
+            if (! $check instanceof ShaReconciliationCheck) {
+                continue;
+            }
             $status = $check->getAttribute('status');
-            if ($check instanceof ShaReconciliationCheck && ($status === ShaReconciliationStatus::Fail || $status === ShaReconciliationStatus::InsufficientData)) {
+            if ($dimension === 'HC' && $status === ShaReconciliationStatus::InsufficientData
+                && in_array($check->check_type, ['matrix_margin_consistency', 'matrix_HP_HF', 'matrix_HC_HP'], true)) {
+                continue;
+            }
+            if ($status === ShaReconciliationStatus::Fail || $status === ShaReconciliationStatus::InsufficientData) {
                 $findings[] = "Account reconciliation {$check->check_type}: {$status->value}.";
             }
         }
         $hf = $this->table($rows, 'HF');
-        $hp = $this->table($rows, 'HP');
-        $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $hp['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
+        $other = $this->table($rows, $dimension);
+        $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $other['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
         $groups = [];
         $columns = [];
         $columnTotals = [];
         foreach ($joint as $row) {
             $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
-            $provider = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HP');
+            $provider = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
             $schemeKey = $scheme->classification->version.':'.$scheme->code->code;
             $providerKey = $provider->classification->version.':'.$provider->code->code;
             $groups[$schemeKey] ??= ['code' => $scheme->code->code, 'label' => $scheme->code->title, 'version' => $scheme->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
@@ -107,7 +115,7 @@ class NhaAccountResultService
             'status' => $status,
             'reason' => $status === 'Ready'
                 ? 'All recorded current expenditure is jointly classified; national completeness is not implied.'
-                : 'Only rows with both HF and HP and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. '.$hp['reason'].' '.$hf['reason'],
+                : "Only rows with both HF and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$hf['reason'],
             'rows' => $groups,
             'columns' => $columns,
             'column_totals' => array_map($formatCross, $columnTotals),

@@ -21,18 +21,20 @@
             @endforeach
         </tbody></table>
     @endforeach
-    @php $cross = $result['hf_hp']; @endphp
-    <h2>Financing scheme by provider (HF × HP) — {{ $cross['status'] }}</h2>
+    @foreach (['hf_hc' => ['function', 'HC'], 'hf_hp' => ['provider', 'HP']] as $crossKey => [$crossLabel, $crossDimension])
+    @php $cross = $result[$crossKey]; @endphp
+    <h2>Financing scheme by {{ $crossLabel }} (HF × {{ $crossDimension }}) — {{ $cross['status'] }}</h2>
     <p>{{ $cross['reason'] }}</p>
     @foreach ($cross['findings'] as $finding)<p>{{ $finding }}</p>@endforeach
     @if ($cross['unclassified'] !== null)<p>Unclassified joint expenditure: {{ $cross['unclassified'] }} {{ $result['currency'] }}</p>@endif
     @if ($cross['total'] !== null)
-        <p>Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Unavailable cells are not zero.</p>
+        <p>Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Row and column totals cover jointly classified evidence only. Unavailable cells are not zero.</p>
         <table><thead><tr><th>Financing scheme</th>@foreach ($cross['columns'] as $column)<th>{{ $column['code'] }} {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th>Total</th></tr></thead><tbody>
             @foreach ($cross['rows'] as $row)<tr><th>{{ $row['code'] }} {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($cross['columns'] as $key => $column)<td>{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td>{{ $row['total'] }}</td></tr>@endforeach
             <tr><th>Total</th>@foreach ($cross['columns'] as $key => $column)<td>{{ $cross['column_totals'][$key] }}</td>@endforeach<td>{{ $cross['total'] }}</td></tr>
         </tbody></table>
     @endif
+    @endforeach
     @foreach ($result['account']->qualityFindings as $finding)<p>Finding: {{ $finding->message }}</p>@endforeach
 </body>
 </html>

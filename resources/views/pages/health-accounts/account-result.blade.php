@@ -95,17 +95,18 @@
                         @endif
                     </section>
                 @endforeach
-                @php $cross = $result['hf_hp']; @endphp
-                <section aria-labelledby="hf-hp-heading" class="space-y-3">
-                    <h2 id="hf-hp-heading" class="text-lg font-semibold text-foreground">Financing scheme by provider (HF × HP)</h2>
+                @foreach (['hf_hc' => ['function', 'HC'], 'hf_hp' => ['provider', 'HP']] as $crossKey => [$crossLabel, $crossDimension])
+                @php $cross = $result[$crossKey]; @endphp
+                <section aria-labelledby="{{ $crossKey }}-heading" class="space-y-3">
+                    <h2 id="{{ $crossKey }}-heading" class="text-lg font-semibold text-foreground">Financing scheme by {{ $crossLabel }} (HF × {{ $crossDimension }})</h2>
                     <p class="text-sm text-muted">{{ $cross['status'] }} · {{ $cross['reason'] }}</p>
                     @if ($cross['unclassified'] !== null)<p class="text-sm font-medium text-warning">Unclassified joint expenditure: {{ $cross['unclassified'] }} {{ $result['currency'] }}.</p>@endif
                     @if ($cross['findings'] !== [])<ul class="list-disc pl-5 text-sm text-warning">@foreach ($cross['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul>@endif
                     @if ($cross['total'] !== null)
-                        <p class="text-sm text-muted">Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Unavailable cells indicate no jointly classified evidence, not zero.</p>
+                        <p class="text-sm text-muted">Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Row and column totals cover jointly classified evidence only. Unavailable cells indicate no jointly classified evidence, not zero. Scroll horizontally to view all columns.</p>
                         <x-data.table>
                             <table class="min-w-full divide-y divide-border text-left text-sm">
-                                <caption class="sr-only">HF by HP current expenditure for account {{ $account->version }}</caption>
+                                <caption class="sr-only">HF by {{ $crossDimension }} current expenditure for account {{ $account->version }}</caption>
                                 <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3">Financing scheme</th>@foreach ($cross['columns'] as $column)<th scope="col" class="px-5 py-3">{{ $column['code'] }} · {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th scope="col" class="px-5 py-3">Total</th></tr></thead>
                                 <tbody class="divide-y divide-border">
                                     @foreach ($cross['rows'] as $row)
@@ -117,6 +118,7 @@
                         </x-data.table>
                     @endif
                 </section>
+                @endforeach
             @endif
         @endif
     </div>

@@ -130,6 +130,23 @@ test('function by provider never combines independently classified evidence', fu
             && $result['hc_hp']['unclassified'] === '120.00');
 });
 
+test('function by provider does not treat an unavailable joint amount as zero', function () {
+    $account = ShaAccount::factory()->create(['created_by_user_id' => $this->actor->id]);
+    foreach (['100.00', null] as $value) {
+        ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.1.1', 'HP' => 'HP.1'])->create([
+            'sha_account_id' => $account->id, 'value' => $value,
+        ]);
+    }
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('jointly classified amount unavailable')
+        ->assertViewHas('result', fn (array $result): bool => $result['hc_hp']['status'] === 'Partial'
+            && $result['hc_hp']['rows']['SHA-2011:HC.1.1']['cells']['SHA-2011:HP.1'] === 'Unavailable'
+            && $result['hc_hp']['rows']['SHA-2011:HC.1.1']['total'] === 'Unavailable'
+            && $result['hc_hp']['column_totals']['SHA-2011:HP.1'] === 'Unavailable'
+            && $result['hc_hp']['total'] === 'Unavailable');
+});
+
 test('financing by function is not partial because provider coverage differs', function () {
     $rows = nhaRows();
     $rows[1]['value'] = '20.00';

@@ -92,27 +92,27 @@ class NhaAccountResultService
                 $findings[] = "Account reconciliation {$check->check_type}: {$status->value}.";
             }
         }
-        $hf = $this->table($rows, $rowDimension);
+        $rowTable = $this->table($rows, $rowDimension);
         $other = $this->table($rows, $dimension);
-        $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $other['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
+        $status = $joint->isEmpty() ? 'Unavailable' : ($rowTable['status'] === 'Ready' && $other['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
         $groups = [];
         $columns = [];
         $columnTotals = [];
         $details = [];
         foreach ($joint as $row) {
-            $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
+            $rowCoordinate = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
             $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
-            $schemeKey = $scheme->classification->version.':'.$scheme->code->code;
+            $rowKey = $rowCoordinate->classification->version.':'.$rowCoordinate->code->code;
             $columnKey = $columnDimension->classification->version.':'.$columnDimension->code->code;
-            $groups[$schemeKey] ??= ['code' => $scheme->code->code, 'label' => $scheme->code->title, 'version' => $scheme->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
+            $groups[$rowKey] ??= ['code' => $rowCoordinate->code->code, 'label' => $rowCoordinate->code->title, 'version' => $rowCoordinate->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
             $columns[$columnKey] ??= ['code' => $columnDimension->code->code, 'label' => $columnDimension->code->title, 'version' => $columnDimension->classification->version];
-            $groups[$schemeKey]['cells'][$columnKey] = ($groups[$schemeKey]['cells'][$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
-            $groups[$schemeKey]['total'] = $groups[$schemeKey]['total']->plus((string) $row->value);
+            $groups[$rowKey]['cells'][$columnKey] = ($groups[$rowKey]['cells'][$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
+            $groups[$rowKey]['total'] = $groups[$rowKey]['total']->plus((string) $row->value);
             $columnTotals[$columnKey] = ($columnTotals[$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
         }
         if ($inputs !== null && $sourceRows !== null) {
             foreach ($rows as $row) {
-                $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
+                $rowCoordinate = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
                 $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
                 $lineage = $row->getAttribute('lineage');
                 $lineage = is_array($lineage) ? $lineage : [];
@@ -126,8 +126,8 @@ class NhaAccountResultService
                     $source = $sourceRow->only(['source_code', 'source_label', 'payload_locator', 'raw_payload']);
                 }
                 $details[] = [
-                    'code' => ($scheme?->code->code ?? "Unclassified {$rowDimension}").' / '.($columnDimension?->code->code ?? "Unclassified {$dimension}"),
-                    'version' => ($scheme?->classification->version ?? 'Unavailable').' / '.($columnDimension?->classification->version ?? 'Unavailable'),
+                    'code' => ($rowCoordinate?->code->code ?? "Unclassified {$rowDimension}").' / '.($columnDimension?->code->code ?? "Unclassified {$dimension}"),
+                    'version' => ($rowCoordinate?->classification->version ?? 'Unavailable').' / '.($columnDimension?->classification->version ?? 'Unavailable'),
                     'location' => is_array($records) && $inputRow !== null ? "input #{$inputId} row {$inputRow}" : ($sourceRow instanceof SourceRow ? "source row {$sourceRow->source_row_id}" : "account row #{$row->id}"),
                     'amount' => $row->value === null ? 'Unavailable' : (string) $row->value,
                     'source' => is_array($source) ? (json_encode($source, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'Source detail unavailable') : 'Source detail unavailable',
@@ -161,15 +161,34 @@ class NhaAccountResultService
         }
         unset($detail);
 
+        $total = $joint->isEmpty() ? null : $formatCross($joint->reduce(fn (BigDecimal $sum, ShaAccountRow $row): BigDecimal => $sum->plus((string) $row->value), BigDecimal::zero()));
+        $formattedColumnTotals = array_map($formatCross, $columnTotals);
+        if ($rowDimension === 'HC' && $dimension === 'HP' && $total !== null) {
+            foreach ($rows->filter(fn (ShaAccountRow $row): bool => $row->value === null && $row->coordinate($rowDimension) !== null && $row->coordinate($dimension) !== null) as $row) {
+                $rowKey = $row->coordinateVersion($rowDimension).':'.$row->coordinate($rowDimension);
+                $columnKey = $row->coordinateVersion($dimension).':'.$row->coordinate($dimension);
+                if (isset($groups[$rowKey])) {
+                    $groups[$rowKey]['total'] = 'Unavailable';
+                    if (isset($columns[$columnKey])) {
+                        $groups[$rowKey]['cells'][$columnKey] = 'Unavailable';
+                    }
+                }
+                if (isset($formattedColumnTotals[$columnKey])) {
+                    $formattedColumnTotals[$columnKey] = 'Unavailable';
+                }
+                $total = 'Unavailable';
+            }
+        }
+
         return [
             'status' => $status,
             'reason' => $status === 'Ready'
                 ? 'All recorded current expenditure is jointly classified; national completeness is not implied.'
-                : "Only rows with both {$rowDimension} and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$hf['reason'],
+                : "Only rows with both {$rowDimension} and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$rowTable['reason'],
             'rows' => $groups,
             'columns' => $columns,
-            'column_totals' => array_map($formatCross, $columnTotals),
-            'total' => $joint->isEmpty() ? null : $formatCross($joint->reduce(fn (BigDecimal $sum, ShaAccountRow $row): BigDecimal => $sum->plus((string) $row->value), BigDecimal::zero())),
+            'column_totals' => $formattedColumnTotals,
+            'total' => $total,
             'unclassified' => $missing->isEmpty() || $missing->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($missing),
             'findings' => $findings,
             'details' => $details,

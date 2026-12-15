@@ -71,6 +71,78 @@ test('NHA destinations show an honest empty account state', function () {
         ->assertSuccessful()->assertSee('No accessible SHA accounts');
 });
 
+test('financing by provider uses jointly classified account evidence', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing scheme by provider (HF × HP)')
+        ->assertSee('Jointly classified total: 100.00')
+        ->assertViewHas('result', function (array $result): bool {
+            $cross = $result['hf_hp'];
+
+            return $cross['status'] === 'Ready'
+                && $cross['total'] === '100.00'
+                && $cross['rows']['SHA-2011:HF.1.1']['cells'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '0.00']
+                && $cross['rows']['SHA-2011:HF.1.1']['total'] === '100.00'
+                && $cross['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '0.00'];
+        });
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
+        ->toContain('HF x HP', 'HF.1.1 / HP.1', 'Jointly classified total');
+});
+
+test('cross-table does not combine separate marginal classifications from complementary inputs', function () {
+    $rows = nhaRows();
+    unset($rows[0]['HF'], $rows[0]['HF_version']);
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1]['value'] = '20.00';
+    [$round, $first] = nhaJourney($this->actor, [$rows[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'hf-only', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => $rows[1]]],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Inpatient', 'coverage' => 'Inpatient', 'reason' => 'Inpatient expenditure evidence.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Other', 'coverage' => 'Other care', 'reason' => 'Other expenditure evidence.'],
+        ],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Unclassified joint expenditure: 120.00')
+        ->assertSee("input #{$first->id} row 1: missing HF")
+        ->assertSee("input #{$second->id} row 1: missing HP")
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['status'] === 'Unavailable' && $result['hf_hp']['rows'] === [] && $result['hf_hp']['total'] === null);
+});
+
+test('cross-table reports partial joint coverage from multiple inputs', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1]['value'] = '20.00';
+    [$round, $first] = nhaJourney($this->actor, [$rows[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'missing-joint', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => $rows[1]]],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Inpatient', 'coverage' => 'Inpatient', 'reason' => 'Inpatient expenditure evidence.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Other', 'coverage' => 'Other care', 'reason' => 'Other expenditure evidence.'],
+        ],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Jointly classified total: 100.00')->assertSee('Unclassified joint expenditure: 20.00')
+        ->assertViewHas('result', fn (array $result): bool => $result['che'] === '120.00' && $result['hf_hp']['status'] === 'Partial');
+});
+
 test('one pinned input assembles a governed account shared by Tables and Dashboard and exports', function () {
     [$round, $dataset] = nhaJourney($this->actor, nhaRows());
     $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [

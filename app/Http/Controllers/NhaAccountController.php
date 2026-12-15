@@ -69,6 +69,27 @@ class NhaAccountController extends Controller
                     $this->writeCsv($stream, $result, [$dimension, '', 'Unclassified expenditure (not zero)', $result[$key]['unclassified'], $result['currency'], '']);
                 }
             }
+            $cross = $result['hf_hp'];
+            $this->writeCsv($stream, $result, ['HF x HP', '', $cross['status'].': '.$cross['reason'], '', $result['currency'] ?? '', '']);
+            foreach ($cross['findings'] as $finding) {
+                $this->writeCsv($stream, $result, ['HF x HP', '', $finding, '', $result['currency'] ?? '', '']);
+            }
+            foreach ($cross['rows'] as $row) {
+                foreach ($row['cells'] as $key => $amount) {
+                    $column = $cross['columns'][$key];
+                    $this->writeCsv($stream, $result, ['HF x HP', $row['code'].' / '.$column['code'], $row['label'].' / '.$column['label'], $amount, $result['currency'] ?? '', $row['version'].' / '.$column['version']]);
+                }
+                $this->writeCsv($stream, $result, ['HF x HP row total', $row['code'], $row['label'], $row['total'], $result['currency'] ?? '', $row['version']]);
+            }
+            foreach ($cross['columns'] as $key => $column) {
+                $this->writeCsv($stream, $result, ['HF x HP column total', $column['code'], $column['label'], $cross['column_totals'][$key], $result['currency'] ?? '', $column['version']]);
+            }
+            if ($cross['total'] !== null) {
+                $this->writeCsv($stream, $result, ['HF x HP total', '', 'Jointly classified total', $cross['total'], $result['currency'] ?? '', '']);
+            }
+            if ($cross['unclassified'] !== null) {
+                $this->writeCsv($stream, $result, ['HF x HP', '', 'Unclassified joint expenditure', $cross['unclassified'], $result['currency'] ?? '', '']);
+            }
             foreach (['che' => 'CHE', 'capital' => 'CAPITAL'] as $key => $section) {
                 if ($result[$key] !== null) {
                     $this->writeCsv($stream, $result, [$section, '', $section === 'CHE' ? 'Recorded current health expenditure' : 'Capital expenditure (excluded from CHE)', $result[$key], $result['currency'], '']);

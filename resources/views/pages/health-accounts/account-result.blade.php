@@ -95,6 +95,28 @@
                         @endif
                     </section>
                 @endforeach
+                @php $cross = $result['hf_hp']; @endphp
+                <section aria-labelledby="hf-hp-heading" class="space-y-3">
+                    <h2 id="hf-hp-heading" class="text-lg font-semibold text-foreground">Financing scheme by provider (HF × HP)</h2>
+                    <p class="text-sm text-muted">{{ $cross['status'] }} · {{ $cross['reason'] }}</p>
+                    @if ($cross['unclassified'] !== null)<p class="text-sm font-medium text-warning">Unclassified joint expenditure: {{ $cross['unclassified'] }} {{ $result['currency'] }}.</p>@endif
+                    @if ($cross['findings'] !== [])<ul class="list-disc pl-5 text-sm text-warning">@foreach ($cross['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul>@endif
+                    @if ($cross['total'] !== null)
+                        <p class="text-sm text-muted">Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Unavailable cells indicate no jointly classified evidence, not zero.</p>
+                        <x-data.table>
+                            <table class="min-w-full divide-y divide-border text-left text-sm">
+                                <caption class="sr-only">HF by HP current expenditure for account {{ $account->version }}</caption>
+                                <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3">Financing scheme</th>@foreach ($cross['columns'] as $column)<th scope="col" class="px-5 py-3">{{ $column['code'] }} · {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th scope="col" class="px-5 py-3">Total</th></tr></thead>
+                                <tbody class="divide-y divide-border">
+                                    @foreach ($cross['rows'] as $row)
+                                        <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $row['total'] }}</td></tr>
+                                    @endforeach
+                                    <tr><th scope="row" class="px-5 py-3">Total</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $cross['column_totals'][$key] }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $cross['total'] }}</td></tr>
+                                </tbody>
+                            </table>
+                        </x-data.table>
+                    @endif
+                </section>
             @endif
         @endif
     </div>

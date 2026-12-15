@@ -13,6 +13,7 @@ use App\Services\ShaAccountService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 function nhaJourney(User $actor, array $rows, bool $restricted = false): array
@@ -360,14 +361,15 @@ test('competing government and partner evidence requires an explicit decision be
     $service = app(ShaAccountService::class);
     $attributes = ['accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
         'version' => 'sha-account-v1', 'inputs' => $inputs];
-    $preview = $service->previewEvidence($this->actor, $inputs, '2024', 'national');
+    $preview = $service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB');
     expect($preview['conflicts'])->toHaveCount(1)
         ->and($preview['conflicts'][0])->toHaveCount(2)
-        ->and($preview['total'])->toBe('0.00');
+        ->and($preview['total'])->toBeNull();
     expect(fn () => $service->assembleFromExchange($this->actor, $attributes))->toThrow(ValidationException::class);
     $ids = array_column($preview['conflicts'][0], 'id');
     $decision = ['candidates' => $ids, 'weights' => [$ids[0] => '1', $ids[1] => '0'],
         'reason' => 'Government source is authoritative; partner evidence duplicates this expenditure.'];
+    expect($service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB', [$decision])['total'])->toBe('100.00');
     $account = $service->assembleFromExchange($this->actor, [...$attributes, 'evidence_decisions' => [$decision]]);
     expect($account->rows)->toHaveCount(1)
         ->and($account->rows->first()->value)->toBe('100.00000000')
@@ -387,6 +389,9 @@ test('competing government and partner evidence requires an explicit decision be
     $second = $service->assembleFromExchange($this->actor, [...$attributes, 'version' => 'sha-account-v2',
         'evidence_decisions' => [[...$decision, 'weights' => [$ids[0] => '0.25', $ids[1] => '0.75'],
             'reason' => 'Allocate the two competing estimates by validated population share.']]]);
+    expect($service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB',
+        [[...$decision, 'weights' => [$ids[0] => '0.25', $ids[1] => '0.75'],
+            'reason' => 'Allocate the two competing estimates by validated population share.']])['total'])->toBe('130.00');
     expect($second->rows->pluck('value')->all())->toBe(['25.00000000', '105.00000000'])
         ->and($account->fresh()->rows->pluck('value')->all())->toBe(['100.00000000'])
         ->and($second->source_lineage[0]['evidence_decisions'][0]['method'])->toBe('weighted_allocation');
@@ -408,6 +413,9 @@ test('invalid evidence allocations and incomplete candidates fail closed', funct
         'version' => 'sha-account-v1', 'inputs' => $inputs];
     $ids = [$first->id.':1', $second->id.':1'];
     foreach ([[$ids[0] => '1', $ids[1] => '1'], [$ids[0] => '0.5'], [$ids[0] => '-0.1', $ids[1] => '1.1']] as $weights) {
+        expect(fn () => app(ShaAccountService::class)->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB',
+            [['candidates' => $ids, 'weights' => $weights,
+                'reason' => 'Review of competing government and partner sources.']]))->toThrow(ValidationException::class);
         expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [...$attributes,
             'evidence_decisions' => [['candidates' => $ids, 'weights' => $weights,
                 'reason' => 'Review of competing government and partner sources.']]]))->toThrow(ValidationException::class);
@@ -431,7 +439,7 @@ test('withdrawn competing evidence cannot be previewed or used in a resolution',
     ];
     $grant->update(['status' => 'REVOKED']);
     $service = app(ShaAccountService::class);
-    expect(fn () => $service->previewEvidence($this->actor, $inputs, '2024', 'national'))->toThrow(HttpException::class);
+    expect(fn () => $service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB'))->toThrow(HttpException::class);
     expect(fn () => $service->assembleFromExchange($this->actor, [
         'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
         'version' => 'sha-account-v1', 'inputs' => $inputs,
@@ -439,4 +447,66 @@ test('withdrawn competing evidence cannot be previewed or used in a resolution',
             'weights' => [$first->id.':1' => '0', $second->id.':1' => '1'],
             'reason' => 'Partner evidence replaces withdrawn government evidence.']],
     ]))->toThrow(HttpException::class);
+});
+
+test('a parent aggregate can be replaced by distinct child scopes without discarding either child', function () {
+    [$round, $parent] = nhaJourney($this->actor, [[...nhaRows()[0], 'HC' => 'HC.1', 'value' => '300.00']]);
+    $children = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'disaggregated', 'version_number' => 2,
+        'metadata' => $parent->metadata, 'records' => [
+            ['data' => [...nhaRows()[0], 'value' => '100.00']],
+            ['data' => [...nhaRows()[0], 'HC' => 'HC.1.2', 'value' => '150.00']],
+        ],
+    ]);
+    $inputs = [
+        ['exchange_dataset_id' => $parent->id, 'role' => 'Aggregate', 'coverage' => 'All curative care',
+            'reason' => 'Aggregate estimate before disaggregation.'],
+        ['exchange_dataset_id' => $children->id, 'role' => 'Disaggregated', 'coverage' => 'Disjoint curative categories',
+            'reason' => 'Child expenditure scopes are separately measured.'],
+    ];
+    $service = app(ShaAccountService::class);
+    $conflict = $service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB')['conflicts'][0];
+    expect($conflict)->toHaveCount(3);
+    $ids = array_column($conflict, 'id');
+    $decision = ['candidates' => $ids, 'weights' => [$ids[0] => '0', $ids[1] => '1', $ids[2] => '1'],
+        'reason' => 'Replace the aggregate with distinct measured inpatient and day care.'];
+    expect($service->previewEvidence($this->actor, $inputs, '2024', 'national', 'ETB', [$decision])['total'])->toBe('250.00');
+    $account = $service->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => $inputs, 'evidence_decisions' => [$decision],
+    ]);
+    expect($account->rows->pluck('value')->all())->toBe(['100.00000000', '150.00000000'])
+        ->and($account->source_lineage[0]['evidence_decisions'][0]['method'])->toBe('disaggregated_selection');
+});
+
+test('analysts inspect competing evidence and refresh a validated total before assembly', function () {
+    [$round, $first] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'partner-estimate', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => [...nhaRows()[0], 'value' => '140.00']]],
+    ]);
+    $this->withSession([PersistAccountingRound::SESSION_KEY => $round->id]);
+    $component = Livewire::actingAs($this->actor)->test('pages::health-accounts.accounts.index')
+        ->set('view', 'create')
+        ->set('period', '2024')
+        ->set('geography', 'national')
+        ->set('exchangeDatasetId', (string) $first->id)
+        ->set('sourceSelectionReason', 'Government expenditure requires comparison.')
+        ->set('additionalInputs', [[
+            'exchange_dataset_id' => (string) $second->id, 'role' => 'Partner',
+            'coverage' => 'Partner inpatient', 'reason' => 'Partner expenditure needs review.',
+        ]])
+        ->call('inspectEvidence')
+        ->assertHasNoErrors()
+        ->assertSee('Overlap 1')
+        ->assertSee('140.00');
+    $decisions = $component->get('evidenceDecisions');
+    $ids = $decisions[0]['candidates'];
+    $component->set('evidenceDecisions.0.weights.'.$ids[0], '1')
+        ->set('evidenceDecisions.0.weights.'.$ids[1], '0')
+        ->set('evidenceDecisions.0.reason', 'Government actuals supersede the duplicate partner estimate.')
+        ->call('estimateEvidence')
+        ->assertHasNoErrors()
+        ->assertSee('Provisional account total:')
+        ->assertSee('100.00 ETB');
 });

@@ -49,7 +49,8 @@ new class extends Component
             'inputs.*.exchange_dataset_id' => ['required', 'integer'],
             'inputs.*.coverage' => ['required', 'string'],
         ])->validate();
-        $preview = $this->accountService->previewEvidence(auth()->user(), $inputs, $this->period, $this->geography, $this->evidenceDecisions);
+        $preview = $this->accountService->previewEvidence(auth()->user(), $inputs, $this->period, $this->geography,
+            $this->accountingRounds->firstWhere('id', $this->activeRoundId())->reporting_currency);
         $this->evidenceConflicts = $preview['conflicts'];
         $this->evidenceDecisions = array_map(function (array $conflict): array {
             $ids = array_column($conflict, 'id');
@@ -62,7 +63,8 @@ new class extends Component
     public function estimateEvidence(): void
     {
         $this->evidenceTotal = $this->accountService->previewEvidence(auth()->user(), $this->selectedEvidenceInputs(),
-            $this->period, $this->geography, $this->evidenceDecisions)['total'];
+            $this->period, $this->geography, $this->accountingRounds->firstWhere('id', $this->activeRoundId())->reporting_currency,
+            $this->evidenceDecisions)['total'];
     }
 
     private function selectedEvidenceInputs(): array
@@ -520,18 +522,19 @@ new class extends Component
                                  <section class="mt-4 space-y-4 border-t border-border pt-4" aria-label="Competing evidence">
                                      <x-ui.button type="button" variant="secondary" wire:click="inspectEvidence" wire:loading.attr="disabled" wire:target="inspectEvidence">Inspect overlapping evidence</x-ui.button>
                                      @if ($evidenceTotal !== null)
-                                         <p class="text-sm text-muted">Provisional account total: <strong class="text-foreground">{{ $evidenceTotal }} {{ $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->reporting_currency }}</strong>. Unresolved candidates are excluded from this preview; capital is included separately from CHE in the final result.</p>
-                                         @if ($evidenceConflicts === [])
-                                             <x-ui.alert variant="info" title="No overlaps detected">The selected evidence has no competing rows in this scope.</x-ui.alert>
-                                         @endif
+                                         <p class="text-sm text-muted">Provisional account total: <strong class="text-foreground">{{ $evidenceTotal }} {{ $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->reporting_currency }}</strong>. Capital is included separately from CHE in the final result.</p>
                                      @endif
+                                     @if ($evidenceConflicts === [] && $evidenceTotal !== null)
+                                         <x-ui.alert variant="info" title="No overlaps detected">The selected evidence has no competing rows in this scope.</x-ui.alert>
+                                     @endif
+                                     @error('evidence_decisions') <x-ui.alert variant="danger" title="Evidence decision required">{{ $message }}</x-ui.alert> @enderror
                                      @foreach ($evidenceConflicts as $conflictIndex => $conflict)
                                          <fieldset wire:key="evidence-conflict-{{ $conflictIndex }}" class="space-y-3 border border-border bg-surface-muted p-4">
                                              <legend class="font-semibold text-foreground">Overlap {{ $conflictIndex + 1 }} — decision required</legend>
-                                             <p class="text-xs text-muted">Enter 1 for the source of record and 0 for each alternative, or justify proportional weights totalling 1. Both alternatives remain in the account lineage.</p>
+                                             <p class="text-xs text-muted">Enter 1 for the source of record and 0 for each alternative, or justify proportional weights totalling 1. Distinct, non-overlapping child scopes may each receive 1 when replacing an aggregate. All alternatives remain in account lineage.</p>
                                              @foreach ($conflict as $candidate)
                                                  <div wire:key="evidence-{{ $candidate['id'] }}" class="grid gap-3 border-t border-border pt-3 sm:grid-cols-[1fr_8rem]">
-                                                     <p class="text-sm text-foreground">Exchange #{{ $candidate['exchange_version_id'] }} · row {{ $candidate['row'] }} · {{ $candidate['period'] }} / {{ $candidate['geography'] }} · {{ $candidate['expenditure_type'] }} · {{ $candidate['HC'] }} · {{ $candidate['amount'] }}</p>
+                                                     <p class="text-sm text-foreground">Exchange #{{ $candidate['exchange_version_id'] }} · row {{ $candidate['row'] }} · {{ $candidate['period'] }} / {{ $candidate['geography'] }} · {{ $candidate['coverage'] }} · {{ $candidate['expenditure_type'] }} · {{ $candidate['HC'] }} · {{ $candidate['amount'] }}</p>
                                                      <x-ui.input :id="'evidence-weight-'.$conflictIndex.'-'.$candidate['id']" :label="'Weight for version '.$candidate['exchange_version_id'].' row '.$candidate['row']" type="number" min="0" max="1" step="any" wire:model="evidenceDecisions.{{ $conflictIndex }}.weights.{{ $candidate['id'] }}" required />
                                                  </div>
                                              @endforeach

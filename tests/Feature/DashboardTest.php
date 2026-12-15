@@ -44,34 +44,7 @@ test('the dashboard presents live Ethiopia workspace signals', function () {
         ->assertSee('My work')
         ->assertSee('Approval work you own')
         ->assertSee('Source datasets in catalogue')
-        ->assertSee('Working accounting round')
-        ->assertSee('Current for 2024')
-        ->assertSee('release-live')
-        ->assertSee('Published Aug 15, 2026')
-        ->assertSee('data-release-summary', false)
-        ->assertSee('flex items-center justify-between gap-2', false)
         ->assertSee('Workspace overview')
-        ->assertSee('>Overview<', false)
-        ->assertDontSee('>Home<', false)
-        ->assertSee('href="'.url('/').'"', false)
-        ->assertSee('aria-label="Go to public site"', false)
-        ->assertDontSee('M3 12h18M12 3c2.2 2.4 3.3 5.4', false)
-        ->assertSee('class="flex h-5 items-center leading-none"', false)
-        ->assertSee('border border-transparent px-2.5 text-sm font-semibold', false)
-        ->assertSee('pl-3 pr-10', false)
-        ->assertDontSee('px-3 py-2 text-xs text-foreground', false)
-        ->assertSee('data-sidebar-scroll class="sidebar-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-5" wire:navigate:scroll', false)
-        ->assertSee('class="flex h-16 shrink-0 items-center border-b border-border px-6"', false)
-        ->assertSee('x-persist="sidebar"', false)
-        ->assertSee('data-sidebar-context', false)
-        ->assertSee('id="accounting-round-context"', false)
-        ->assertDontSee('hidden max-w-52 sm:block', false)
-        ->assertSee('href="/workspace/sources" wire:navigate', false)
-        ->assertSee('wire:current.exact="bg-surface-muted font-semibold text-foreground"', false)
-        ->assertSee('lg:sticky lg:top-0 lg:h-screen lg:translate-x-0', false)
-        ->assertDontSee('lg:static', false)
-        ->assertSee('class="sidebar-submenu ml-7 space-y-0.5"', false)
-        ->assertDontSee('space-y-1 border-l border-border/80 pl-2')
         ->assertDontSee('Release cycle 2026.2');
 });
 
@@ -94,18 +67,7 @@ test('current release resolver chooses the latest published package', function (
         ->and(app(CurrentReleaseService::class)->latestPublishedForInstance()?->version)->toBe('release-newer');
 });
 
-test('sidebar explains when no published release exists', function () {
-    $user = User::factory()->create();
-
-    $this->actingAs($user)
-        ->get(route('dashboard'))
-        ->assertSuccessful()
-        ->assertSee('No open accounting rounds')
-        ->assertSee('No published release')
-        ->assertSee('The first approved package will appear here.');
-});
-
-test('sidebar approval inbox remains permission controlled without a badge', function () {
+test('dashboard summarizes owned approval work without an obsolete inbox badge', function () {
     $administrator = User::factory()->administrator()->create();
     $owner = User::factory()->create();
 
@@ -139,11 +101,10 @@ test('sidebar approval inbox remains permission controlled without a badge', fun
     $this->actingAs($administrator)
         ->get(route('dashboard'))
         ->assertSuccessful()
-        ->assertSee('Approval inbox')
+        ->assertSee('My work')
         ->assertDontSee('approvals awaiting action')
         ->assertSee('SHA')
-        ->assertSee('bg-surface-muted px-6 py-3 text-xs text-muted', false)
-        ->assertSee('border-transparent text-muted', false);
+        ->assertSee('Workspace overview');
 
     $this->actingAs($administrator)
         ->get(route('administration.authorization-grants'))

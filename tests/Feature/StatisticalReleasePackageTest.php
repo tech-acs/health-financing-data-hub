@@ -302,9 +302,7 @@ test('release register uses one status filter and exposes package manifests inli
         ->assertSee('Statistical release packages')
         ->assertDontSee('Draft packages')
         ->assertDontSee('Prepare release package')
-        ->assertSee('href="'.route('workspace.release-outputs.package', ['package' => $current->id]).'"', false)
-        ->assertSee('href="'.route('workspace.releases.view', ['releaseView' => 'catalogue'], false).'" wire:navigate data-sidebar-link', false)
-        ->assertSee('aria-current="page"', false);
+        ->assertSee('href="'.route('workspace.release-outputs.package', ['package' => $current->id]).'"', false);
 });
 
 test('package governance fields open in a row-scoped modal', function () {

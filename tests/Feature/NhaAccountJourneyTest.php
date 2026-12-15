@@ -701,6 +701,22 @@ test('pinned revenue versions produce a separate FS by HF table without increasi
         ->toContain('FS x HF revenue', 'Financing revenue (not CHE)', '150.00');
 });
 
+test('revenue records sharing an FS by HF cell are rejected before assembly', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $revenue = nhaRevenueDataset($this->actor, [
+        nhaRevenueRow('FS.1', 'HF.1.1', '30.00'),
+        nhaRevenueRow('FS.1', 'HF.1.1', '20.00'),
+    ]);
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'Expenditure version covers the recorded services.',
+        'revenue_inputs' => [
+            ['exchange_dataset_id' => $revenue->id, 'coverage' => 'Scheme revenue', 'reason' => 'Two distinct revenue records fund the same scheme.'],
+        ],
+    ]))->toThrow(ValidationException::class, 'Overlapping FS × HF revenue cells');
+});
+
 test('revenue-only account leaves CHE unavailable instead of manufacturing expenditure', function () {
     [$round] = nhaJourney($this->actor, nhaRows());
     $revenue = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);

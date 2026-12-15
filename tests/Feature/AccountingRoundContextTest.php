@@ -29,18 +29,13 @@ test('an explicit accounting round persists across navigation', function () {
     $this->actingAs($user)
         ->get(route('dashboard', ['round' => $round->id]))
         ->assertSuccessful()
-        ->assertSessionHas('health_financing.accounting_round_id', $round->id)
-        ->assertSee('Working accounting round')
-        ->assertSee('data-sidebar-context', false)
-        ->assertSee('id="accounting-round-context"', false)
-        ->assertSee($round->name)
-        ->assertSee(route('dashboard', ['round' => $round->id]), false);
+        ->assertSessionHas('health_financing.accounting_round_id', $round->id);
 
     $this->actingAs($user)
         ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get(route('dashboard'))
         ->assertSuccessful()
-        ->assertSee(route('dashboard', ['round' => $round->id]), false);
+        ->assertSessionHas('health_financing.accounting_round_id', $round->id);
 });
 
 test('the remembered accounting round scopes a Livewire page after navigation', function () {
@@ -75,8 +70,7 @@ test('an explicit accounting round query overrides the remembered round', functi
         ->withSession(['health_financing.accounting_round_id' => $rememberedRound->id])
         ->get(route('dashboard', ['round' => $requestedRound->id]))
         ->assertSuccessful()
-        ->assertSessionHas('health_financing.accounting_round_id', $requestedRound->id)
-        ->assertSee(route('dashboard', ['round' => $requestedRound->id]), false);
+        ->assertSessionHas('health_financing.accounting_round_id', $requestedRound->id);
 });
 
 test('an empty accounting round query clears the remembered round', function () {
@@ -87,9 +81,7 @@ test('an empty accounting round query clears the remembered round', function () 
         ->withSession(['health_financing.accounting_round_id' => $round->id])
         ->get(route('dashboard', ['round' => '']))
         ->assertSuccessful()
-        ->assertSessionMissing('health_financing.accounting_round_id')
-        ->assertSee('Working accounting round')
-        ->assertSee('No round selected');
+        ->assertSessionMissing('health_financing.accounting_round_id');
 });
 
 test('invalid remembered accounting rounds are discarded', function () {

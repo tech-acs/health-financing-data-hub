@@ -4,7 +4,6 @@ use App\Enums\PresentationModule;
 use App\Http\Controllers\InstallationController;
 use App\Http\Controllers\NhaAccountController;
 use App\Http\Controllers\NhaInputInventoryController;
-use App\Http\Controllers\NhaWorkingReportController;
 use App\Http\Middleware\EnsureCountryScope;
 use App\Http\Middleware\EnsureInstanceConfigured;
 use App\Http\Middleware\PersistAccountingRound;
@@ -90,14 +89,8 @@ Route::middleware([
         ->can('viewAny', ShaAccount::class)->name('applications.nha.account.csv');
     Route::get('/applications/nha/accounts/{account}/pdf', [NhaAccountController::class, 'pdf'])
         ->can('viewAny', ShaAccount::class)->name('applications.nha.account.pdf');
-    Route::get('/applications/nha/report', NhaWorkingReportController::class)
-        ->can('view:exchange-datasets')->name('applications.nha.report');
     Route::get('/applications/nha/inventory', NhaInputInventoryController::class)
         ->can('view:exchange-datasets')->name('applications.nha.inventory');
-    Route::get('/applications/nha/report/{dataset}/csv', [NhaWorkingReportController::class, 'csv'])
-        ->can('export:exchange-datasets')->name('applications.nha.report.csv');
-    Route::get('/applications/nha/report/{dataset}/pdf', [NhaWorkingReportController::class, 'pdf'])
-        ->can('export:exchange-datasets')->name('applications.nha.report.pdf');
 
     Route::livewire('/data-lake/datasets', 'pages::warehouse.datasets.index')
         ->can('viewAny', SourceSubmission::class)->name('warehouse.datasets.index');

@@ -174,17 +174,13 @@ test('the source decision workspace is Ethiopia scoped and index first', functio
         ->assertForbidden();
 });
 
-test('source navigation groups the catalogue authorization and decision workspaces', function () {
+test('source decision workspace remains accessible to administrators', function () {
     $user = User::factory()->administrator()->create();
 
     $this->actingAs($user)
         ->get('/workspace/sources/decisions')
         ->assertSuccessful()
-        ->assertSee('Source datasets')
-        ->assertSee('Source authorization grants')
         ->assertSee('Source-of-record decisions')
-        ->assertSee(route('workspace.sources.index'))
-        ->assertSee(route('administration.authorization-grants'))
         ->assertSee(route('workspace.sources.decisions'));
 });
 

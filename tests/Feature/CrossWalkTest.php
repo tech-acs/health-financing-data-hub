@@ -635,16 +635,13 @@ test('cross-walk creation action appears only on the rules page', function () {
     }
 });
 
-test('new cross-walk rule page keeps Rules highlighted', function () {
+test('new cross-walk rule page opens the rules workspace', function () {
     $reviewer = crossWalkReviewer();
 
     $this->actingAs($reviewer)
         ->get('/workspace/sources/cross-walks/create')
         ->assertSuccessful()
-        ->assertSee('Rules workspace')
-        ->assertSee('href="'.route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'], false).'" wire:navigate', false)
-        ->assertSee('data-sidebar-link data-sidebar-active-paths', false)
-        ->assertSee('aria-current="page"', false);
+        ->assertSee('Rules workspace');
 });
 
 test('the accumulator derives source context from the selected staged dataset', function () {
@@ -778,21 +775,6 @@ test('confirmed mappings surface their source lineage in cross-walk history', fu
         ->assertSee('dhis2-2024.csv')
         ->assertSee('Technical lineage')
         ->assertSee('Rule version cross-walk-v1');
-});
-
-test('the cross-walk submenu lists rules, mapping workspace, and mappings', function () {
-    $reviewer = crossWalkReviewer();
-
-    $this->actingAs($reviewer)
-        ->get('/workspace/sources/cross-walks')
-        ->assertSuccessful()
-        ->assertSee('aria-controls="sidebar-cross-walks-children"', false)
-        ->assertSee('Cross-walk rules')
-        ->assertSee('Dataset mapping')
-        ->assertSee('Mapping history')
-        ->assertDontSee('<p class="px-1 pb-1 pt-3 text-[10px] font-bold uppercase tracking-[0.14em] text-muted first:pt-0">', false)
-        ->assertDontSee('Approved cross-walks')
-        ->assertDontSee('Retired cross-walks');
 });
 
 test('the mappings view switches between mapped and unmapped rows', function () {

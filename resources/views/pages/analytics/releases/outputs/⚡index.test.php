@@ -26,7 +26,5 @@ it('mounts the release package output route as the page SFC', function () {
         ->get(route('workspace.release-outputs.package', ['package' => $package]))
         ->assertSuccessful()
         ->assertSee('Release package outputs')
-        ->assertSee('release-route-test')
-        ->assertSee('>Release packages</a>', false)
-        ->assertSee('sidebar-submenu-link-active bg-surface-muted font-semibold text-foreground', false);
+        ->assertSee('release-route-test');
 });

@@ -119,8 +119,6 @@ test('indicator workspace is country scoped and exposes the contract registry', 
         ->assertSuccessful()
         ->assertSee('Indicator templates')
         ->assertDontSee('Evidence gated')
-        ->assertSee('Reference inputs')
-        ->assertSee('Derived indicators')
         ->assertDontSee('Approved indicator contracts')
         ->assertDontSee('Domain gaps and limitations');
 

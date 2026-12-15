@@ -1,5 +1,5 @@
 <x-app-layout>
-    <x-layout.breadcrumbs :items="[['label' => 'Applications'], ['label' => 'NHA', 'url' => route('applications.nha.report')], ['label' => 'Input inventory']]" />
+    <x-layout.breadcrumbs :items="[['label' => 'Applications'], ['label' => 'NHA', 'url' => route('applications.nha.tables')], ['label' => 'Input inventory']]" />
     <x-layout.page-header eyebrow="Applications · NHA" title="NHA input inventory" description="Candidate evidence and SHA 2011 table readiness for the selected country and year. This is not an assembled or approved account." />
 
     <div class="mt-8 space-y-6">

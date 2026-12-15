@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\Processing\PassThroughService;
 use App\Services\Warehouse\WarehouseCollectionService;
-use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -51,9 +50,6 @@ test('pass-through queues unchanged rows and admits them only after approver rev
         ->and($dataset->records[4]['data']['HC'])->toBe('')
         ->and(Storage::disk($input->storageDisk())->get($input->file_path))->toBe($csv);
 
-    $this->seed(IchaCodeListSeeder::class);
-    $this->actingAs($actor)->get(route('applications.nha.report', ['dataset' => $dataset->id]))
-        ->assertSuccessful()->assertSee('Inpatient curative care')->assertSee('200.00');
 });
 
 test('pass-through blocks malformed CSV without creating a warehouse version', function () {

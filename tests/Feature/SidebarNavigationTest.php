@@ -15,12 +15,20 @@ test('the sidebar presents the reorganized navigation for administrators', funct
         ])
         ->assertSee('href="'.route('applications.nha.dashboard', [], false).'"', false)
         ->assertSee('href="'.route('applications.nha.tables', [], false).'"', false)
-        ->assertDontSee('href="'.route('applications.nha.report', [], false).'"', false)
+        ->assertDontSee('href="/applications/nha/report"', false)
         ->assertDontSee('href="'.route('workspace.sha.accounts', [], false).'"', false)
         ->assertDontSee('HSA')
         ->assertDontSee('data-sidebar-context', false)
         ->assertDontSee('data-release-summary', false)
         ->assertDontSee('sidebar-system-presentation-exports-children', false);
+});
+
+test('the legacy dataset-only NHA report and exports are unavailable', function () {
+    $this->actingAs(User::factory()->administrator()->create());
+
+    $this->get('/applications/nha/report')->assertNotFound();
+    $this->get('/applications/nha/report/1/csv')->assertNotFound();
+    $this->get('/applications/nha/report/1/pdf')->assertNotFound();
 });
 
 test('sidebar navigation respects existing permissions', function () {

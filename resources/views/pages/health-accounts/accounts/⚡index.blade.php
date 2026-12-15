@@ -34,13 +34,57 @@ new class extends Component
 
     public array $additionalInputs = [];
 
+    public array $evidenceDecisions = [];
+
+    public array $evidenceConflicts = [];
+
+    public ?string $evidenceTotal = null;
+
+    public function inspectEvidence(): void
+    {
+        $this->authorize('create', ShaAccount::class);
+        $inputs = $this->selectedEvidenceInputs();
+        validator(['inputs' => $inputs, 'period' => $this->period, 'geography' => $this->geography], [
+            'period' => ['required', 'string'], 'geography' => ['required', 'string'],
+            'inputs.*.exchange_dataset_id' => ['required', 'integer'],
+            'inputs.*.coverage' => ['required', 'string'],
+        ])->validate();
+        $preview = $this->accountService->previewEvidence(auth()->user(), $inputs, $this->period, $this->geography, $this->evidenceDecisions);
+        $this->evidenceConflicts = $preview['conflicts'];
+        $this->evidenceDecisions = array_map(function (array $conflict): array {
+            $ids = array_column($conflict, 'id');
+
+            return ['candidates' => $ids, 'weights' => array_fill_keys($ids, ''), 'reason' => ''];
+        }, $preview['conflicts']);
+        $this->evidenceTotal = $preview['total'];
+    }
+
+    public function estimateEvidence(): void
+    {
+        $this->evidenceTotal = $this->accountService->previewEvidence(auth()->user(), $this->selectedEvidenceInputs(),
+            $this->period, $this->geography, $this->evidenceDecisions)['total'];
+    }
+
+    private function selectedEvidenceInputs(): array
+    {
+        return [['exchange_dataset_id' => $this->exchangeDatasetId, 'role' => 'Primary expenditure evidence',
+            'coverage' => $this->period.' / '.$this->geography, 'reason' => $this->sourceSelectionReason], ...array_values($this->additionalInputs)];
+    }
+
+    public function updatedAdditionalInputs(): void
+    {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
+    }
+
     public function addInput(): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         $this->additionalInputs[] = ['exchange_dataset_id' => '', 'role' => '', 'coverage' => '', 'reason' => ''];
     }
 
     public function removeInput(int $index): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         array_splice($this->additionalInputs, $index, 1);
     }
 
@@ -109,6 +153,7 @@ new class extends Component
 
     public function updatedPeriod(): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         $this->allocations = [];
         $this->geography = $this->availableGeographies[0] ?? '';
         $this->version = $this->nextVersion();
@@ -116,18 +161,21 @@ new class extends Component
 
     public function updatedExchangeDatasetId(): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         $this->allocations = [];
         $this->preselectScope();
     }
 
     public function updatedGeography(): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         $this->allocations = [];
         $this->version = $this->nextVersion();
     }
 
     public function updatedRound(): void
     {
+        $this->reset('evidenceDecisions', 'evidenceConflicts', 'evidenceTotal');
         $this->allocations = [];
         $this->exchangeDatasetId = '';
         $this->additionalInputs = [];
@@ -169,9 +217,7 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         $allocations = array_values(array_map(fn (array $allocation): array => [...$allocation, 'splits' => array_values($allocation['splits'])], $this->allocations));
-        $inputs = [['exchange_dataset_id' => $this->exchangeDatasetId, 'role' => 'Primary expenditure evidence',
-            'coverage' => $this->period.' / '.$this->geography, 'reason' => $this->sourceSelectionReason], ...$this->additionalInputs];
-        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'inputs' => $inputs, 'allocations' => $allocations]);
+        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'inputs' => $this->selectedEvidenceInputs(), 'allocations' => $allocations, 'evidence_decisions' => $this->evidenceDecisions]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
         $this->redirectRoute('applications.nha.tables', ['account' => $account->id], navigate: true);
@@ -469,9 +515,34 @@ new class extends Component
                                         <x-ui.button type="button" variant="secondary" wire:click="removeInput({{ $index }})">Remove input</x-ui.button>
                                     </fieldset>
                                 @endforeach
-                                <x-ui.button class="mt-4" type="button" variant="secondary" wire:click="addInput">Add complementary input</x-ui.button>
-                                @error('inputs') <x-ui.alert variant="danger" title="Inputs cannot be combined">{{ $message }}</x-ui.alert> @enderror
-                                <details class="mt-4 border-t border-border pt-4">
+                                 <x-ui.button class="mt-4" type="button" variant="secondary" wire:click="addInput">Add complementary input</x-ui.button>
+                                 @error('inputs') <x-ui.alert variant="danger" title="Inputs cannot be combined">{{ $message }}</x-ui.alert> @enderror
+                                 <section class="mt-4 space-y-4 border-t border-border pt-4" aria-label="Competing evidence">
+                                     <x-ui.button type="button" variant="secondary" wire:click="inspectEvidence" wire:loading.attr="disabled" wire:target="inspectEvidence">Inspect overlapping evidence</x-ui.button>
+                                     @if ($evidenceTotal !== null)
+                                         <p class="text-sm text-muted">Provisional account total: <strong class="text-foreground">{{ $evidenceTotal }} {{ $this->accountingRounds->firstWhere('id', $this->activeRoundId())?->reporting_currency }}</strong>. Unresolved candidates are excluded from this preview; capital is included separately from CHE in the final result.</p>
+                                         @if ($evidenceConflicts === [])
+                                             <x-ui.alert variant="info" title="No overlaps detected">The selected evidence has no competing rows in this scope.</x-ui.alert>
+                                         @endif
+                                     @endif
+                                     @foreach ($evidenceConflicts as $conflictIndex => $conflict)
+                                         <fieldset wire:key="evidence-conflict-{{ $conflictIndex }}" class="space-y-3 border border-border bg-surface-muted p-4">
+                                             <legend class="font-semibold text-foreground">Overlap {{ $conflictIndex + 1 }} — decision required</legend>
+                                             <p class="text-xs text-muted">Enter 1 for the source of record and 0 for each alternative, or justify proportional weights totalling 1. Both alternatives remain in the account lineage.</p>
+                                             @foreach ($conflict as $candidate)
+                                                 <div wire:key="evidence-{{ $candidate['id'] }}" class="grid gap-3 border-t border-border pt-3 sm:grid-cols-[1fr_8rem]">
+                                                     <p class="text-sm text-foreground">Exchange #{{ $candidate['exchange_version_id'] }} · row {{ $candidate['row'] }} · {{ $candidate['period'] }} / {{ $candidate['geography'] }} · {{ $candidate['expenditure_type'] }} · {{ $candidate['HC'] }} · {{ $candidate['amount'] }}</p>
+                                                     <x-ui.input :id="'evidence-weight-'.$conflictIndex.'-'.$candidate['id']" :label="'Weight for version '.$candidate['exchange_version_id'].' row '.$candidate['row']" type="number" min="0" max="1" step="any" wire:model="evidenceDecisions.{{ $conflictIndex }}.weights.{{ $candidate['id'] }}" required />
+                                                 </div>
+                                             @endforeach
+                                             <x-ui.textarea :id="'evidence-reason-'.$conflictIndex" label="Source-of-record or allocation rationale" wire:model="evidenceDecisions.{{ $conflictIndex }}.reason" required />
+                                         </fieldset>
+                                     @endforeach
+                                     @if ($evidenceConflicts !== [])
+                                         <x-ui.button type="button" variant="secondary" wire:click="estimateEvidence" wire:loading.attr="disabled" wire:target="estimateEvidence">Update provisional total</x-ui.button>
+                                     @endif
+                                 </section>
+                                 <details class="mt-4 border-t border-border pt-4">
                                     <summary class="cursor-pointer text-sm font-semibold text-foreground">Optional proportional allocation</summary>
                                     <p class="mt-2 text-sm text-muted">Choose source rows and split each across HC codes. Proportions for each row must add up to 1.</p>
                                     @foreach ($allocations as $index => $allocation)
@@ -541,7 +612,7 @@ new class extends Component
 
         @if ($view === 'reconciliation-checks')
             <x-ui.panel title="Reconciliation check register" description="Read-only checks quantify account differences without changing source or mapped facts.">
-                <x-data.table><table class="min-w-full divide-y divide-border text-left"><caption class="sr-only">SHA reconciliation checks</caption><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Account</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Check</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Expected</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Actual</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Difference</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th></tr></thead><tbody class="divide-y divide-border">@forelse ($this->reconciliationChecks as $check)<tr><td class="px-5 py-4 text-sm text-foreground">{{ $check->account->period }} · {{ $check->account->geography }} · {{ $check->account->version }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->check_type }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->expected_value !== null ? Number::format((float) $check->expected_value, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->actual_value !== null ? Number::format((float) $check->actual_value, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->difference !== null ? Number::format((float) $check->difference, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4"><x-ui.badge :variant="$check->status->value === 'PASS' ? 'success' : 'danger'">{{ $check->status->value }}</x-ui.badge></td></tr>@empty<x-data.empty-row :colspan="6" title="No reconciliation checks yet" description="Checks appear after a SHA account has been assembled and reconciliation has been run." icon="accounts" />@endforelse</tbody></table></x-data.table>
+                 <x-data.table><table class="min-w-full divide-y divide-border text-left"><caption class="sr-only">SHA reconciliation checks</caption><thead class="bg-surface-muted"><tr><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Account</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Check</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Expected</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Actual</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Difference</th><th class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Status</th></tr></thead><tbody class="divide-y divide-border">@forelse ($this->reconciliationChecks as $check)<tr><td class="px-5 py-4 text-sm text-foreground">{{ $check->account->period }} · {{ $check->account->geography }} · {{ $check->account->version }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->check_type }}@foreach ($check->details['evidence_decisions'] ?? [] as $decision)<p class="mt-1 text-xs text-foreground">Resolved competing evidence: {{ $decision['reason'] }} ({{ str($decision['method'])->replace('_', ' ')->headline() }})</p>@endforeach</td><td class="px-5 py-4 text-sm text-muted">{{ $check->expected_value !== null ? Number::format((float) $check->expected_value, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->actual_value !== null ? Number::format((float) $check->actual_value, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4 text-sm text-muted">{{ $check->difference !== null ? Number::format((float) $check->difference, precision: $currencyPlaces) : '—' }}</td><td class="px-5 py-4"><x-ui.badge :variant="$check->status->value === 'PASS' ? 'success' : 'danger'">{{ $check->status->value }}</x-ui.badge></td></tr>@empty<x-data.empty-row :colspan="6" title="No reconciliation checks yet" description="Checks appear after a SHA account has been assembled and reconciliation has been run." icon="accounts" />@endforelse</tbody></table></x-data.table>
             </x-ui.panel>
         @elseif ($view === 'balancing-adjustments')
             <x-ui.panel title="Balancing adjustment register" description="Adjustments remain append-only, provenance-stamped, and separately reviewable from original account facts.">
@@ -567,11 +638,19 @@ new class extends Component
                 @forelse ($this->accounts as $account)
                     <article wire:key="sha-account-{{ $account->id }}" class="rounded-md border border-border p-5">
                         <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="text-sm font-semibold text-foreground">{{ $account->period }} · {{ $account->geography }} · {{ $account->version }}</h2><p class="mt-1 text-xs text-muted">{{ $account->account_id }} · Method {{ $account->method_version }}</p></div><x-ui.badge :variant="$account->status->value === 'APPROVED' ? 'success' : ($account->status->value === 'REJECTED' ? 'danger' : 'warning')">{{ str($account->status->value)->lower()->headline() }}</x-ui.badge></div>
-                        @foreach ($account->source_lineage ?? [] as $source)
+                         @foreach ($account->source_lineage ?? [] as $source)
                             @if (isset($source['exchange_version_id']))
                                 <p class="mt-2 text-xs text-muted">Pinned Exchange version #{{ $source['exchange_version_id'] }} · {{ $source['dataset_key'] ?? 'Prepared dataset' }} · {{ $source['selection_reason'] ?? 'Source selection not recorded' }}</p>
-                            @endif
-                        @endforeach
+                             @endif
+                             @foreach ($source['evidence_decisions'] ?? [] as $decision)
+                                 <div class="mt-2 border-l-2 border-border pl-3 text-xs text-foreground">
+                                     <p class="font-semibold">Competing evidence: {{ str($decision['method'])->replace('_', ' ')->headline() }} · {{ $decision['reason'] }}</p>
+                                     @foreach ($decision['candidates'] as $candidate)
+                                         <p class="text-muted">Exchange #{{ $candidate['exchange_version_id'] }} · row {{ $candidate['row'] }} · {{ $candidate['HC'] }} · {{ $candidate['amount'] }} · weight {{ $decision['weights'][$candidate['id']] }}</p>
+                                     @endforeach
+                                 </div>
+                             @endforeach
+                         @endforeach
                         <div class="mt-4 grid gap-3 text-xs sm:grid-cols-4"><div><dt class="text-muted">Rows</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->rows->count() }}</dd></div><div><dt class="text-muted">Current</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CURRENT')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Capital</dt><dd class="mt-1 font-semibold text-foreground">{{ Number::format((float) $account->rows->where('expenditure_type', 'CAPITAL')->sum('value'), precision: $currencyPlaces) }}</dd></div><div><dt class="text-muted">Reconciliation</dt><dd class="mt-1 font-semibold text-foreground">{{ $account->reconciliationChecks->last()?->status->value ?? 'Not run' }}</dd></div></div>
                         @if ($account->qualityFindings->isNotEmpty())<details class="mt-4 border-t border-border pt-4"><summary class="cursor-pointer text-xs font-semibold text-warning">{{ $account->qualityFindings->count() }} quality finding(s)</summary><ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-warning">@foreach ($account->qualityFindings as $finding)<li>{{ $finding->message }}</li>@endforeach</ul></details>@endif
                         <div class="mt-4 flex flex-wrap justify-end gap-2">@if ($account->status->value === 'DRAFT')<x-ui.button size="sm" variant="secondary" type="button" wire:click="submitForReview({{ $account->id }})" wire:loading.attr="disabled" wire:target="submitForReview({{ $account->id }})"><span wire:loading.remove wire:target="submitForReview({{ $account->id }})">Submit for review</span><span wire:loading wire:target="submitForReview({{ $account->id }})">Submitting...</span></x-ui.button>@elseif ($account->status->value === 'REVIEW')<x-ui.button size="sm" type="button" wire:click="approve({{ $account->id }})" wire:loading.attr="disabled" wire:target="approve({{ $account->id }})"><span wire:loading.remove wire:target="approve({{ $account->id }})">Approve</span><span wire:loading wire:target="approve({{ $account->id }})">Approving...</span></x-ui.button><x-ui.input aria-label="Rejection reason for {{ $account->version }}" placeholder="Rejection reason" wire:model="rejectionReason" /><x-ui.button size="sm" variant="danger" type="button" wire:click="reject({{ $account->id }})" wire:loading.attr="disabled" wire:target="reject({{ $account->id }})"><span wire:loading.remove wire:target="reject({{ $account->id }})">Reject</span><span wire:loading wire:target="reject({{ $account->id }})">Rejecting...</span></x-ui.button>@endif<x-ui.button size="sm" variant="secondary" type="button" wire:click="reconcile({{ $account->id }})" wire:loading.attr="disabled" wire:target="reconcile({{ $account->id }})"><span wire:loading.remove wire:target="reconcile({{ $account->id }})">Refresh reconciliation</span><span wire:loading wire:target="reconcile({{ $account->id }})">Refreshing...</span></x-ui.button></div>

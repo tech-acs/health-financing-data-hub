@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\PersistAccountingRound;
 use App\Models\ExchangeDataset;
 use App\Models\ExchangeDatasetEdition;
 use App\Models\IchaClassification;
@@ -243,7 +244,7 @@ test('multi-input assembly rejects overlap and incompatible currency, basis, bou
             $service->assembleFromExchange($this->actor, $attributes);
             throw new LogicException("{$case} should block assembly");
         } catch (ValidationException $exception) {
-            expect($exception->errors())->toHaveKey('inputs');
+            expect($exception->errors())->toHaveKey($case === 'overlap' ? 'evidence_decisions' : 'inputs');
         }
     }
     $distinct = ExchangeDataset::create([
@@ -342,4 +343,100 @@ test('current and capital records remain separate across complementary inputs', 
     ]);
     $this->actingAs($this->actor)->get(route('applications.nha.dashboard', ['account' => $account->id]))
         ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB');
+});
+
+test('competing government and partner evidence requires an explicit decision before assembly', function () {
+    [$round, $government] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $partner = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'partner-actuals', 'version_number' => 3,
+        'metadata' => $government->metadata, 'records' => [['data' => [...nhaRows()[0], 'value' => '140.00']]],
+    ]);
+    $inputs = [
+        ['exchange_dataset_id' => $government->id, 'role' => 'Government', 'coverage' => 'Public inpatient',
+            'reason' => 'Government actuals for inpatient care.'],
+        ['exchange_dataset_id' => $partner->id, 'role' => 'Partner', 'coverage' => 'Partner inpatient',
+            'reason' => 'Partner actuals for inpatient care.'],
+    ];
+    $service = app(ShaAccountService::class);
+    $attributes = ['accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => $inputs];
+    $preview = $service->previewEvidence($this->actor, $inputs, '2024', 'national');
+    expect($preview['conflicts'])->toHaveCount(1)
+        ->and($preview['conflicts'][0])->toHaveCount(2)
+        ->and($preview['total'])->toBe('0.00');
+    expect(fn () => $service->assembleFromExchange($this->actor, $attributes))->toThrow(ValidationException::class);
+    $ids = array_column($preview['conflicts'][0], 'id');
+    $decision = ['candidates' => $ids, 'weights' => [$ids[0] => '1', $ids[1] => '0'],
+        'reason' => 'Government source is authoritative; partner evidence duplicates this expenditure.'];
+    $account = $service->assembleFromExchange($this->actor, [...$attributes, 'evidence_decisions' => [$decision]]);
+    expect($account->rows)->toHaveCount(1)
+        ->and($account->rows->first()->value)->toBe('100.00000000')
+        ->and($account->rows->first()->lineage['evidence_decision']['method'])->toBe('source_of_record')
+        ->and($account->source_lineage[0]['evidence_decisions'][0]['candidates'])->toHaveCount(2)
+        ->and($account->reconciliationChecks->last()->details['evidence_decisions'][0]['reason'])->toBe($decision['reason']);
+    $this->actingAs($this->actor)->withSession([PersistAccountingRound::SESSION_KEY => $round->id])
+        ->get(route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts']))
+        ->assertSuccessful()->assertSee('Competing evidence')->assertSee('140.00')
+        ->assertSee('partner evidence duplicates this expenditure');
+    $this->get(route('workspace.sha.accounts.view', ['shaView' => 'reconciliation-checks']))
+        ->assertSuccessful()->assertSee('Resolved competing evidence')
+        ->assertSee('partner evidence duplicates this expenditure');
+    $this->get(route('applications.nha.dashboard', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('100.00 ETB');
+
+    $second = $service->assembleFromExchange($this->actor, [...$attributes, 'version' => 'sha-account-v2',
+        'evidence_decisions' => [[...$decision, 'weights' => [$ids[0] => '0.25', $ids[1] => '0.75'],
+            'reason' => 'Allocate the two competing estimates by validated population share.']]]);
+    expect($second->rows->pluck('value')->all())->toBe(['25.00000000', '105.00000000'])
+        ->and($account->fresh()->rows->pluck('value')->all())->toBe(['100.00000000'])
+        ->and($second->source_lineage[0]['evidence_decisions'][0]['method'])->toBe('weighted_allocation');
+    $this->get(route('applications.nha.dashboard', ['account' => $second->id]))
+        ->assertSuccessful()->assertSee('130.00 ETB');
+});
+
+test('invalid evidence allocations and incomplete candidates fail closed', function () {
+    [$round, $first] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'partner', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => nhaRows()[0]]],
+    ]);
+    $inputs = [
+        ['exchange_dataset_id' => $first->id, 'role' => 'Government', 'coverage' => 'Public inpatient', 'reason' => 'Government inpatient expenditure.'],
+        ['exchange_dataset_id' => $second->id, 'role' => 'Partner', 'coverage' => 'Partner inpatient', 'reason' => 'Partner inpatient expenditure.'],
+    ];
+    $attributes = ['accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => $inputs];
+    $ids = [$first->id.':1', $second->id.':1'];
+    foreach ([[$ids[0] => '1', $ids[1] => '1'], [$ids[0] => '0.5'], [$ids[0] => '-0.1', $ids[1] => '1.1']] as $weights) {
+        expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [...$attributes,
+            'evidence_decisions' => [['candidates' => $ids, 'weights' => $weights,
+                'reason' => 'Review of competing government and partner sources.']]]))->toThrow(ValidationException::class);
+    }
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [...$attributes,
+        'evidence_decisions' => [['candidates' => [$ids[0], '999:1'], 'weights' => [$ids[0] => '1', '999:1' => '0'],
+            'reason' => 'Incorrect candidate list for competing sources.']]]))->toThrow(ValidationException::class);
+});
+
+test('withdrawn competing evidence cannot be previewed or used in a resolution', function () {
+    [$round, $first, $grant] = nhaJourney($this->actor, [nhaRows()[0]], restricted: true);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'partner', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => nhaRows()[0]]],
+    ]);
+    $inputs = [
+        ['exchange_dataset_id' => $first->id, 'role' => 'Government', 'coverage' => 'Government',
+            'reason' => 'Government expenditure is authoritative.'],
+        ['exchange_dataset_id' => $second->id, 'role' => 'Partner', 'coverage' => 'Partner',
+            'reason' => 'Partner expenditure requires reconciliation.'],
+    ];
+    $grant->update(['status' => 'REVOKED']);
+    $service = app(ShaAccountService::class);
+    expect(fn () => $service->previewEvidence($this->actor, $inputs, '2024', 'national'))->toThrow(HttpException::class);
+    expect(fn () => $service->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'inputs' => $inputs,
+        'evidence_decisions' => [['candidates' => [$first->id.':1', $second->id.':1'],
+            'weights' => [$first->id.':1' => '0', $second->id.':1' => '1'],
+            'reason' => 'Partner evidence replaces withdrawn government evidence.']],
+    ]))->toThrow(HttpException::class);
 });

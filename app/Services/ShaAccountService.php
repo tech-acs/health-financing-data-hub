@@ -166,6 +166,11 @@ class ShaAccountService
             'allocations.*.splits' => ['required', 'array', 'min:2'],
             'allocations.*.splits.*.code' => ['required', 'string'],
             'allocations.*.splits.*.ratio' => ['required', 'numeric', 'gt:0', 'lte:1'],
+            'evidence_decisions' => ['sometimes', 'array'],
+            'evidence_decisions.*.candidates' => ['required', 'array', 'min:2'],
+            'evidence_decisions.*.candidates.*' => ['required', 'string', 'distinct'],
+            'evidence_decisions.*.weights' => ['required', 'array'],
+            'evidence_decisions.*.reason' => ['required', 'string', 'min:10', 'max:2000'],
         ])->validate();
         $round = AccountingRound::query()->where('country_code', $analyst->country_code)->with(['periods', 'classifications.codes'])->findOrFail($validated['accounting_round_id']);
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
@@ -181,12 +186,8 @@ class ShaAccountService
         $currency = $round->reporting_currency;
         $basis = null;
         $dataType = null;
-        $seen = [];
         foreach ($selections as $selection) {
             $dataset = $this->exchange->processingInput($analyst, $selection['exchange_dataset_id']);
-            if ($datasets->contains(fn (array $input): bool => $input['selection']['coverage'] === $selection['coverage'])) {
-                throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} repeats the same declared coverage as another input. Specify distinct, non-overlapping coverage or resolve the competing evidence."]);
-            }
             if (! $this->isCompatible($dataset)) {
                 throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} is not eligible: check quality, observed data type and required SHA field meanings."]);
             }
@@ -221,15 +222,6 @@ class ShaAccountService
                 if ($boundary !== null && ($data['expenditure_type'] ?? null) !== $boundary) {
                     throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} row ".($index + 1).' crosses its declared current/capital boundary.']);
                 }
-                foreach ($seen as $prior) {
-                    if ($dataset->id !== $prior['dataset_id']
-                        && ((($data['expenditure_type'] ?? null) === ($prior['data']['expenditure_type'] ?? null)
-                            && $this->overlappingCoordinates($data['HC'] ?? null, $prior['data']['HC'] ?? null))
-                            || (! empty($record['lineage']) && $record['lineage'] === ($prior['lineage'] ?? null)))) {
-                        throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} row ".($index + 1)." may overlap input #{$prior['dataset_id']} row {$prior['row']}. Resolve competing evidence or disaggregate the coverage before assembly."]);
-                    }
-                }
-                $seen[] = ['data' => $data, 'dataset_id' => $dataset->id, 'row' => $index + 1, 'lineage' => $record['lineage'] ?? null];
                 $records->put(count($selections) === 1 ? $index : $records->count(),
                     [...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1]);
             }
@@ -251,8 +243,50 @@ class ShaAccountService
             $codes = $records->filter(fn (array $record): bool => ($record['data']['expenditure_type'] ?? null) === 'CURRENT')
                 ->pluck('data.'.$dimension)->filter()->unique()->values();
             foreach ($codes as $code) {
-                if ($codes->contains(fn (string $other): bool => $other !== $code && str_starts_with($other, $code.'.'))) {
+                if ($datasets->count() === 1 && $codes->contains(fn (string $other): bool => $other !== $code && str_starts_with($other, $code.'.'))) {
                     throw ValidationException::withMessages(['exchange_dataset_id' => "The selected {$dimension} codes include a parent and child that could double count the same expenditure."]);
+                }
+            }
+        }
+        $conflicts = $this->evidenceConflicts($records, $datasets);
+        $decisions = collect($validated['evidence_decisions'] ?? []);
+        $weights = [];
+        $resolved = [];
+        foreach ($conflicts as $conflict) {
+            $candidateIds = array_column($conflict, 'id');
+            $decision = $decisions->first(fn (array $item): bool => count($item['candidates']) === count($candidateIds)
+                && array_diff($item['candidates'], $candidateIds) === [] && array_diff($candidateIds, $item['candidates']) === []);
+            if ($decision === null || count(array_unique($decision['candidates'])) !== count($candidateIds)
+                || array_diff(array_keys($decision['weights']), $candidateIds) !== []) {
+                throw ValidationException::withMessages(['evidence_decisions' => 'Every overlap needs an explicit decision naming all participating versions and rows.']);
+            }
+            $sum = BigDecimal::zero();
+            foreach ($candidateIds as $id) {
+                $ratio = $decision['weights'][$id] ?? null;
+                if (! is_scalar($ratio) || ! preg_match('/^(?:0(?:\.\d{1,8})?|1(?:\.0{1,8})?)$/', (string) $ratio)
+                    || BigDecimal::of((string) $ratio)->isNegative()
+                    || BigDecimal::of((string) $ratio)->isGreaterThan(BigDecimal::one())) {
+                    throw ValidationException::withMessages(['evidence_decisions' => 'Every candidate needs a weight between zero and one.']);
+                }
+                $sum = $sum->plus((string) $ratio);
+                $weights[$id] = (string) $ratio;
+                $resolved[$id] = ['reason' => $decision['reason'], 'candidates' => $conflict,
+                    'weights' => $decision['weights'], 'method' => count(array_filter($decision['weights'], fn ($weight): bool => BigDecimal::of((string) $weight)->isGreaterThan(BigDecimal::zero()))) === 1 ? 'source_of_record' : 'weighted_allocation'];
+            }
+            if (! $sum->isEqualTo(BigDecimal::one())) {
+                throw ValidationException::withMessages(['evidence_decisions' => 'Competing evidence weights must sum to one.']);
+            }
+        }
+        if ($decisions->count() !== count($conflicts)) {
+            throw ValidationException::withMessages(['evidence_decisions' => 'Decisions must match current overlapping evidence exactly.']);
+        }
+        $records = $records->filter(fn (array $record): bool => ! isset($weights[$record['input_dataset_id'].':'.$record['input_row']])
+            || BigDecimal::of($weights[$record['input_dataset_id'].':'.$record['input_row']])->isGreaterThan(BigDecimal::zero()));
+        foreach (['HC', 'HF'] as $dimension) {
+            $codes = $records->pluck('data.'.$dimension)->filter()->unique();
+            foreach ($codes as $code) {
+                if ($codes->contains(fn (string $other): bool => $other !== $code && str_starts_with($other, $code.'.'))) {
+                    throw ValidationException::withMessages(['evidence_decisions' => "The resolved {$dimension} codes include a parent and child that could double count expenditure."]);
                 }
             }
         }
@@ -277,7 +311,7 @@ class ShaAccountService
             throw ValidationException::withMessages(['allocations' => 'Proportional allocation with multiple inputs is not yet supported. Prepare allocated input versions first.']);
         }
 
-        return DB::transaction(function () use ($analyst, $validated, $round, $datasets, $records, $currency, $allocations): ShaAccount {
+        return DB::transaction(function () use ($analyst, $validated, $round, $datasets, $records, $currency, $allocations, $weights, $resolved): ShaAccount {
             $account = ShaAccount::create([
                 'account_id' => (string) Str::uuid(), 'country_code' => $analyst->country_code,
                 'accounting_round_id' => $round->id, 'period' => $validated['period'], 'geography' => $validated['geography'],
@@ -289,6 +323,7 @@ class ShaAccountService
                     'role' => $input['selection']['role'], 'coverage' => $input['selection']['coverage'],
                     'selection_reason' => $input['selection']['reason'],
                     'processing_provenance' => $input['dataset']->metadata['provenance'] ?? null,
+                    'evidence_decisions' => collect($resolved)->filter(fn (array $decision, string $id): bool => str_starts_with($id, $input['dataset']->id.':'))->values()->unique(fn (array $decision): string => implode(',', array_column($decision['candidates'], 'id')))->all(),
                 ])->all(),
                 'mapping_lineage' => $datasets->count() === 1
                     ? ($datasets->first()['dataset']->metadata['provenance']['mappings'] ?? [])
@@ -300,7 +335,8 @@ class ShaAccountService
                 $data = $record['data'];
                 $allocation = $allocations->get($index + 1);
                 $splits = $allocation['splits'] ?? [['code' => $data['HC'], 'ratio' => '1']];
-                $sourceValue = BigDecimal::of((string) $data['value']);
+                $evidenceId = $record['input_dataset_id'].':'.$record['input_row'];
+                $sourceValue = BigDecimal::of((string) $data['value'])->multipliedBy($weights[$evidenceId] ?? '1');
                 $cumulativeRatio = BigDecimal::zero();
                 $allocated = BigDecimal::zero();
                 foreach ($splits as $split) {
@@ -315,7 +351,7 @@ class ShaAccountService
                     $cumulativeValue = $sourceValue->multipliedBy($cumulativeRatio)->toScale(8, RoundingMode::HalfUp);
                     $value = $cumulativeValue->minus($allocated);
                     $allocated = $cumulativeValue;
-                    $lineage = ['exchange_version_id' => $record['input_dataset_id'], 'row' => $record['input_row'], 'upstream' => $record['lineage'] ?? [], ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
+                    $lineage = ['exchange_version_id' => $record['input_dataset_id'], 'row' => $record['input_row'], 'upstream' => $record['lineage'] ?? [], ...(! isset($resolved[$evidenceId]) ? [] : ['evidence_decision' => $resolved[$evidenceId]]), ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
                     $row = ShaAccountRow::create([
                         'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
                         'value' => (string) $value, 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),
@@ -341,6 +377,94 @@ class ShaAccountService
     {
         return is_string($left) && is_string($right)
             && ($left === $right || str_starts_with($left, $right.'.') || str_starts_with($right, $left.'.'));
+    }
+
+    /** @param Collection<int, array<string, mixed>> $records
+     * @param  Collection<int, array<string, mixed>>  $datasets
+     * @return array<int, array<int, array<string, mixed>>>
+     */
+    private function evidenceConflicts(Collection $records, Collection $datasets): array
+    {
+        $items = $records->values()->all();
+        $groups = [];
+        foreach ($items as $index => $record) {
+            foreach (array_slice($items, 0, $index, true) as $priorIndex => $prior) {
+                if ($record['input_dataset_id'] === $prior['input_dataset_id']) {
+                    continue;
+                }
+                $data = $record['data'];
+                $other = $prior['data'];
+                $sameCoverage = $datasets->first(fn (array $input): bool => $input['dataset']->id === $record['input_dataset_id'])['selection']['coverage']
+                    === $datasets->first(fn (array $input): bool => $input['dataset']->id === $prior['input_dataset_id'])['selection']['coverage'];
+                if ((($data['expenditure_type'] ?? null) === ($other['expenditure_type'] ?? null)
+                        && ($sameCoverage || $this->overlappingCoordinates($data['HC'] ?? null, $other['HC'] ?? null)))
+                    || (! empty($record['lineage']) && $record['lineage'] === ($prior['lineage'] ?? null))) {
+                    $group = [$index => true, $priorIndex => true];
+                    foreach ($groups as $key => $existing) {
+                        if (array_intersect_key($existing, $group) !== []) {
+                            $group += $existing;
+                            unset($groups[$key]);
+                        }
+                    }
+                    $groups[] = $group;
+                }
+            }
+        }
+
+        return array_values(array_map(fn (array $group): array => array_map(function (int $index) use ($items): array {
+            $record = $items[$index];
+
+            return ['id' => $record['input_dataset_id'].':'.$record['input_row'], 'exchange_version_id' => $record['input_dataset_id'],
+                'row' => $record['input_row'], 'period' => $record['data']['period'] ?? null, 'geography' => $record['data']['geography'] ?? null,
+                'expenditure_type' => $record['data']['expenditure_type'] ?? null, 'HC' => $record['data']['HC'] ?? null,
+                'amount' => (string) ($record['data']['value'] ?? '')];
+        }, array_keys($group)), array_map(function (array $group): array {
+            ksort($group);
+
+            return $group;
+        }, $groups)));
+    }
+
+    /** @param array<int, array<string, mixed>> $selections
+     * @return array{conflicts: array<int, array<int, array<string, mixed>>>, total: string}
+     */
+    public function previewEvidence(User $analyst, array $selections, string $period, string $geography, array $decisions = []): array
+    {
+        Gate::forUser($analyst)->authorize('create', ShaAccount::class);
+        $datasets = collect();
+        $records = collect();
+        foreach ($selections as $selection) {
+            $dataset = $this->exchange->processingInput($analyst, (int) $selection['exchange_dataset_id']);
+            foreach ($dataset->metadata['access_conditions'] ?? [] as $condition) {
+                abort_unless(is_array($condition) && isset($condition['grant_id'])
+                    && $this->grants->permitsUse((int) $condition['grant_id'], $condition['scope'] ?? [], 'reuse'), 403);
+            }
+            $datasets->push(['dataset' => $dataset, 'selection' => $selection]);
+            foreach ($dataset->records as $index => $record) {
+                if (($record['data']['period'] ?? null) === $period && ($record['data']['geography'] ?? null) === $geography) {
+                    if (! is_numeric($record['data']['value'] ?? null)) {
+                        throw ValidationException::withMessages(['inputs' => 'Selected evidence contains an invalid expenditure amount.']);
+                    }
+                    $records->push([...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1]);
+                }
+            }
+        }
+        $conflicts = $this->evidenceConflicts($records, $datasets);
+        $conflicted = collect($conflicts)->flatten(1)->pluck('id')->all();
+        $total = BigDecimal::zero();
+        foreach ($records as $record) {
+            $id = $record['input_dataset_id'].':'.$record['input_row'];
+            if (! in_array($id, $conflicted, true)) {
+                $total = $total->plus((string) $record['data']['value']);
+            } else {
+                $weight = collect($decisions)->first(fn (array $decision): bool => in_array($id, $decision['candidates'] ?? [], true))['weights'][$id] ?? null;
+                if (is_scalar($weight) && preg_match('/^(?:0(?:\.\d{1,8})?|1(?:\.0{1,8})?)$/', (string) $weight)) {
+                    $total = $total->plus(BigDecimal::of((string) $record['data']['value'])->multipliedBy((string) $weight));
+                }
+            }
+        }
+
+        return ['conflicts' => $conflicts, 'total' => (string) $total->toScale((int) config('health_financing.display.currency_decimal_places', 2), RoundingMode::HalfUp)];
     }
 
     public function assemble(User $analyst, array $attributes): ShaAccount
@@ -497,6 +621,15 @@ class ShaAccountService
         $adjustments = (float) $account->balancingAdjustments()->where('status', ShaAdjustmentStatus::Approved->value)->sum('value');
         $expected = $expectedValue ?? $reported + $adjustments;
         $difference = $reported + $adjustments - $expected;
+        $decisions = [];
+        $lineage = $account->getAttribute('source_lineage');
+        if (is_array($lineage)) {
+            foreach ($lineage as $input) {
+                foreach ($input['evidence_decisions'] ?? [] as $decision) {
+                    $decisions[implode(',', array_column($decision['candidates'], 'id'))] = $decision;
+                }
+            }
+        }
 
         return ShaReconciliationCheck::create([
             'sha_account_id' => $account->id,
@@ -505,7 +638,8 @@ class ShaAccountService
             'actual_value' => $reported + $adjustments,
             'difference' => $difference,
             'status' => abs($difference) < 0.00001 ? ShaReconciliationStatus::Pass : ShaReconciliationStatus::Fail,
-            'details' => ['read_only' => true, 'adjustments_included' => $adjustments],
+            'details' => ['read_only' => true, 'adjustments_included' => $adjustments,
+                'evidence_decisions' => array_values($decisions)],
         ]);
     }
 

@@ -84,14 +84,14 @@ class NhaAccountResultService
         $columnTotals = [];
         foreach ($joint as $row) {
             $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
-            $provider = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
+            $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
             $schemeKey = $scheme->classification->version.':'.$scheme->code->code;
-            $providerKey = $provider->classification->version.':'.$provider->code->code;
+            $columnKey = $columnDimension->classification->version.':'.$columnDimension->code->code;
             $groups[$schemeKey] ??= ['code' => $scheme->code->code, 'label' => $scheme->code->title, 'version' => $scheme->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
-            $columns[$providerKey] ??= ['code' => $provider->code->code, 'label' => $provider->code->title, 'version' => $provider->classification->version];
-            $groups[$schemeKey]['cells'][$providerKey] = ($groups[$schemeKey]['cells'][$providerKey] ?? BigDecimal::zero())->plus((string) $row->value);
+            $columns[$columnKey] ??= ['code' => $columnDimension->code->code, 'label' => $columnDimension->code->title, 'version' => $columnDimension->classification->version];
+            $groups[$schemeKey]['cells'][$columnKey] = ($groups[$schemeKey]['cells'][$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
             $groups[$schemeKey]['total'] = $groups[$schemeKey]['total']->plus((string) $row->value);
-            $columnTotals[$providerKey] = ($columnTotals[$providerKey] ?? BigDecimal::zero())->plus((string) $row->value);
+            $columnTotals[$columnKey] = ($columnTotals[$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
         }
         ksort($groups);
         ksort($columns);

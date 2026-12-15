@@ -16,7 +16,7 @@ use Illuminate\Support\Collection;
 /**
  * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
  * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>, details: list<array{code: string, version: string, location: string, amount: string, source: string}>}
- * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable}
+ * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable, hc_hp: NhaCrossTable}
  */
 class NhaAccountResultService
 {
@@ -42,21 +42,22 @@ class NhaAccountResultService
             'hp' => $this->table($current, 'HP'),
             'hf_hp' => $this->crossTable($current, $account, 'HP'),
             'hf_hc' => $this->crossTable($current, $account, 'HC', $inputRecords, $sourceRows),
+            'hc_hp' => $this->crossTable($current, $account, 'HP', $inputRecords, $sourceRows, 'HC'),
         ];
     }
 
     /** @param Collection<int, ShaAccountRow> $rows @param Collection<int, array<int, array<string, mixed>>>|null $inputs @param Collection<string, SourceRow>|null $sourceRows @return NhaCrossTable */
-    private function crossTable(Collection $rows, ShaAccount $account, string $dimension, ?Collection $inputs = null, ?Collection $sourceRows = null): array
+    private function crossTable(Collection $rows, ShaAccount $account, string $dimension, ?Collection $inputs = null, ?Collection $sourceRows = null, string $rowDimension = 'HF'): array
     {
-        $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate($dimension) !== null && $row->value !== null);
-        $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate($dimension) === null);
+        $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate($rowDimension) !== null && $row->coordinate($dimension) !== null && $row->value !== null);
+        $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate($rowDimension) === null || $row->coordinate($dimension) === null);
         $findings = [];
         foreach ($missing as $row) {
             $lineage = $row->getAttribute('lineage');
             $lineage = is_array($lineage) ? $lineage : [];
             $location = isset($lineage['exchange_version_id'], $lineage['row'])
                 ? "input #{$lineage['exchange_version_id']} row {$lineage['row']}" : "account row #{$row->id}";
-            $dimensions = collect(['HF', $dimension])->filter(fn (string $item): bool => $row->coordinate($item) === null)->implode(' and ');
+            $dimensions = collect([$rowDimension, $dimension])->filter(fn (string $item): bool => $row->coordinate($item) === null)->implode(' and ');
             $findings[] = "{$location}: missing {$dimensions}; amount ".($row->value === null ? 'unavailable' : $this->format(BigDecimal::of((string) $row->value)));
         }
         foreach ($rows as $row) {
@@ -81,11 +82,17 @@ class NhaAccountResultService
             )) {
                 continue;
             }
+            if ($rowDimension === 'HC' && (
+                in_array($check->check_type, ['matrix_HP_HF', 'matrix_HC_HF'], true)
+                || ($check->check_type === 'matrix_margin_consistency' && $rows->contains(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null))
+            )) {
+                continue;
+            }
             if ($status === ShaReconciliationStatus::Fail || $status === ShaReconciliationStatus::InsufficientData) {
                 $findings[] = "Account reconciliation {$check->check_type}: {$status->value}.";
             }
         }
-        $hf = $this->table($rows, 'HF');
+        $hf = $this->table($rows, $rowDimension);
         $other = $this->table($rows, $dimension);
         $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $other['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
         $groups = [];
@@ -93,7 +100,7 @@ class NhaAccountResultService
         $columnTotals = [];
         $details = [];
         foreach ($joint as $row) {
-            $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
+            $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
             $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
             $schemeKey = $scheme->classification->version.':'.$scheme->code->code;
             $columnKey = $columnDimension->classification->version.':'.$columnDimension->code->code;
@@ -105,7 +112,7 @@ class NhaAccountResultService
         }
         if ($inputs !== null && $sourceRows !== null) {
             foreach ($rows as $row) {
-                $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
+                $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $rowDimension);
                 $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
                 $lineage = $row->getAttribute('lineage');
                 $lineage = is_array($lineage) ? $lineage : [];
@@ -119,7 +126,7 @@ class NhaAccountResultService
                     $source = $sourceRow->only(['source_code', 'source_label', 'payload_locator', 'raw_payload']);
                 }
                 $details[] = [
-                    'code' => ($scheme?->code->code ?? 'Unclassified HF').' / '.($columnDimension?->code->code ?? "Unclassified {$dimension}"),
+                    'code' => ($scheme?->code->code ?? "Unclassified {$rowDimension}").' / '.($columnDimension?->code->code ?? "Unclassified {$dimension}"),
                     'version' => ($scheme?->classification->version ?? 'Unavailable').' / '.($columnDimension?->classification->version ?? 'Unavailable'),
                     'location' => is_array($records) && $inputRow !== null ? "input #{$inputId} row {$inputRow}" : ($sourceRow instanceof SourceRow ? "source row {$sourceRow->source_row_id}" : "account row #{$row->id}"),
                     'amount' => $row->value === null ? 'Unavailable' : (string) $row->value,
@@ -158,7 +165,7 @@ class NhaAccountResultService
             'status' => $status,
             'reason' => $status === 'Ready'
                 ? 'All recorded current expenditure is jointly classified; national completeness is not implied.'
-                : "Only rows with both HF and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$hf['reason'],
+                : "Only rows with both {$rowDimension} and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$hf['reason'],
             'rows' => $groups,
             'columns' => $columns,
             'column_totals' => array_map($formatCross, $columnTotals),

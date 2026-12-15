@@ -94,6 +94,42 @@ test('financing by function reports jointly classified evidence and reconciles',
         ->toContain('HF x HC', 'HF.1.1 / HC.1.1');
 });
 
+test('function by provider reconciles joint current expenditure including actual zero', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011', 'service_description' => 'Inpatient detail'];
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Health-care function by provider (HC × HP)')->assertSee('Inpatient detail')
+        ->assertViewHas('result', fn (array $result): bool => $result['hc_hp']['status'] === 'Ready'
+            && $result['hc_hp']['total'] === $result['che']
+            && $result['capital'] === '15.00'
+            && $result['hc_hp']['rows']['SHA-2011:HC.1.1']['cells']['SHA-2011:HP.1'] === '100.00'
+            && $result['hc_hp']['rows']['SHA-2011:HC.2']['cells']['SHA-2011:HP.2'] === '0.00'
+            && $result['hc_hp']['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '0.00']);
+});
+
+test('function by provider never combines independently classified evidence', function () {
+    $account = ShaAccount::factory()->create(['created_by_user_id' => $this->actor->id]);
+    ShaAccountRow::factory()->withCoordinates(['HP' => 'HP.1'])->create([
+        'sha_account_id' => $account->id, 'value' => '100.00',
+    ]);
+    ShaAccountRow::factory()->withCoordinates(['HC' => 'HC.2'])->create([
+        'sha_account_id' => $account->id, 'value' => '20.00',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertViewHas('result', fn (array $result): bool => $result['hc_hp']['status'] === 'Unavailable'
+            && $result['hc_hp']['total'] === null && $result['hc_hp']['rows'] === []
+            && $result['hc_hp']['unclassified'] === '120.00');
+});
+
 test('financing by function is not partial because provider coverage differs', function () {
     $rows = nhaRows();
     $rows[1]['value'] = '20.00';
@@ -328,7 +364,10 @@ test('cross-table reports partial joint coverage from multiple inputs', function
     ]);
     $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
         ->assertSuccessful()->assertSee('Jointly classified total: 100.00')->assertSee('Unclassified joint expenditure: 20.00')
-        ->assertViewHas('result', fn (array $result): bool => $result['che'] === '120.00' && $result['hf_hp']['status'] === 'Partial');
+        ->assertViewHas('result', fn (array $result): bool => $result['che'] === '120.00' && $result['hf_hp']['status'] === 'Partial'
+            && $result['hc_hp']['status'] === 'Partial' && $result['hc_hp']['total'] === '100.00'
+            && $result['hc_hp']['unclassified'] === '20.00'
+            && count($result['hc_hp']['columns']) === 1);
 });
 
 test('one pinned input assembles a governed account shared by Tables and Dashboard and exports', function () {
@@ -426,7 +465,10 @@ test('complementary inputs supply provider classifications and missing coverage 
         ->assertSuccessful()->assertSee('Jointly classified total: 120.00')
         ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['status'] === 'Ready'
             && $result['hf_hp']['total'] === '120.00'
-            && $result['hf_hp']['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '20.00']);
+            && $result['hf_hp']['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '20.00']
+            && $result['hc_hp']['status'] === 'Ready' && $result['hc_hp']['total'] === $result['che']
+            && $result['hc_hp']['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '20.00']
+            && $result['hc_hp']['rows']['SHA-2011:HC.2']['total'] === '20.00');
 
     unset($rows[1]['HP'], $rows[1]['HP_version']);
     $missing = ExchangeDataset::create([

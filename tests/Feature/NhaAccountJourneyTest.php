@@ -84,9 +84,40 @@ test('financing by function reports jointly classified evidence and reconciles',
         ->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Ready'
             && $result['hf_hc']['total'] === '100.00'
             && $result['hf_hc']['rows']['SHA-2011:HF.1.1']['cells'] === ['SHA-2011:HC.1.1' => '100.00', 'SHA-2011:HC.2' => '0.00']
+            && $result['hf_hc']['rows']['SHA-2011:HF.1.1']['total'] === $result['che']
             && $result['hf_hc']['column_totals'] === ['SHA-2011:HC.1.1' => '100.00', 'SHA-2011:HC.2' => '0.00']);
     expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
         ->toContain('HF x HC', 'HF.1.1 / HC.1.1');
+});
+
+test('financing by function is not partial because provider coverage differs', function () {
+    $rows = nhaRows();
+    $rows[1]['value'] = '20.00';
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Ready'
+            && $result['hf_hc']['total'] === '120.00' && $result['che'] === '120.00');
+});
+
+test('financing by function reports failed account reconciliation', function () {
+    [$round, $dataset] = nhaJourney($this->actor, nhaRows());
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+        'expected_total' => '999',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Account reconciliation')
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Partial'
+            && $result['hf_hc']['total'] === '100.00'
+            && collect($result['hf_hc']['findings'])->contains(fn (string $finding): bool => str_contains($finding, 'FAIL')));
 });
 
 test('financing by function identifies incomplete complementary evidence without inventing cells', function () {

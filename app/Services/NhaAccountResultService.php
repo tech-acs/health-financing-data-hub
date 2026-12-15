@@ -68,8 +68,10 @@ class NhaAccountResultService
                 continue;
             }
             $status = $check->getAttribute('status');
-            if ($dimension === 'HC' && $status === ShaReconciliationStatus::InsufficientData
-                && in_array($check->check_type, ['matrix_margin_consistency', 'matrix_HP_HF', 'matrix_HC_HP'], true)) {
+            if ($dimension === 'HC' && (
+                in_array($check->check_type, ['matrix_HP_HF', 'matrix_HC_HP'], true)
+                || ($check->check_type === 'matrix_margin_consistency' && $rows->contains(fn (ShaAccountRow $row): bool => $row->coordinate('HP') === null))
+            )) {
                 continue;
             }
             if ($status === ShaReconciliationStatus::Fail || $status === ShaReconciliationStatus::InsufficientData) {

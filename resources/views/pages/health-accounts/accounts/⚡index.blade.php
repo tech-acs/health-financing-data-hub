@@ -7,6 +7,7 @@ use App\Models\ShaAccount;
 use App\Models\ShaBalancingAdjustment;
 use App\Models\ShaReconciliationCheck;
 use App\Services\ShaAccountService;
+use App\Services\NhaRevenueService;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -33,6 +34,18 @@ new class extends Component
     public string $sourceSelectionReason = '';
 
     public array $additionalInputs = [];
+
+    public array $revenueInputs = [];
+
+    public function addRevenueInput(): void
+    {
+        $this->revenueInputs[] = ['exchange_dataset_id' => '', 'coverage' => '', 'reason' => ''];
+    }
+
+    public function removeRevenueInput(int $index): void
+    {
+        array_splice($this->revenueInputs, $index, 1);
+    }
 
     public array $evidenceDecisions = [];
 
@@ -75,8 +88,8 @@ new class extends Component
 
     private function selectedEvidenceInputs(): array
     {
-        return [['exchange_dataset_id' => $this->exchangeDatasetId, 'role' => 'Primary expenditure evidence',
-            'coverage' => $this->period.' / '.$this->geography, 'reason' => $this->sourceSelectionReason], ...array_values($this->additionalInputs)];
+        return [...($this->exchangeDatasetId === '' ? [] : [['exchange_dataset_id' => $this->exchangeDatasetId, 'role' => 'Primary expenditure evidence',
+            'coverage' => $this->period.' / '.$this->geography, 'reason' => $this->sourceSelectionReason]]), ...array_values($this->additionalInputs)];
     }
 
     public function updatedAdditionalInputs(): void
@@ -225,7 +238,7 @@ new class extends Component
             'accounting_round_id' => $this->activeRoundId(),
         ];
         $allocations = array_values(array_map(fn (array $allocation): array => [...$allocation, 'splits' => array_values($allocation['splits'])], $this->allocations));
-        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, 'inputs' => $this->selectedEvidenceInputs(), 'allocations' => $allocations, 'evidence_decisions' => $this->evidenceDecisions]);
+        $account = $this->accountService->assembleFromExchange(auth()->user(), [...$attributes, ...($this->selectedEvidenceInputs() === [] ? [] : ['inputs' => $this->selectedEvidenceInputs()]), ...($this->revenueInputs === [] ? [] : ['revenue_inputs' => array_values($this->revenueInputs)]), 'allocations' => $allocations, 'evidence_decisions' => $this->evidenceDecisions]);
         $this->message = 'Draft SHA account assembled for review.';
         $this->view = 'index';
         $this->redirectRoute('applications.nha.tables', ['account' => $account->id], navigate: true);
@@ -337,11 +350,17 @@ new class extends Component
     }
 
     #[Computed]
+    public function revenueCandidates(): Collection
+    {
+        return auth()->user()->can('view:exchange-datasets') ? app(NhaRevenueService::class)->candidates(auth()->user()) : collect();
+    }
+
+    #[Computed]
     public function exchangeScopes(): Collection
     {
         $inputs = $this->exchangeDatasetId === '' ? $this->exchangeInputs : $this->exchangeInputs->where('id', (int) $this->exchangeDatasetId);
 
-        return $inputs->flatMap(fn ($input) => collect($input->records)->pluck('data')
+        return $inputs->concat($this->revenueCandidates)->flatMap(fn ($input) => collect($input->records)->pluck('data')
             ->filter(fn ($data) => is_array($data) && filled($data['period'] ?? null) && filled($data['geography'] ?? null))
             ->map(fn ($data) => ['period' => $data['period'], 'geography' => $data['geography']]))
             ->unique(fn (array $scope): string => $scope['period'].':'.$scope['geography'])->values();
@@ -482,7 +501,7 @@ new class extends Component
     @endphp
     <x-layout.breadcrumbs :items="[['label' => 'Applications'], ['label' => 'Health Accounts'], ['label' => $breadcrumbLabels[$view] ?? 'Accounts']]" />
     @if ($view === 'create')
-        <x-layout.page-header eyebrow="Applications / Health Accounts" title="Assemble SHA account" description="Bind a compatible, pinned Exchange version to an accounting round and assemble an account for review.">
+        <x-layout.page-header eyebrow="Applications / Health Accounts" title="Assemble SHA account" description="Select pinned expenditure and/or financing-revenue versions for an accounting round. Revenue remains separate from CHE.">
             <x-slot name="actions"><x-ui.button :href="route('workspace.sha.accounts.view', ['shaView' => 'sha-accounts'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Back to accounts</x-ui.button></x-slot>
         </x-layout.page-header>
 
@@ -498,16 +517,18 @@ new class extends Component
                         <div class="md:col-span-2">
                             @if (! auth()->user()->can('view:exchange-datasets'))
                                 <x-ui.alert variant="warning" title="Exchange access required">Ask an administrator for Exchange dataset access before binding an input.</x-ui.alert>
-                            @elseif ($this->exchangeInputs->isEmpty())
+                            @elseif ($this->exchangeInputs->isEmpty() && $this->revenueCandidates->isEmpty())
                                 <x-ui.empty-state title="No compatible warehouse versions" description="Ask a manager to prepare and admit data matching the Health Accounts field meanings and SHA classifications. Non-NHA datasets remain available in the data warehouse." icon="accounts" />
                             @else
-                                <x-ui.select id="account-exchange-version" label="Pinned Exchange input version" wire:model.live="exchangeDatasetId" required>
-                                    <option value="">Select exact version</option>
+                                <x-ui.select id="account-exchange-version" label="Pinned expenditure version (optional when reporting revenue only)" wire:model.live="exchangeDatasetId">
+                                    <option value="">No expenditure evidence — CHE unavailable</option>
                                     @foreach ($this->exchangeInputs as $input)
                                         <option value="{{ $input->id }}">{{ $input->metadata['name'] ?? $input->metadata['dataset_key'] ?? 'Dataset' }} · version {{ $input->version_number ?? $input->id }} · {{ $input->metadata['coverage'] ?? 'Coverage unspecified' }}</option>
                                     @endforeach
                                 </x-ui.select>
-                                <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
+                                @if ($exchangeDatasetId !== '')
+                                    <div class="mt-4"><x-ui.textarea id="account-source-selection" label="Why this evidence is authoritative for this account" wire:model="sourceSelectionReason" required hint="Record your Health Accounts selection decision; other Exchange evidence remains available for other uses." /></div>
+                                @endif
                                 @foreach ($additionalInputs as $index => $input)
                                     <fieldset class="mt-4 grid gap-4 border border-border p-4 sm:grid-cols-2" wire:key="nha-input-{{ $index }}">
                                         <legend class="font-semibold text-foreground">Complementary input {{ $index + 2 }}</legend>
@@ -524,7 +545,27 @@ new class extends Component
                                     </fieldset>
                                 @endforeach
                                  <x-ui.button class="mt-4" type="button" variant="secondary" wire:click="addInput">Add complementary input</x-ui.button>
-                                 @error('inputs') <x-ui.alert variant="danger" title="Inputs cannot be combined">{{ $message }}</x-ui.alert> @enderror
+                                  @error('inputs') <x-ui.alert variant="danger" title="Inputs cannot be combined">{{ $message }}</x-ui.alert> @enderror
+                                  <section class="mt-4 space-y-4 border-t border-border pt-4" aria-label="Financing revenue evidence">
+                                      <h3 class="font-semibold text-foreground">Financing revenue (FS × HF) — separate from CHE</h3>
+                                      <p class="text-sm text-muted">Optionally select exact revenue versions for the same round. Revenue is never added to current expenditure; overlapping revenue cells must be resolved upstream.</p>
+                                      @foreach ($revenueInputs as $index => $input)
+                                          <fieldset class="grid gap-4 border border-border p-4 sm:grid-cols-2" wire:key="revenue-input-{{ $index }}">
+                                              <legend class="font-semibold text-foreground">Revenue version {{ $index + 1 }}</legend>
+                                              <x-ui.select :id="'revenue-version-'.$index" label="Pinned revenue version" wire:model="revenueInputs.{{ $index }}.exchange_dataset_id" required>
+                                                  <option value="">Select exact version</option>
+                                                  @foreach ($this->revenueCandidates as $candidate)
+                                                      <option value="{{ $candidate->id }}">{{ $candidate->metadata['name'] ?? $candidate->metadata['dataset_key'] ?? 'Revenue dataset' }} · version {{ $candidate->version_number ?? $candidate->id }}</option>
+                                                  @endforeach
+                                              </x-ui.select>
+                                              <x-ui.input :id="'revenue-coverage-'.$index" label="Revenue coverage" wire:model="revenueInputs.{{ $index }}.coverage" required />
+                                              <x-ui.textarea :id="'revenue-reason-'.$index" label="Selection rationale" wire:model="revenueInputs.{{ $index }}.reason" required />
+                                              <x-ui.button type="button" variant="secondary" wire:click="removeRevenueInput({{ $index }})">Remove revenue version</x-ui.button>
+                                          </fieldset>
+                                      @endforeach
+                                      <x-ui.button type="button" variant="secondary" wire:click="addRevenueInput">Add revenue version</x-ui.button>
+                                      @error('revenue_inputs') <x-ui.alert variant="danger" title="Revenue evidence unavailable">{{ $message }}</x-ui.alert> @enderror
+                                  </section>
                                  <section class="mt-4 space-y-4 border-t border-border pt-4" aria-label="Competing evidence">
                                      <x-ui.button type="button" variant="secondary" wire:click="inspectEvidence" wire:loading.attr="disabled" wire:target="inspectEvidence">Inspect overlapping evidence</x-ui.button>
                                      @if ($evidenceTotal !== null)

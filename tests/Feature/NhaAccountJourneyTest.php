@@ -63,6 +63,32 @@ function nhaRows(): array
     ];
 }
 
+function nhaRevenueDataset(User $actor, array $rows, array $conditions = []): ExchangeDataset
+{
+    $fields = [
+        ['name' => 'period', 'type' => 'string', 'meaning' => 'reporting period'],
+        ['name' => 'geography', 'type' => 'string', 'meaning' => 'reporting geography'],
+        ['name' => 'value', 'type' => 'decimal', 'meaning' => 'financing scheme revenue amount', 'currency' => 'ETB'],
+        ['name' => 'FS', 'type' => 'string', 'meaning' => 'SHA 2011 financing source'],
+        ['name' => 'FS_version', 'type' => 'string', 'meaning' => 'SHA classification version'],
+        ['name' => 'HF', 'type' => 'string', 'meaning' => 'SHA 2011 health financing scheme'],
+        ['name' => 'HF_version', 'type' => 'string', 'meaning' => 'SHA classification version'],
+    ];
+
+    return ExchangeDataset::create([
+        'country_code' => $actor->country_code, 'output_name' => 'scheme-revenue', 'version_number' => 1,
+        'metadata' => ['dataset_key' => 'scheme-revenue', 'data_type' => 'REVENUE', 'accounting_basis' => 'cash',
+            'fields' => $fields, 'quality' => ['status' => 'PASSED'], 'access_conditions' => $conditions],
+        'records' => array_map(fn (array $row): array => ['data' => $row], $rows),
+    ]);
+}
+
+function nhaRevenueRow(string $source = 'FS.1', string $scheme = 'HF.1.1', string $value = '130.00'): array
+{
+    return ['period' => '2024', 'geography' => 'national', 'value' => $value,
+        'FS' => $source, 'FS_version' => 'SHA-2011', 'HF' => $scheme, 'HF_version' => 'SHA-2011'];
+}
+
 beforeEach(function () {
     $this->seed(IchaCodeListSeeder::class);
     $this->actor = User::factory()->administrator()->create();
@@ -632,6 +658,156 @@ test('invalid classification and incompatible scope cannot assemble an account',
         'source_selection_reason' => 'This prepared version is authoritative for this scope.',
     ]))->toThrow(ValidationException::class);
     $this->actingAs($actor)->get(route('applications.nha.tables', ['account' => 'invalid']))->assertNotFound();
+});
+
+test('revenue evidence cannot be assembled as expenditure even when it has expenditure-shaped fields', function () {
+    [$round, $dataset] = nhaJourney($this->actor, nhaRows());
+    $revenue = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'revenue', 'version_number' => 1,
+        'metadata' => [...$dataset->metadata, 'data_type' => 'REVENUE'],
+        'records' => $dataset->records,
+    ]);
+
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $revenue->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This version contains financing scheme revenue.',
+    ]))->toThrow(ValidationException::class);
+});
+
+test('pinned revenue versions produce a separate FS by HF table without increasing CHE', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $first = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $second = nhaRevenueDataset($this->actor, [nhaRevenueRow('FS.2', 'HF.2', '20.00')]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'Expenditure version covers the recorded services.',
+        'revenue_inputs' => [
+            ['exchange_dataset_id' => $first->id, 'coverage' => 'Public revenue', 'reason' => 'Government scheme revenues are observed.'],
+            ['exchange_dataset_id' => $second->id, 'coverage' => 'Insurance revenue', 'reason' => 'Insurance scheme revenues are observed.'],
+        ],
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing revenues by source and scheme')
+        ->assertSee('Revenue differs from recorded CHE')
+        ->assertViewHas('result', fn (array $result): bool => $result['che'] === '100.00'
+            && $result['fs_hf']['total'] === '150.00' && $result['fs_hf']['status'] === 'Ready'
+            && $result['fs_hf']['rows']['SHA-2011:FS.1']['cells']['SHA-2011:HF.1.1'] === '130.00'
+            && $result['fs_hf']['column_totals']['SHA-2011:HF.2'] === '20.00');
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
+        ->toContain('FS x HF revenue', 'Financing revenue (not CHE)', '150.00');
+});
+
+test('revenue-only account leaves CHE unavailable instead of manufacturing expenditure', function () {
+    [$round] = nhaJourney($this->actor, nhaRows());
+    $revenue = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national',
+        'version' => 'sha-account-v1', 'revenue_inputs' => [
+            ['exchange_dataset_id' => $revenue->id, 'coverage' => 'National', 'reason' => 'Observed scheme revenue for this round.'],
+        ],
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing revenue total: 130.00')
+        ->assertViewHas('result', fn (array $result): bool => $result['che'] === null
+            && $result['hc']['status'] === 'Unavailable'
+            && $result['currency'] === 'ETB'
+            && $result['fs_hf']['total'] === '130.00');
+});
+
+test('analyst can choose a pinned revenue version in the account form', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $revenue = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $this->withSession([PersistAccountingRound::SESSION_KEY => $round->id]);
+
+    Livewire::actingAs($this->actor)->test('pages::health-accounts.accounts.index')
+        ->set('view', 'create')
+        ->set('period', '2024')
+        ->set('geography', 'national')
+        ->set('exchangeDatasetId', (string) $expenditure->id)
+        ->set('sourceSelectionReason', 'The selected version records actual expenditure.')
+        ->call('addRevenueInput')
+        ->assertSee('Financing revenue (FS × HF)')
+        ->set('revenueInputs.0.exchange_dataset_id', (string) $revenue->id)
+        ->set('revenueInputs.0.coverage', 'National')
+        ->set('revenueInputs.0.reason', 'Observed revenue for this accounting period.')
+        ->call('assemble')
+        ->assertHasNoErrors();
+
+    $account = ShaAccount::query()->latest('id')->firstOrFail();
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Financing revenue total: 130.00');
+});
+
+test('overlapping or incompletely classified revenue cannot manufacture a table', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $first = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $overlap = nhaRevenueDataset($this->actor, [nhaRevenueRow(value: '50.00')]);
+    $attributes = [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'Expenditure version covers the recorded services.',
+        'revenue_inputs' => [
+            ['exchange_dataset_id' => $first->id, 'coverage' => 'National', 'reason' => 'Observed financing scheme revenue.'],
+            ['exchange_dataset_id' => $overlap->id, 'coverage' => 'National', 'reason' => 'Competing financing scheme revenue.'],
+        ],
+    ];
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes))
+        ->toThrow(ValidationException::class);
+    $unclassified = nhaRevenueDataset($this->actor, [array_diff_key(nhaRevenueRow(), array_flip(['FS', 'FS_version']))]);
+    $attributes['revenue_inputs'] = [['exchange_dataset_id' => $unclassified->id, 'coverage' => 'National', 'reason' => 'Observed revenue with missing classification.']];
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes))
+        ->toThrow(ValidationException::class);
+});
+
+test('revenue from a different scope or currency cannot enter the selected round', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $differentPeriod = nhaRevenueDataset($this->actor, [[...nhaRevenueRow(), 'period' => '2023']]);
+    $attributes = [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'The version records current expenditure in the selected period.',
+        'revenue_inputs' => [['exchange_dataset_id' => $differentPeriod->id, 'coverage' => 'Prior year', 'reason' => 'Observed scheme revenue in another year.']],
+    ];
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes))
+        ->toThrow(ValidationException::class);
+
+    $differentCurrency = nhaRevenueDataset($this->actor, [nhaRevenueRow()]);
+    $usdFields = array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'USD'] : $field, $differentCurrency->metadata['fields']);
+    $usd = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'usd-revenue',
+        'metadata' => [...$differentCurrency->metadata, 'fields' => $usdFields], 'records' => $differentCurrency->records,
+    ]);
+    $attributes['revenue_inputs'][0]['exchange_dataset_id'] = $usd->id;
+    expect(fn () => app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes))
+        ->toThrow(ValidationException::class);
+});
+
+test('revenue authorization is rechecked for view and denied export', function () {
+    [$round, $expenditure] = nhaJourney($this->actor, nhaRows());
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'concepts' => ['health_expenditure'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'operations' => ['access', 'transformation', 'reuse', 'export'],
+    ]);
+    $grant->authorizedUsers()->attach($this->actor->id);
+    $revenue = nhaRevenueDataset($this->actor, [nhaRevenueRow()], [
+        ['grant_id' => $grant->id, 'scope' => ['concept' => 'health_expenditure', 'period' => '2024', 'geography' => 'national']],
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $expenditure->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'Expenditure version covers the recorded services.',
+        'revenue_inputs' => [['exchange_dataset_id' => $revenue->id, 'coverage' => 'National', 'reason' => 'Observed financing scheme revenue.']],
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.account.csv', $account))->assertSuccessful();
+    $grant->update(['operations' => ['access', 'transformation', 'reuse']]);
+    $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
+    $this->get(route('applications.nha.account.pdf', $account))->assertForbidden();
+    $grant->update(['status' => 'REVOKED']);
+    $this->get(route('applications.nha.tables', ['account' => $account->id]))->assertNotFound();
 });
 
 test('overlapping parent and child codes are rejected before creating a result', function () {

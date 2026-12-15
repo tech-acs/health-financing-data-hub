@@ -42,7 +42,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ShaAccountService
 {
-    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService, private readonly ExchangeDatasetService $exchange, private readonly DatasetDependencyService $dependencies, private readonly SourceAuthorizationGrantService $grants) {}
+    public function __construct(private readonly ApprovalService $approvalService, private readonly ShaReconciliationService $reconciliationService, private readonly ExchangeDatasetService $exchange, private readonly DatasetDependencyService $dependencies, private readonly SourceAuthorizationGrantService $grants, private readonly NhaRevenueService $revenues) {}
 
     public function viewAccount(User $actor, ShaAccount $account): ShaAccount
     {
@@ -140,7 +140,7 @@ class ShaAccountService
         }
 
         return ($dataset->metadata['quality']['status'] ?? null) === 'PASSED'
-            && ! in_array($dataset->metadata['data_type'] ?? 'OBSERVED', ['MODELED', 'PROJECTED'], true);
+            && ($dataset->metadata['data_type'] ?? 'OBSERVED') === 'OBSERVED';
     }
 
     /** @param array<string, mixed> $attributes */
@@ -149,16 +149,20 @@ class ShaAccountService
         Gate::forUser($analyst)->authorize('create', ShaAccount::class);
         $validated = validator($attributes, [
             'accounting_round_id' => ['required', 'integer'],
-            'exchange_dataset_id' => ['required_without:inputs', 'integer'],
-            'inputs' => ['required_without:exchange_dataset_id', 'array', 'min:1'],
+            'exchange_dataset_id' => ['required_without_all:inputs,revenue_inputs', 'integer'],
+            'inputs' => ['required_without_all:exchange_dataset_id,revenue_inputs', 'array', 'min:1'],
             'inputs.*.exchange_dataset_id' => ['required', 'integer', 'distinct'],
             'inputs.*.role' => ['required', 'string', 'min:2', 'max:100'],
             'inputs.*.coverage' => ['required', 'string', 'min:2', 'max:200'],
             'inputs.*.reason' => ['required', 'string', 'min:10', 'max:2000'],
+            'revenue_inputs' => ['sometimes', 'array', 'min:1'],
+            'revenue_inputs.*.exchange_dataset_id' => ['required', 'integer', 'distinct'],
+            'revenue_inputs.*.coverage' => ['required', 'string', 'min:2', 'max:200'],
+            'revenue_inputs.*.reason' => ['required', 'string', 'min:10', 'max:2000'],
             'period' => ['required', 'string', 'max:50'],
             'geography' => ['required', 'string', 'max:100'],
             'version' => ['required', 'string', 'max:50'],
-            'source_selection_reason' => ['required_without:inputs', 'string', 'min:10', 'max:2000'],
+            'source_selection_reason' => ['required_with:exchange_dataset_id', 'string', 'min:10', 'max:2000'],
             'expected_total' => ['nullable', 'numeric'],
             'allocations' => ['sometimes', 'array'],
             'allocations.*.row' => ['required', 'integer', 'min:1', 'distinct'],
@@ -176,11 +180,11 @@ class ShaAccountService
         if ($round->getRawOriginal('status') !== 'OPEN' || ! $round->periods->contains('label', $validated['period'])) {
             throw ValidationException::withMessages(['accounting_round_id' => 'Choose an open round that declares this reporting period.']);
         }
-        $selections = $validated['inputs'] ?? [[
+        $selections = $validated['inputs'] ?? (isset($validated['exchange_dataset_id']) ? [[
             'exchange_dataset_id' => $validated['exchange_dataset_id'],
             'role' => 'Primary expenditure evidence', 'coverage' => $validated['period'].' / '.$validated['geography'],
             'reason' => $validated['source_selection_reason'],
-        ]];
+        ]] : []);
         $datasets = collect();
         $records = collect();
         $currency = $round->reporting_currency;
@@ -276,13 +280,20 @@ class ShaAccountService
             throw ValidationException::withMessages(['allocations' => 'Proportional allocation with multiple inputs is not yet supported. Prepare allocated input versions first.']);
         }
 
-        return DB::transaction(function () use ($analyst, $validated, $round, $datasets, $records, $currency, $allocations, $weights, $resolved): ShaAccount {
+        $revenue = isset($validated['revenue_inputs'])
+            ? $this->revenues->select($analyst, $round, $validated['period'], $validated['geography'], $validated['revenue_inputs'])
+            : null;
+        if ($revenue !== null && collect($revenue['inputs'])->pluck('exchange_version_id')->intersect($datasets->pluck('dataset.id'))->isNotEmpty()) {
+            throw ValidationException::withMessages(['revenue_inputs' => 'The same version cannot be both revenue and expenditure evidence.']);
+        }
+
+        return DB::transaction(function () use ($analyst, $validated, $round, $datasets, $records, $currency, $allocations, $weights, $resolved, $revenue): ShaAccount {
             $account = ShaAccount::create([
                 'account_id' => (string) Str::uuid(), 'country_code' => $analyst->country_code,
                 'accounting_round_id' => $round->id, 'period' => $validated['period'], 'geography' => $validated['geography'],
                 'version' => $validated['version'], 'status' => ShaAccountStatus::Draft,
                 'method_version' => $round->methodology_version, 'created_by_user_id' => $analyst->id,
-                'is_partial' => false, 'source_lineage' => $datasets->map(fn (array $input): array => [
+                'is_partial' => false, 'revenue_evidence' => $revenue, 'source_lineage' => [...$datasets->map(fn (array $input): array => [
                     'exchange_version_id' => $input['dataset']->id, 'version_number' => $input['dataset']->version_number,
                     'dataset_key' => $input['dataset']->metadata['dataset_key'] ?? null,
                     'role' => $input['selection']['role'], 'coverage' => $input['selection']['coverage'],
@@ -290,7 +301,7 @@ class ShaAccountService
                     'processing_provenance' => $input['dataset']->metadata['provenance'] ?? null,
                     'evidence_decisions' => collect($resolved)->filter(fn (array $decision): bool => $decision['candidates'][0]['exchange_version_id'] === $input['dataset']->id)
                         ->unique(fn (array $decision): string => implode(',', array_column($decision['candidates'], 'id')))->values()->all(),
-                ])->all(),
+                ])->all(), ...($revenue['inputs'] ?? [])],
                 'mapping_lineage' => $datasets->count() === 1
                     ? ($datasets->first()['dataset']->metadata['provenance']['mappings'] ?? [])
                     : $datasets->map(fn (array $input): array => [
@@ -346,6 +357,9 @@ class ShaAccountService
             }
             foreach ($datasets as $input) {
                 $this->dependencies->record($analyst->country_code, 'exchange', $input['dataset']->id, 'sha_account', $account->id);
+            }
+            foreach ($revenue['inputs'] ?? [] as $input) {
+                $this->dependencies->record($analyst->country_code, 'exchange', $input['exchange_version_id'], 'sha_account', $account->id);
             }
             $this->reconciliationService->run($account);
             $this->reconcile($account, isset($validated['expected_total']) ? (float) $validated['expected_total'] : null);

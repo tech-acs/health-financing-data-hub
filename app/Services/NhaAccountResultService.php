@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\ShaCoverageStatus;
 use App\Enums\ShaReconciliationStatus;
+use App\Models\AccountingRound;
 use App\Models\ExchangeDataset;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
@@ -16,10 +17,12 @@ use Illuminate\Support\Collection;
 /**
  * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
  * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>, details: list<array{code: string, version: string, location: string, amount: string, source: string}>}
- * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable, hc_hp: NhaCrossTable}
+ * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable, hc_hp: NhaCrossTable, fs_hf: array<string, mixed>}
  */
 class NhaAccountResultService
 {
+    public function __construct(private readonly NhaRevenueService $revenues) {}
+
     /** @return NhaResult */
     public function result(ShaAccount $account): array
     {
@@ -31,10 +34,13 @@ class NhaAccountResultService
         $inputRecords = $inputs->map(fn (ExchangeDataset $dataset): array => $dataset->records);
         $sourceRowIds = collect($account->source_lineage ?? [])->pluck('source_row_id')->filter()->all();
         $sourceRows = SourceRow::query()->where('country_code', $account->country_code)->whereIn('source_row_id', $sourceRowIds)->get()->keyBy('source_row_id');
+        $round = $account->accountingRound;
 
         return [
             'account' => $account,
-            'currency' => $account->rows->first()?->unit,
+            'currency' => $account->rows->isEmpty()
+                ? ($round instanceof AccountingRound ? $round->reporting_currency : null)
+                : $account->rows->first()->unit,
             'che' => $current->isEmpty() || $current->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($current),
             'capital' => $capital->isEmpty() || $capital->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($capital),
             'hc' => $this->table($current, 'HC'),
@@ -43,6 +49,8 @@ class NhaAccountResultService
             'hf_hp' => $this->crossTable($current, $account, 'HP'),
             'hf_hc' => $this->crossTable($current, $account, 'HC', $inputRecords, $sourceRows),
             'hc_hp' => $this->crossTable($current, $account, 'HP', $inputRecords, $sourceRows, 'HC'),
+            'fs_hf' => $this->revenues->table($account->revenue_evidence, $round instanceof AccountingRound ? $round->loadMissing('classifications.codes') : null,
+                $current->isEmpty() || $current->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($current)),
         ];
     }
 

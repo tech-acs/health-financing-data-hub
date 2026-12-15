@@ -100,6 +100,21 @@ class NhaAccountController extends Controller
                     $this->writeCsv($stream, $result, [$section, '', $section === 'CHE' ? 'Recorded current health expenditure' : 'Capital expenditure (excluded from CHE)', $result[$key], $result['currency'], '']);
                 }
             }
+            $revenue = $result['fs_hf'];
+            $this->writeCsv($stream, $result, ['FS x HF revenue', '', $revenue['status'].': '.$revenue['reason'], '', $result['currency'] ?? '', '']);
+            foreach ($revenue['findings'] as $finding) {
+                $this->writeCsv($stream, $result, ['FS x HF revenue finding', '', $finding, '', $result['currency'] ?? '', '']);
+            }
+            foreach ($revenue['rows'] as $row) {
+                foreach ($row['cells'] as $key => $amount) {
+                    $column = $revenue['columns'][$key];
+                    $this->writeCsv($stream, $result, ['FS x HF revenue', $row['code'].' / '.$column['code'], $row['label'].' / '.$column['label'], $amount, $result['currency'], $row['version'].' / '.$column['version']]);
+                }
+                $this->writeCsv($stream, $result, ['FS x HF revenue row total', $row['code'], $row['label'], $row['total'], $result['currency'], $row['version']]);
+            }
+            if ($revenue['total'] !== null) {
+                $this->writeCsv($stream, $result, ['FS x HF revenue total', '', 'Financing revenue (not CHE)', $revenue['total'], $result['currency'], '']);
+            }
             fclose($stream);
         }, "nha-account-{$account->id}-working.csv", ['Content-Type' => 'text/csv; charset=UTF-8', 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, no-store']);
     }

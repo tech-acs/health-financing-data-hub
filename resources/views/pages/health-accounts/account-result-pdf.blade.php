@@ -8,6 +8,17 @@
     @foreach ($result['account']->source_lineage ?? [] as $source)
         <p>Input: warehouse #{{ $source['exchange_version_id'] ?? 'Unavailable' }} version {{ $source['version_number'] ?? 'Unavailable' }} · Selection: {{ $source['selection_reason'] ?? 'Not recorded' }}</p>
     @endforeach
+    @php $revenue = $result['fs_hf']; @endphp
+    <h2>Financing revenues (FS × HF) — {{ $revenue['status'] }}</h2>
+    <p>{{ $revenue['reason'] }} Revenue is not CHE; timing, reserves and accounting adjustments can differ.</p>
+    @foreach ($revenue['findings'] as $finding)<p>{{ $finding }}</p>@endforeach
+    @foreach ($revenue['inputs'] as $input)<p>Revenue version #{{ $input['exchange_version_id'] }} · {{ $input['coverage'] }} · {{ $input['selection_reason'] }} · {{ $input['accounting_basis'] }}</p>@endforeach
+    @if ($revenue['total'] !== null)
+        <table><thead><tr><th>Financing source (FS)</th>@foreach ($revenue['columns'] as $column)<th>{{ $column['code'] }} {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th>Revenue total</th></tr></thead><tbody>
+            @foreach ($revenue['rows'] as $row)<tr><th>{{ $row['code'] }} {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($revenue['columns'] as $key => $column)<td>{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td>{{ $row['total'] }}</td></tr>@endforeach
+            <tr><th>Revenue total</th>@foreach ($revenue['columns'] as $key => $column)<td>{{ $revenue['column_totals'][$key] }}</td>@endforeach<td>{{ $revenue['total'] }}</td></tr>
+        </tbody></table>
+    @endif
     <p>Mapping lineage: {{ json_encode($result['account']->mapping_lineage ?? []) }}</p>
     <p>Limitations: {{ json_encode($result['account']->limitations ?? []) }}. Recorded expenditure may not represent national completeness.</p>
     <p>Recorded CHE: {{ $result['che'] ?? 'Unavailable' }} · Capital (separate): {{ $result['capital'] ?? 'Unavailable' }} {{ $result['currency'] }}</p>

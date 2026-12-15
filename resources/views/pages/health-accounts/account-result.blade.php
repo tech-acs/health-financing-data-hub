@@ -107,7 +107,7 @@
                     <h2 class="font-semibold text-foreground">Table coverage</h2>
                     <p class="mt-2 text-sm text-muted">Joint tables use only evidence classified in both dimensions. Unavailable does not mean zero.</p>
                     <ul class="mt-3 space-y-2 text-sm text-muted">
-                        @foreach (['hf_hc' => 'Financing scheme by function (HF × HC)', 'hf_hp' => 'Financing scheme by provider (HF × HP)', 'hc_hp' => 'Function by provider (HC × HP)'] as $key => $title)
+                         @foreach (['hf_hc' => 'Financing scheme by function (HF × HC)', 'hf_hp' => 'Financing scheme by provider (HF × HP)', 'hc_hp' => 'Function by provider (HC × HP)', 'fs_hf' => 'Financing revenues (FS × HF)'] as $key => $title)
                             <li>
                                 <span class="font-medium text-foreground">{{ $title }}: {{ $result[$key]['status'] }}</span> · {{ $result[$key]['reason'] }}
                                 @if ($result[$key]['findings'] !== [])
@@ -123,7 +123,10 @@
                 </x-ui.card>
                 <x-ui.card>
                     <h2 class="font-semibold text-foreground">Findings and limitations</h2>
-                    <p class="mt-2 text-sm text-muted">Revenue is not available as a separate account result. Financing-scheme expenditure must not be interpreted as revenue.</p>
+                     <p class="mt-2 text-sm text-muted">Financing revenue is separate from CHE. Timing, reserves and other accounting adjustments may cause differences between revenue and expenditure.</p>
+                     @if ($result['fs_hf']['status'] === 'Unavailable')
+                         <p class="mt-2 text-sm text-muted">Revenue is not available as a separate account result.</p>
+                     @endif
                     @if ($account->is_partial)
                         <p class="mt-2 text-sm text-warning">The account has partial coverage.</p>
                     @endif
@@ -157,6 +160,32 @@
                         @endif
                     </section>
                 @endforeach
+                @php $revenue = $result['fs_hf']; @endphp
+                <section aria-labelledby="fs-hf-heading" class="space-y-3 border-t border-border pt-6">
+                    <h2 id="fs-hf-heading" class="text-lg font-semibold text-foreground">Financing revenues by source and scheme (FS × HF)</h2>
+                    <p class="text-sm text-muted">{{ $revenue['status'] }} · {{ $revenue['reason'] }}</p>
+                    @foreach ($revenue['inputs'] as $input)
+                        <p class="text-sm text-muted">Revenue version #{{ $input['exchange_version_id'] }} · version {{ $input['version_number'] ?? 'Unavailable' }} · {{ $input['coverage'] }} · {{ $input['selection_reason'] }} · Basis: {{ $input['accounting_basis'] }}</p>
+                    @endforeach
+                    @foreach ($revenue['findings'] as $finding)
+                        <p class="text-sm text-warning" role="status">{{ $finding }}</p>
+                    @endforeach
+                    @if ($revenue['total'] !== null)
+                        <p class="text-sm font-medium text-foreground">Financing revenue total: {{ $revenue['total'] }} {{ $result['currency'] }} (not CHE).</p>
+                        <x-data.table>
+                            <table class="min-w-full divide-y divide-border text-left text-sm">
+                                <caption class="sr-only">FS × HF financing revenue for account {{ $account->version }}; scroll horizontally for all schemes</caption>
+                                <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3">Financing source (FS)</th>@foreach ($revenue['columns'] as $column)<th scope="col" class="px-5 py-3">{{ $column['code'] }} · {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th scope="col" class="px-5 py-3">Revenue total</th></tr></thead>
+                                <tbody class="divide-y divide-border">
+                                    @foreach ($revenue['rows'] as $row)
+                                        <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $row['total'] }}</td></tr>
+                                    @endforeach
+                                    <tr><th scope="row" class="px-5 py-3">Revenue total</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $revenue['column_totals'][$key] }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $revenue['total'] }}</td></tr>
+                                </tbody>
+                            </table>
+                        </x-data.table>
+                    @endif
+                </section>
                 @foreach (['hf_hc' => ['Financing scheme', 'function', 'HF', 'HC'], 'hf_hp' => ['Financing scheme', 'provider', 'HF', 'HP'], 'hc_hp' => ['Health-care function', 'provider', 'HC', 'HP']] as $crossKey => [$rowLabel, $crossLabel, $rowDimension, $crossDimension])
                 @php $cross = $result[$crossKey]; @endphp
                 <section aria-labelledby="{{ $crossKey }}-heading" class="space-y-3">

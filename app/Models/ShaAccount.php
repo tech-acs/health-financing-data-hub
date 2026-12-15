@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/** @property array<string, mixed>|null $revenue_evidence */
 class ShaAccount extends Model
 {
     /** @use HasFactory<ShaAccountFactory> */
@@ -17,11 +18,11 @@ class ShaAccount extends Model
 
     use HasInstanceScope;
 
-    protected $fillable = ['account_id', 'country_code', 'accounting_round_id', 'period', 'geography', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'is_partial', 'partial_scope', 'limitations', 'rejection_reason', 'decided_at', 'source_lineage', 'mapping_lineage'];
+    protected $fillable = ['account_id', 'country_code', 'accounting_round_id', 'period', 'geography', 'version', 'status', 'method_version', 'created_by_user_id', 'reviewer_user_id', 'approver_user_id', 'approval_work_id', 'is_partial', 'partial_scope', 'limitations', 'rejection_reason', 'decided_at', 'source_lineage', 'mapping_lineage', 'revenue_evidence'];
 
     protected function casts(): array
     {
-        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'limitations' => 'array', 'decided_at' => 'datetime'];
+        return ['status' => ShaAccountStatus::class, 'source_lineage' => 'array', 'mapping_lineage' => 'array', 'revenue_evidence' => 'array', 'is_partial' => 'boolean', 'partial_scope' => 'array', 'limitations' => 'array', 'decided_at' => 'datetime'];
     }
 
     /** @return HasMany<ShaAccountRow, $this> */

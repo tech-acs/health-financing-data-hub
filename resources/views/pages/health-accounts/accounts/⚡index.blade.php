@@ -62,9 +62,15 @@ new class extends Component
 
     public function estimateEvidence(): void
     {
+        $this->evidenceTotal = null;
         $this->evidenceTotal = $this->accountService->previewEvidence(auth()->user(), $this->selectedEvidenceInputs(),
             $this->period, $this->geography, $this->accountingRounds->firstWhere('id', $this->activeRoundId())->reporting_currency,
             $this->evidenceDecisions)['total'];
+    }
+
+    public function updatedEvidenceDecisions(): void
+    {
+        $this->evidenceTotal = null;
     }
 
     private function selectedEvidenceInputs(): array
@@ -539,6 +545,7 @@ new class extends Component
                                                  </div>
                                              @endforeach
                                              <x-ui.textarea :id="'evidence-reason-'.$conflictIndex" label="Source-of-record or allocation rationale" wire:model="evidenceDecisions.{{ $conflictIndex }}.reason" required />
+                                             @error('evidence_decisions.'.$conflictIndex.'.reason') <p class="text-sm text-danger" role="alert">{{ $message }}</p> @enderror
                                          </fieldset>
                                      @endforeach
                                      @if ($evidenceConflicts !== [])

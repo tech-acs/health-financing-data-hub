@@ -224,13 +224,7 @@ class ShaAccountService
         }
         foreach ($records as $record) {
             $data = $record['data'] ?? [];
-            if (! is_array($data) || ($data['period'] ?? null) !== $validated['period'] || ($data['geography'] ?? null) !== $validated['geography']
-                || ! in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true) || ! is_numeric($data['value'] ?? null)
-                || BigDecimal::of((string) $data['value'])->isNegative()
-                || blank($data['HC'] ?? null) || blank($data['HC_version'] ?? null)
-                || (filled($data['HF'] ?? null) !== filled($data['HF_version'] ?? null))
-                || ShaValueType::tryFrom((string) ($data['value_type'] ?? 'REPORTED')) === null
-                || ($data['value_type'] ?? 'REPORTED') === ShaValueType::Modeled->value) {
+            if (! is_array($data) || ! $this->validEvidenceRow($data, $validated['period'], $validated['geography'])) {
                 throw ValidationException::withMessages(['exchange_dataset_id' => 'Every input row must match the account scope and declare a valid expenditure type, amount and HC code.']);
             }
         }
@@ -402,6 +396,18 @@ class ShaAccountService
             && ($left === $right || str_starts_with($left, $right.'.') || str_starts_with($right, $left.'.'));
     }
 
+    /** @param array<string, mixed> $data */
+    private function validEvidenceRow(array $data, string $period, string $geography): bool
+    {
+        return ($data['period'] ?? null) === $period && ($data['geography'] ?? null) === $geography
+            && in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true)
+            && is_numeric($data['value'] ?? null) && ! BigDecimal::of((string) $data['value'])->isNegative()
+            && filled($data['HC'] ?? null) && filled($data['HC_version'] ?? null)
+            && (filled($data['HF'] ?? null) === filled($data['HF_version'] ?? null))
+            && ShaValueType::tryFrom((string) ($data['value_type'] ?? 'REPORTED')) !== null
+            && ($data['value_type'] ?? 'REPORTED') !== ShaValueType::Modeled->value;
+    }
+
     private function authorizeEvidenceScope(User $actor, ExchangeDataset $dataset, string $period, string $geography): void
     {
         foreach ($dataset->metadata['access_conditions'] ?? [] as $condition) {
@@ -479,10 +485,15 @@ class ShaAccountService
         Gate::forUser($analyst)->authorize('create', ShaAccount::class);
         $datasets = collect();
         $records = collect();
+        $seenDatasetIds = [];
         $basis = null;
         $dataType = null;
         foreach ($selections as $selection) {
             $dataset = $this->exchange->processingInput($analyst, (int) $selection['exchange_dataset_id']);
+            if (isset($seenDatasetIds[$dataset->id])) {
+                throw ValidationException::withMessages(['inputs' => 'Each selected input must be a distinct Exchange version.']);
+            }
+            $seenDatasetIds[$dataset->id] = true;
             $this->authorizeEvidenceScope($analyst, $dataset, $period, $geography);
             $before = $records->count();
             $amountField = collect($dataset->metadata['fields'] ?? [])->firstWhere('name', 'value');
@@ -497,11 +508,8 @@ class ShaAccountService
             foreach ($dataset->records as $index => $record) {
                 if (($record['data']['period'] ?? null) === $period && ($record['data']['geography'] ?? null) === $geography) {
                     $data = $record['data'];
-                    if (! in_array($data['expenditure_type'] ?? null, ['CURRENT', 'CAPITAL'], true)
-                        || (($dataset->metadata['expenditure_type'] ?? null) !== null && $data['expenditure_type'] !== $dataset->metadata['expenditure_type'])
-                        || ! is_numeric($data['value'] ?? null) || BigDecimal::of((string) $data['value'])->isNegative()
-                        || blank($data['HC'] ?? null) || blank($data['HC_version'] ?? null)
-                        || (filled($data['HF'] ?? null) !== filled($data['HF_version'] ?? null))) {
+                    if (! $this->validEvidenceRow($data, $period, $geography)
+                        || (($dataset->metadata['expenditure_type'] ?? null) !== null && $data['expenditure_type'] !== $dataset->metadata['expenditure_type'])) {
                         throw ValidationException::withMessages(['inputs' => 'Selected evidence has an invalid expenditure row.']);
                     }
                     $records->push([...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1]);

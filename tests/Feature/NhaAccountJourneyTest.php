@@ -509,4 +509,26 @@ test('analysts inspect competing evidence and refresh a validated total before a
         ->assertHasNoErrors()
         ->assertSee('Provisional account total:')
         ->assertSee('100.00 ETB');
+    $component->set('evidenceDecisions.0.weights.'.$ids[0], '0.5')
+        ->assertSet('evidenceTotal', null)
+        ->call('estimateEvidence')
+        ->assertHasErrors(['evidence_decisions'])
+        ->assertDontSee('Provisional account total:');
+});
+
+test('preview rejects duplicate versions and modeled rows before displaying any total', function () {
+    [, $dataset] = nhaJourney($this->actor, [nhaRows()[0]]);
+    $service = app(ShaAccountService::class);
+    $selection = ['exchange_dataset_id' => $dataset->id, 'coverage' => 'Inpatient'];
+    expect(fn () => $service->previewEvidence($this->actor, [$selection, $selection], '2024', 'national', 'ETB'))
+        ->toThrow(ValidationException::class);
+
+    $modeled = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'modeled-row', 'version_number' => 1,
+        'metadata' => $dataset->metadata,
+        'records' => [['data' => [...nhaRows()[0], 'value_type' => 'MODELED']]],
+    ]);
+    expect(fn () => $service->previewEvidence($this->actor,
+        [['exchange_dataset_id' => $modeled->id, 'coverage' => 'Inpatient']], '2024', 'national', 'ETB'))
+        ->toThrow(ValidationException::class);
 });

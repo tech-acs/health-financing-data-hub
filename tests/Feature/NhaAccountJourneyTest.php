@@ -122,6 +122,42 @@ test('cross-table does not combine separate marginal classifications from comple
         ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['status'] === 'Unavailable' && $result['hf_hp']['rows'] === [] && $result['hf_hp']['total'] === null);
 });
 
+test('cross-table retains the precision needed for its displayed totals', function () {
+    $rows = nhaRows();
+    $rows[0]['value'] = '0.005';
+    $rows[1]['value'] = '0.005';
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('additional decimal places')
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['total'] === '0.010'
+            && $result['hf_hp']['column_totals'] === ['SHA-2011:HP.1' => '0.005', 'SHA-2011:HP.2' => '0.005']);
+});
+
+test('cross-table identifies partial account coverage and failed reconciliation', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $account->update(['is_partial' => true]);
+    app(ShaAccountService::class)->reconcile($account, 999);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('The account has partial coverage.')
+        ->assertSee('Account reconciliation')
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['status'] === 'Partial');
+});
+
 test('cross-table reports partial joint coverage from multiple inputs', function () {
     $rows = nhaRows();
     $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
@@ -234,6 +270,11 @@ test('complementary inputs supply provider classifications and missing coverage 
     $result = app(NhaAccountResultService::class)->result($account);
     expect($result['che'])->toBe('120.00')->and($result['hp']['status'])->toBe('Ready')
         ->and(array_column($result['hp']['rows'], 'amount'))->toBe(['100.00', '20.00']);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Jointly classified total: 120.00')
+        ->assertViewHas('result', fn (array $result): bool => $result['hf_hp']['status'] === 'Ready'
+            && $result['hf_hp']['total'] === '120.00'
+            && $result['hf_hp']['column_totals'] === ['SHA-2011:HP.1' => '100.00', 'SHA-2011:HP.2' => '20.00']);
 
     unset($rows[1]['HP'], $rows[1]['HP_version']);
     $missing = ExchangeDataset::create([

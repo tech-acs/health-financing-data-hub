@@ -2,22 +2,26 @@
 
 namespace App\Services;
 
+use App\Enums\ShaCoverageStatus;
+use App\Enums\ShaReconciliationStatus;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
+use App\Models\ShaReconciliationCheck;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
 
 /**
  * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
- * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: array<string, mixed>}
+ * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>}
+ * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable}
  */
 class NhaAccountResultService
 {
     /** @return NhaResult */
     public function result(ShaAccount $account): array
     {
-        $account->loadMissing(['accountingRound', 'rows.dimensions.classification', 'rows.dimensions.code', 'qualityFindings']);
+        $account->loadMissing(['accountingRound', 'rows.dimensions.classification', 'rows.dimensions.code', 'qualityFindings', 'reconciliationChecks']);
         $current = $account->rows->where('expenditure_type', 'CURRENT');
         $capital = $account->rows->where('expenditure_type', 'CAPITAL');
 
@@ -29,12 +33,12 @@ class NhaAccountResultService
             'hc' => $this->table($current, 'HC'),
             'hf' => $this->table($current, 'HF'),
             'hp' => $this->table($current, 'HP'),
-            'hf_hp' => $this->crossTable($current),
+            'hf_hp' => $this->crossTable($current, $account),
         ];
     }
 
-    /** @param Collection<int, ShaAccountRow> $rows @return array<string, mixed> */
-    private function crossTable(Collection $rows): array
+    /** @param Collection<int, ShaAccountRow> $rows @return NhaCrossTable */
+    private function crossTable(Collection $rows, ShaAccount $account): array
     {
         $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate('HP') !== null && $row->value !== null);
         $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate('HP') === null);
@@ -47,28 +51,55 @@ class NhaAccountResultService
             $dimensions = collect(['HF', 'HP'])->filter(fn (string $dimension): bool => $row->coordinate($dimension) === null)->implode(' and ');
             $findings[] = "{$location}: missing {$dimensions}; amount ".($row->value === null ? 'unavailable' : $this->format(BigDecimal::of((string) $row->value)));
         }
+        foreach ($rows as $row) {
+            if ($row->value === null && ! $missing->contains($row)) {
+                $findings[] = "Account row #{$row->id}: jointly classified amount unavailable.";
+            }
+            if ($row->getAttribute('coverage_status') === ShaCoverageStatus::Partial) {
+                $findings[] = "Account row #{$row->id}: expenditure coverage is partial.";
+            }
+        }
+        if ($account->is_partial) {
+            $findings[] = 'The account has partial coverage.';
+        }
+        foreach ($account->reconciliationChecks->sortByDesc('id')->unique('check_type') as $check) {
+            $status = $check->getAttribute('status');
+            if ($check instanceof ShaReconciliationCheck && ($status === ShaReconciliationStatus::Fail || $status === ShaReconciliationStatus::InsufficientData)) {
+                $findings[] = "Account reconciliation {$check->check_type}: {$status->value}.";
+            }
+        }
         $hf = $this->table($rows, 'HF');
         $hp = $this->table($rows, 'HP');
-        $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $hp['status'] === 'Ready' ? 'Ready' : 'Partial');
+        $status = $joint->isEmpty() ? 'Unavailable' : ($hf['status'] === 'Ready' && $hp['status'] === 'Ready' && $findings === [] ? 'Ready' : 'Partial');
         $groups = [];
         $columns = [];
         $columnTotals = [];
         foreach ($joint as $row) {
-            $h = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
-            $p = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HP');
-            $hk = $h->classification->version.':'.$h->code->code;
-            $pk = $p->classification->version.':'.$p->code->code;
-            $groups[$hk] ??= ['code' => $h->code->code, 'label' => $h->code->title, 'version' => $h->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
-            $columns[$pk] ??= ['code' => $p->code->code, 'label' => $p->code->title, 'version' => $p->classification->version];
-            $groups[$hk]['cells'][$pk] = ($groups[$hk]['cells'][$pk] ?? BigDecimal::zero())->plus((string) $row->value);
-            $groups[$hk]['total'] = $groups[$hk]['total']->plus((string) $row->value);
-            $columnTotals[$pk] = ($columnTotals[$pk] ?? BigDecimal::zero())->plus((string) $row->value);
+            $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
+            $provider = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HP');
+            $schemeKey = $scheme->classification->version.':'.$scheme->code->code;
+            $providerKey = $provider->classification->version.':'.$provider->code->code;
+            $groups[$schemeKey] ??= ['code' => $scheme->code->code, 'label' => $scheme->code->title, 'version' => $scheme->classification->version, 'cells' => [], 'total' => BigDecimal::zero()];
+            $columns[$providerKey] ??= ['code' => $provider->code->code, 'label' => $provider->code->title, 'version' => $provider->classification->version];
+            $groups[$schemeKey]['cells'][$providerKey] = ($groups[$schemeKey]['cells'][$providerKey] ?? BigDecimal::zero())->plus((string) $row->value);
+            $groups[$schemeKey]['total'] = $groups[$schemeKey]['total']->plus((string) $row->value);
+            $columnTotals[$providerKey] = ($columnTotals[$providerKey] ?? BigDecimal::zero())->plus((string) $row->value);
         }
         ksort($groups);
         ksort($columns);
+        $precision = (int) config('health_financing.display.currency_decimal_places', 2);
+        foreach ($joint as $row) {
+            $fraction = explode('.', rtrim((string) $row->value, '0'))[1] ?? '';
+            $precision = max($precision, strlen($fraction));
+        }
+        $extraPrecision = $precision > (int) config('health_financing.display.currency_decimal_places', 2);
+        if ($extraPrecision) {
+            $findings[] = 'The cross-table retains additional decimal places for reconciliation; the account CHE above is rounded for display.';
+        }
+        $formatCross = fn (BigDecimal $value): string => (string) $value->toScale($precision);
         foreach ($groups as &$group) {
-            $group['total'] = $this->format($group['total']);
-            $group['cells'] = array_map(fn (BigDecimal $value): string => $this->format($value), $group['cells']);
+            $group['total'] = $formatCross($group['total']);
+            $group['cells'] = array_map($formatCross, $group['cells']);
         }
         unset($group);
 
@@ -79,8 +110,8 @@ class NhaAccountResultService
                 : 'Only rows with both HF and HP and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. '.$hp['reason'].' '.$hf['reason'],
             'rows' => $groups,
             'columns' => $columns,
-            'column_totals' => array_map(fn (BigDecimal $value): string => $this->format($value), $columnTotals),
-            'total' => $joint->isEmpty() ? null : $this->total($joint),
+            'column_totals' => array_map($formatCross, $columnTotals),
+            'total' => $joint->isEmpty() ? null : $formatCross($joint->reduce(fn (BigDecimal $sum, ShaAccountRow $row): BigDecimal => $sum->plus((string) $row->value), BigDecimal::zero())),
             'unclassified' => $missing->isEmpty() || $missing->contains(fn (ShaAccountRow $row): bool => $row->value === null) ? null : $this->total($missing),
             'findings' => $findings,
         ];

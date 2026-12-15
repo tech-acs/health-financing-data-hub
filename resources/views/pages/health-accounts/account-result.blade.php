@@ -75,6 +75,68 @@
                     <p class="mt-3 text-sm text-muted">HC: {{ $result['hc']['status'] }} · HF: {{ $result['hf']['status'] }} · HP: {{ $result['hp']['status'] }}</p>
                     <x-ui.button class="mt-4" variant="secondary" :href="route('applications.nha.tables', ['account' => $account->id])">View tables</x-ui.button>
                 </x-ui.card>
+                <section aria-labelledby="composition-heading" class="space-y-3">
+                    <h2 id="composition-heading" class="text-lg font-semibold text-foreground">Current expenditure composition</h2>
+                    <p class="text-sm text-muted">Amounts describe recorded expenditure, not revenue. Percentages are not shown where coverage or classification may be incomplete.</p>
+                    <div class="grid gap-4 lg:grid-cols-2">
+                        @foreach (['hf' => 'Financing schemes (HF)', 'hc' => 'Health-care functions (HC)', 'hp' => 'Health-care providers (HP)'] as $key => $title)
+                            @php $table = $result[$key]; @endphp
+                            <x-ui.card>
+                                <h3 class="font-semibold text-foreground">{{ $title }}</h3>
+                                <p class="mt-2 text-sm text-muted">{{ $table['status'] }} · {{ $table['reason'] }}</p>
+                                @if ($table['rows'] !== [])
+                                    <dl class="mt-4 divide-y divide-border">
+                                        @foreach ($table['rows'] as $row)
+                                            <div class="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                                                <dt class="text-foreground">{{ $row['code'] }} · {{ $row['label'] }} <span class="text-muted">({{ $row['version'] }})</span></dt>
+                                                <dd class="tabular-nums text-foreground">{{ $row['amount'] }} {{ $result['currency'] ?? 'currency unavailable' }}</dd>
+                                            </div>
+                                        @endforeach
+                                    </dl>
+                                @else
+                                    <p class="mt-3 text-sm text-muted">No classified amounts are available.</p>
+                                @endif
+                                @if ($table['unclassified'] !== null)
+                                    <p class="mt-3 text-sm text-warning">Unclassified {{ strtoupper($key) }} expenditure: {{ $table['unclassified'] }} {{ $result['currency'] ?? 'currency unavailable' }}.</p>
+                                @endif
+                            </x-ui.card>
+                        @endforeach
+                    </div>
+                </section>
+                <x-ui.card>
+                    <h2 class="font-semibold text-foreground">Table coverage</h2>
+                    <p class="mt-2 text-sm text-muted">Joint tables use only evidence classified in both dimensions. Unavailable does not mean zero.</p>
+                    <ul class="mt-3 space-y-2 text-sm text-muted">
+                        @foreach (['hf_hc' => 'Financing scheme by function (HF × HC)', 'hf_hp' => 'Financing scheme by provider (HF × HP)', 'hc_hp' => 'Function by provider (HC × HP)'] as $key => $title)
+                            <li>
+                                <span class="font-medium text-foreground">{{ $title }}: {{ $result[$key]['status'] }}</span> · {{ $result[$key]['reason'] }}
+                                @if ($result[$key]['findings'] !== [])
+                                    <ul class="mt-1 list-disc space-y-1 pl-5 text-warning">
+                                        @foreach ($result[$key]['findings'] as $finding)
+                                            <li>{{ $finding }}</li>
+                                        @endforeach
+                                    </ul>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                </x-ui.card>
+                <x-ui.card>
+                    <h2 class="font-semibold text-foreground">Findings and limitations</h2>
+                    <p class="mt-2 text-sm text-muted">Revenue is not available as a separate account result. Financing-scheme expenditure must not be interpreted as revenue.</p>
+                    @if ($account->is_partial)
+                        <p class="mt-2 text-sm text-warning">The account has partial coverage.</p>
+                    @endif
+                    @if (! empty($account->partial_scope))
+                        <p class="mt-2 break-words text-sm text-muted">Partial coverage scope: {{ json_encode($account->partial_scope, JSON_UNESCAPED_UNICODE) }}</p>
+                    @endif
+                    @if (! empty($account->limitations))
+                        <p class="mt-2 break-words text-sm text-muted">Recorded limitations: {{ json_encode($account->limitations, JSON_UNESCAPED_UNICODE) }}</p>
+                    @endif
+                    @if ($account->qualityFindings->isEmpty() && empty($account->limitations) && ! $account->is_partial)
+                        <p class="mt-2 text-sm text-muted">No additional account findings or limitations are recorded. This does not establish national completeness.</p>
+                    @endif
+                </x-ui.card>
             @else
                 @foreach (['hc' => 'Health-care function (HC)', 'hf' => 'Financing scheme (HF)', 'hp' => 'Health-care provider (HP)'] as $key => $title)
                     @php $table = $result[$key]; @endphp

@@ -75,6 +75,58 @@ test('NHA destinations show an honest empty account state', function () {
         ->assertSuccessful()->assertSee('No accessible SHA accounts');
 });
 
+test('dashboard summarizes the selected single-input account and its table coverage', function () {
+    [$round, $dataset] = nhaJourney($this->actor, nhaRows());
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.dashboard', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB')
+        ->assertSee('Inpatient curative care')->assertSee('HF.1.1')->assertSee('SHA-2011')
+        ->assertSee('Financing scheme by function (HF × HC): Ready')
+        ->assertSee('Financing scheme by provider (HF × HP): Unavailable')
+        ->assertSee("Pinned warehouse input #{$dataset->id}")->assertSee('version 2')
+        ->assertSee('Account status: DRAFT')->assertSee('Revenue is not available');
+});
+
+test('dashboard reports partial classification and account limitations without a confident share', function () {
+    $rows = nhaRows();
+    $rows[1]['value'] = '20.00';
+    unset($rows[1]['HF'], $rows[1]['HF_version']);
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $account->update(['is_partial' => true, 'partial_scope' => ['population' => 'Urban only'], 'limitations' => ['Private sector is incomplete']]);
+    app(ShaAccountService::class)->reconcile($account, 999);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.dashboard', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('120.00 ETB')->assertSee('HF: Partial')
+        ->assertSee('Unclassified HF expenditure: 20.00 ETB')
+        ->assertSee('Private sector is incomplete')->assertSee('The account has partial coverage.')
+        ->assertSee('Urban only')->assertSee('Account reconciliation')->assertSee('FAIL')
+        ->assertDontSee('% of CHE');
+});
+
+test('dashboard excludes accounts whose source authorization is revoked', function () {
+    [$round, $dataset, $grant] = nhaJourney($this->actor, nhaRows(), restricted: true);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $grant->update(['status' => 'REVOKED']);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.dashboard'))
+        ->assertSuccessful()->assertSee('No accessible SHA accounts')->assertDontSee('100.00 ETB');
+    $this->get(route('applications.nha.dashboard', ['account' => $account->id]))->assertNotFound();
+});
+
 test('financing by function reports jointly classified evidence and reconciles', function () {
     [$round, $dataset] = nhaJourney($this->actor, nhaRows());
     $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [

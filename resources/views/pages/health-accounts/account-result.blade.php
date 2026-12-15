@@ -116,10 +116,11 @@
                                 </tbody>
                             </table>
                         </x-data.table>
+                    @endif
                         @if ($cross['details'] !== [])
                             <details class="rounded-md border border-border bg-surface p-4 text-sm">
-                                <summary class="cursor-pointer font-semibold text-foreground">Contributing source details</summary>
-                                <p class="mt-2 text-muted">Account-row amounts may differ from source values where an allocation or evidence decision was applied.</p>
+                                <summary class="cursor-pointer font-semibold text-foreground">Current expenditure source details</summary>
+                                <p class="mt-2 text-muted">Rows with an unclassified dimension or unavailable amount do not contribute to the cross-table. Account-row amounts may differ from source values where an allocation or evidence decision was applied.</p>
                                 <ul class="mt-3 space-y-3">
                                     @foreach ($cross['details'] as $detail)
                                         <li class="border-t border-border pt-3">
@@ -130,7 +131,6 @@
                                 </ul>
                             </details>
                         @endif
-                    @endif
                 </section>
                 @endforeach
             @endif

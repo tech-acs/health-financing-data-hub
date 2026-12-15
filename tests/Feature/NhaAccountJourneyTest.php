@@ -5,7 +5,11 @@ use App\Models\ExchangeDataset;
 use App\Models\ExchangeDatasetEdition;
 use App\Models\IchaClassification;
 use App\Models\ReportingPeriod;
+use App\Models\ShaAccount;
+use App\Models\ShaAccountRow;
 use App\Models\SourceAuthorizationGrant;
+use App\Models\SourceRow;
+use App\Models\StagedSource;
 use App\Models\User;
 use App\Services\AccountingRoundService;
 use App\Services\NationalReportRenderer;
@@ -117,7 +121,8 @@ test('financing by function retains the source details behind grouped other expe
     ]);
 
     $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
-        ->assertSuccessful()->assertSee('HC.9')->assertSee('Community outreach')->assertSee('Mobile screening');
+        ->assertSuccessful()->assertSee('HC.9')->assertSee('Community outreach')->assertSee('Mobile screening')
+        ->assertViewHas('result', fn (array $result): bool => array_column($result['hf_hc']['details'], 'amount') === ['40.00', '60.00']);
     expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
         ->toContain('Community outreach', 'Mobile screening', 'HF.1.1 / HC.9');
     Storage::fake('local');
@@ -128,6 +133,33 @@ test('financing by function retains the source details behind grouped other expe
         return 'checksum';
     });
     $this->get(route('applications.nha.account.pdf', $account))->assertDownload();
+});
+
+test('historical account source details remain subject to access and export authorization', function () {
+    $grant = SourceAuthorizationGrant::factory()->create([
+        'status' => 'ACTIVE', 'concepts' => ['health_expenditure'], 'periods' => ['2024'], 'geographies' => ['national'],
+        'operations' => ['access', 'transformation', 'reuse', 'export'],
+    ]);
+    $grant->authorizedUsers()->attach($this->actor->id);
+    $staged = StagedSource::factory()->create(['source_authorization_grant_id' => $grant->id]);
+    $source = SourceRow::factory()->create([
+        'staged_source_id' => $staged->id, 'concept' => 'health_expenditure',
+        'source_label' => 'Historical community service',
+        'raw_payload' => ['service_detail' => 'Historical community service'],
+    ]);
+    $lineage = ['staged_source_id' => $staged->staged_source_id, 'source_row_id' => $source->source_row_id];
+    $account = ShaAccount::factory()->create(['source_lineage' => [$lineage], 'created_by_user_id' => $this->actor->id]);
+    ShaAccountRow::factory()->withCoordinates(['HF' => 'HF.1.1', 'HC' => 'HC.9'])->create([
+        'sha_account_id' => $account->id, 'lineage' => $lineage, 'value' => '25.00',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Historical community service');
+    expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())->toContain('Historical community service');
+    $grant->update(['status' => 'REVOKED']);
+    $this->get(route('applications.nha.tables', ['account' => $account->id]))->assertNotFound();
+    $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
+    $this->get(route('applications.nha.account.pdf', $account))->assertForbidden();
 });
 
 test('financing by function reports failed account reconciliation', function () {
@@ -148,6 +180,7 @@ test('financing by function reports failed account reconciliation', function () 
 test('financing by function identifies incomplete complementary evidence without inventing cells', function () {
     $rows = nhaRows();
     $rows[1]['value'] = '20.00';
+    $rows[1]['service_description'] = 'Unclassified mobile services';
     unset($rows[1]['HF'], $rows[1]['HF_version']);
     [$round, $first] = nhaJourney($this->actor, [$rows[0]]);
     $second = ExchangeDataset::create([
@@ -163,19 +196,21 @@ test('financing by function identifies incomplete complementary evidence without
     ]);
 
     $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
-        ->assertSuccessful()->assertSee("input #{$second->id} row 1: missing HF")
+        ->assertSuccessful()->assertSee("input #{$second->id} row 1: missing HF")->assertSee('Unclassified mobile services')
         ->assertViewHas('result', fn (array $result): bool => $result['che'] === '120.00'
             && $result['hf_hc']['status'] === 'Partial'
             && $result['hf_hc']['total'] === '100.00'
             && $result['hf_hc']['unclassified'] === '20.00'
             && count($result['hf_hc']['columns']) === 1);
     expect($this->get(route('applications.nha.account.csv', $account))->streamedContent())
-        ->toContain('HF x HC', 'Unclassified joint expenditure', '20.00');
+        ->toContain('HF x HC', 'Unclassified joint expenditure', '20.00', 'Unclassified mobile services');
 });
 
 test('financing by function is unavailable when no current row has both dimensions', function () {
     $rows = nhaRows();
     unset($rows[0]['HF'], $rows[0]['HF_version'], $rows[1]['HF'], $rows[1]['HF_version']);
+    $rows[0]['service_description'] = 'Unavailable table detail';
+    $rows[1]['value'] = '0.004';
     [$round, $dataset] = nhaJourney($this->actor, array_slice($rows, 0, 2));
     $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
         'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
@@ -183,8 +218,9 @@ test('financing by function is unavailable when no current row has both dimensio
         'source_selection_reason' => 'This prepared version is authoritative for this scope.',
     ]);
     $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
-        ->assertSuccessful()->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Unavailable'
-            && $result['hf_hc']['rows'] === [] && $result['hf_hc']['total'] === null);
+        ->assertSuccessful()->assertSee('Unavailable table detail')->assertViewHas('result', fn (array $result): bool => $result['hf_hc']['status'] === 'Unavailable'
+            && $result['hf_hc']['rows'] === [] && $result['hf_hc']['total'] === null
+            && $result['hf_hc']['details'][1]['amount'] === '0.004');
 });
 
 test('financing by provider uses jointly classified account evidence', function () {

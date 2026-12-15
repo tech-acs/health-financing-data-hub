@@ -8,6 +8,7 @@ use App\Models\ExchangeDataset;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
 use App\Models\ShaReconciliationCheck;
+use App\Models\SourceRow;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
@@ -27,6 +28,9 @@ class NhaAccountResultService
         $capital = $account->rows->where('expenditure_type', 'CAPITAL');
         $inputIds = collect($account->source_lineage ?? [])->pluck('exchange_version_id')->filter()->all();
         $inputs = ExchangeDataset::query()->where('country_code', $account->country_code)->whereIn('id', $inputIds)->get()->keyBy('id');
+        $inputRecords = $inputs->map(fn (ExchangeDataset $dataset): array => $dataset->records);
+        $sourceRowIds = collect($account->source_lineage ?? [])->pluck('source_row_id')->filter()->all();
+        $sourceRows = SourceRow::query()->where('country_code', $account->country_code)->whereIn('source_row_id', $sourceRowIds)->get()->keyBy('source_row_id');
 
         return [
             'account' => $account,
@@ -37,12 +41,12 @@ class NhaAccountResultService
             'hf' => $this->table($current, 'HF'),
             'hp' => $this->table($current, 'HP'),
             'hf_hp' => $this->crossTable($current, $account, 'HP'),
-            'hf_hc' => $this->crossTable($current, $account, 'HC', $inputs),
+            'hf_hc' => $this->crossTable($current, $account, 'HC', $inputRecords, $sourceRows),
         ];
     }
 
-    /** @param Collection<int, ShaAccountRow> $rows @param Collection<int, ExchangeDataset>|null $inputs @return NhaCrossTable */
-    private function crossTable(Collection $rows, ShaAccount $account, string $dimension, ?Collection $inputs = null): array
+    /** @param Collection<int, ShaAccountRow> $rows @param Collection<int, array<int, array<string, mixed>>>|null $inputs @param Collection<string, SourceRow>|null $sourceRows @return NhaCrossTable */
+    private function crossTable(Collection $rows, ShaAccount $account, string $dimension, ?Collection $inputs = null, ?Collection $sourceRows = null): array
     {
         $joint = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') !== null && $row->coordinate($dimension) !== null && $row->value !== null);
         $missing = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate('HF') === null || $row->coordinate($dimension) === null);
@@ -98,19 +102,27 @@ class NhaAccountResultService
             $groups[$schemeKey]['cells'][$columnKey] = ($groups[$schemeKey]['cells'][$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
             $groups[$schemeKey]['total'] = $groups[$schemeKey]['total']->plus((string) $row->value);
             $columnTotals[$columnKey] = ($columnTotals[$columnKey] ?? BigDecimal::zero())->plus((string) $row->value);
-            if ($inputs !== null) {
+        }
+        if ($inputs !== null && $sourceRows !== null) {
+            foreach ($rows as $row) {
+                $scheme = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === 'HF');
+                $columnDimension = $row->dimensions->first(fn ($item): bool => $item->classification->dimension === $dimension);
                 $lineage = $row->getAttribute('lineage');
                 $lineage = is_array($lineage) ? $lineage : [];
                 $inputId = $lineage['exchange_version_id'] ?? null;
                 $inputRow = $lineage['row'] ?? null;
-                $dataset = $inputs->get($inputId);
-                $source = $dataset instanceof ExchangeDataset && is_numeric($inputRow) && (int) $inputRow > 0
-                    ? ($dataset->records[(int) $inputRow - 1]['data'] ?? null) : null;
+                $records = $inputs->get($inputId);
+                $source = is_array($records) && is_numeric($inputRow) && (int) $inputRow > 0
+                    ? ($records[(int) $inputRow - 1]['data'] ?? null) : null;
+                $sourceRow = $sourceRows->get($lineage['source_row_id'] ?? '');
+                if ($sourceRow instanceof SourceRow) {
+                    $source = $sourceRow->only(['source_code', 'source_label', 'payload_locator', 'raw_payload']);
+                }
                 $details[] = [
-                    'code' => $scheme->code->code.' / '.$columnDimension->code->code,
-                    'version' => $scheme->classification->version.' / '.$columnDimension->classification->version,
-                    'location' => $dataset instanceof ExchangeDataset && $inputRow !== null ? "input #{$inputId} row {$inputRow}" : "account row #{$row->id}",
-                    'amount' => (string) $row->value,
+                    'code' => ($scheme?->code->code ?? 'Unclassified HF').' / '.($columnDimension?->code->code ?? "Unclassified {$dimension}"),
+                    'version' => ($scheme?->classification->version ?? 'Unavailable').' / '.($columnDimension?->classification->version ?? 'Unavailable'),
+                    'location' => is_array($records) && $inputRow !== null ? "input #{$inputId} row {$inputRow}" : ($sourceRow instanceof SourceRow ? "source row {$sourceRow->source_row_id}" : "account row #{$row->id}"),
+                    'amount' => $row->value === null ? 'Unavailable' : (string) $row->value,
                     'source' => is_array($source) ? (json_encode($source, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'Source detail unavailable') : 'Source detail unavailable',
                 ];
             }
@@ -118,7 +130,10 @@ class NhaAccountResultService
         ksort($groups);
         ksort($columns);
         $precision = (int) config('health_financing.display.currency_decimal_places', 2);
-        foreach ($joint as $row) {
+        foreach ($rows as $row) {
+            if ($row->value === null) {
+                continue;
+            }
             $fraction = explode('.', rtrim((string) $row->value, '0'))[1] ?? '';
             $precision = max($precision, strlen($fraction));
         }
@@ -132,6 +147,12 @@ class NhaAccountResultService
             $group['cells'] = array_map($formatCross, $group['cells']);
         }
         unset($group);
+        foreach ($details as &$detail) {
+            if ($detail['amount'] !== 'Unavailable') {
+                $detail['amount'] = (string) BigDecimal::of($detail['amount'])->toScale($precision, RoundingMode::HalfUp);
+            }
+        }
+        unset($detail);
 
         return [
             'status' => $status,

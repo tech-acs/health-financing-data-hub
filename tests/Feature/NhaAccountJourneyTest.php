@@ -9,6 +9,7 @@ use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\AccountingRoundService;
 use App\Services\NationalReportRenderer;
+use App\Services\NhaAccountResultService;
 use App\Services\ShaAccountService;
 use Database\Seeders\IchaCodeListSeeder;
 use Illuminate\Support\Facades\Storage;
@@ -108,6 +109,99 @@ test('missing HF is unavailable rather than zero, while recorded zero remains ze
     ]);
     $this->actingAs($actor)->get(route('applications.nha.tables', ['account' => $account->id]))
         ->assertSuccessful()->assertSee('HF classification or amount')->assertSee('Unclassified HF expenditure: 100.00')->assertSee('0.00')->assertDontSee('HF.1.1');
+});
+
+test('provider evidence is attached to account rows and reported with current expenditure and zero', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset, $grant] = nhaJourney($this->actor, $rows, restricted: true);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $first = $account->rows->first(fn ($row) => ($row->lineage['row'] ?? null) === 1);
+    expect($first->coordinate('HP'))->toBe('HP.1')
+        ->and($first->coordinateVersion('HP'))->toBe('SHA-2011');
+    $result = app(NhaAccountResultService::class)->result($account);
+    expect($result['che'])->toBe('100.00')
+        ->and($result['capital'])->toBe('15.00')
+        ->and($result['hp']['status'])->toBe('Ready')
+        ->and(array_column($result['hp']['rows'], 'amount'))->toBe(['100.00', '0.00']);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('Health-care provider (HP)')->assertSee('Hospitals')
+        ->assertSee('100.00')->assertSee('0.00')->assertSee('15.00');
+    $csv = $this->get(route('applications.nha.account.csv', $account))->streamedContent();
+    expect($csv)->toContain('HP.1', 'Hospitals', 'HP.2', '0.00');
+    $grant->update(['status' => 'REVOKED']);
+    $this->get(route('applications.nha.tables', ['account' => $account->id]))->assertNotFound();
+    $this->get(route('applications.nha.account.csv', $account))->assertForbidden();
+});
+
+test('complementary inputs supply provider classifications and missing coverage identifies its source row', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1]['value'] = '20.00';
+    $rows[1] += ['HP' => 'HP.2', 'HP_version' => 'SHA-2011'];
+    [$round, $first] = nhaJourney($this->actor, [$rows[0]]);
+    $second = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'provider-complement', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => $rows[1]]],
+    ]);
+    $attributes = [
+        'accounting_round_id' => $round->id, 'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'inputs' => [
+            ['exchange_dataset_id' => $first->id, 'role' => 'Inpatient', 'coverage' => 'Inpatient', 'reason' => 'Inpatient expenditure evidence.'],
+            ['exchange_dataset_id' => $second->id, 'role' => 'Other', 'coverage' => 'Other care', 'reason' => 'Other expenditure evidence.'],
+        ],
+    ];
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes);
+    $result = app(NhaAccountResultService::class)->result($account);
+    expect($result['che'])->toBe('120.00')->and($result['hp']['status'])->toBe('Ready')
+        ->and(array_column($result['hp']['rows'], 'amount'))->toBe(['100.00', '20.00']);
+
+    unset($rows[1]['HP'], $rows[1]['HP_version']);
+    $missing = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'provider-missing', 'version_number' => 1,
+        'metadata' => $first->metadata, 'records' => [['data' => $rows[1]]],
+    ]);
+    $attributes['inputs'][1]['exchange_dataset_id'] = $missing->id;
+    $attributes['version'] = 'sha-account-v2';
+    $partial = app(ShaAccountService::class)->assembleFromExchange($this->actor, $attributes);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $partial->id]))
+        ->assertSuccessful()->assertSee("input #{$missing->id} row 1: missing HP code and version")
+        ->assertSee('Unclassified HP expenditure: 20.00');
+});
+
+test('provider gaps, unknown codes and mixed levels are reported without a complete provider total', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    $rows[1]['value'] = '20.00';
+    $rows[1] += ['HP' => 'HP.999', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('HP.999')->assertSee('Unclassified HP expenditure: 20.00')
+        ->assertSee('not a complete HP total');
+
+    $rows[1]['HP'] = 'HP.1.1';
+    $anotherDataset = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'nha-mixed', 'version_number' => 1,
+        'metadata' => $dataset->metadata, 'records' => array_map(fn (array $data): array => ['data' => $data], $rows),
+    ]);
+    $another = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $anotherDataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v2',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->get(route('applications.nha.tables', ['account' => $another->id]))
+        ->assertSuccessful()->assertSee('Mixed parent/child provider codes HP.1 and HP.1.1')
+        ->assertSee('not a complete HP total');
 });
 
 test('partial HF preserves classified amounts and shows unclassified expenditure separately', function () {

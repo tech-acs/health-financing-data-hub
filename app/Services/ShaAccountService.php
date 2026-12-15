@@ -307,11 +307,22 @@ class ShaAccountService
                         $versions['HF'] = $data['HF_version'];
                     }
                     $coordinates = $this->resolveCoordinates($round, $dimensions, $versions);
+                    $providerIssue = null;
+                    if (filled($data['HP'] ?? null) || filled($data['HP_version'] ?? null)) {
+                        try {
+                            $coordinates = $coordinates->concat($this->resolveCoordinates($round, ['HP' => $data['HP'] ?? null], ['HP' => $data['HP_version'] ?? null]));
+                            if (blank($data['HP'] ?? null)) {
+                                $providerIssue = 'Provider code is missing.';
+                            }
+                        } catch (ValidationException $exception) {
+                            $providerIssue = collect($exception->errors())->flatten()->first();
+                        }
+                    }
                     $cumulativeRatio = $cumulativeRatio->plus((string) $split['ratio']);
                     $cumulativeValue = $sourceValue->multipliedBy($cumulativeRatio)->toScale(8, RoundingMode::HalfUp);
                     $value = $cumulativeValue->minus($allocated);
                     $allocated = $cumulativeValue;
-                    $lineage = ['exchange_version_id' => $record['input_dataset_id'], 'row' => $record['input_row'], 'upstream' => $record['lineage'] ?? [], ...(! isset($resolved[$evidenceId]) ? [] : ['evidence_decision' => $resolved[$evidenceId]]), ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
+                    $lineage = ['exchange_version_id' => $record['input_dataset_id'], 'row' => $record['input_row'], 'upstream' => $record['lineage'] ?? [], ...($providerIssue === null ? [] : ['provider_issue' => ['code' => $data['HP'] ?? null, 'version' => $data['HP_version'] ?? null, 'reason' => $providerIssue]]), ...(! isset($resolved[$evidenceId]) ? [] : ['evidence_decision' => $resolved[$evidenceId]]), ...($allocation === null ? [] : ['allocation' => ['reason' => $allocation['reason'], 'ratio' => $split['ratio'], 'method' => 'proportional']])];
                     $row = ShaAccountRow::create([
                         'sha_account_id' => $account->id, 'expenditure_type' => $data['expenditure_type'],
                         'value' => (string) $value, 'unit' => $currency, 'value_type' => ShaValueType::tryFrom($data['value_type'] ?? 'REPORTED'),

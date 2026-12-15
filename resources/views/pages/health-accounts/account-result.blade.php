@@ -72,11 +72,11 @@
                 <x-ui.card>
                     <h2 class="font-semibold text-foreground">Account overview</h2>
                     <p class="mt-2 text-sm text-muted">These figures and table readiness come from the selected account version, not a separate warehouse calculation. Open Tables for SHA breakdowns.</p>
-                    <p class="mt-3 text-sm text-muted">HC: {{ $result['hc']['status'] }} · HF: {{ $result['hf']['status'] }}</p>
+                    <p class="mt-3 text-sm text-muted">HC: {{ $result['hc']['status'] }} · HF: {{ $result['hf']['status'] }} · HP: {{ $result['hp']['status'] }}</p>
                     <x-ui.button class="mt-4" variant="secondary" :href="route('applications.nha.tables', ['account' => $account->id])">View tables</x-ui.button>
                 </x-ui.card>
             @else
-                @foreach (['hc' => 'Health-care function (HC)', 'hf' => 'Financing scheme (HF)'] as $key => $title)
+                @foreach (['hc' => 'Health-care function (HC)', 'hf' => 'Financing scheme (HF)', 'hp' => 'Health-care provider (HP)'] as $key => $title)
                     @php $table = $result[$key]; @endphp
                     <section aria-labelledby="{{ $key }}-heading" class="space-y-3">
                         <h2 id="{{ $key }}-heading" class="text-lg font-semibold text-foreground">Current expenditure by {{ $title }}</h2>

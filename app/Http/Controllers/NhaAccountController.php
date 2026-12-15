@@ -60,7 +60,7 @@ class NhaAccountController extends Controller
         return response()->streamDownload(function () use ($result): void {
             $stream = fopen('php://output', 'w');
             fputcsv($stream, ['section', 'code', 'label', 'amount', 'currency', 'classification_version', 'period', 'geography', 'account_id', 'account_version', 'method_version', 'input_versions_and_reasons', 'mapping_lineage', 'limitations', 'quality_findings', 'status'], ',', '"', '');
-            foreach (['hc' => 'HC', 'hf' => 'HF'] as $key => $dimension) {
+            foreach (['hc' => 'HC', 'hf' => 'HF', 'hp' => 'HP'] as $key => $dimension) {
                 $this->writeCsv($stream, $result, [$dimension, '', $result[$key]['status'].': '.$result[$key]['reason'], '', $result['currency'] ?? '', '']);
                 foreach ($result[$key]['rows'] as $row) {
                     $this->writeCsv($stream, $result, [$dimension, $row['code'], $row['label'], $row['amount'], $result['currency'], $row['version']]);

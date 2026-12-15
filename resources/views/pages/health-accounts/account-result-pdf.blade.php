@@ -11,7 +11,7 @@
     <p>Mapping lineage: {{ json_encode($result['account']->mapping_lineage ?? []) }}</p>
     <p>Limitations: {{ json_encode($result['account']->limitations ?? []) }}. Recorded expenditure may not represent national completeness.</p>
     <p>Recorded CHE: {{ $result['che'] ?? 'Unavailable' }} · Capital (separate): {{ $result['capital'] ?? 'Unavailable' }} {{ $result['currency'] }}</p>
-    @foreach (['hc' => 'HC', 'hf' => 'HF'] as $key => $dimension)
+    @foreach (['hc' => 'HC', 'hf' => 'HF', 'hp' => 'HP'] as $key => $dimension)
         <h2>{{ $dimension }} — {{ $result[$key]['status'] }}</h2>
         <p>{{ $result[$key]['reason'] }}</p>
         @if ($result[$key]['unclassified'] !== null)<p>Unclassified {{ strtoupper($key) }} expenditure: {{ $result[$key]['unclassified'] }} (not zero).</p>@endif

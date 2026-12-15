@@ -72,6 +72,9 @@ class NhaAccountResultService
                     }
                 }
             }
+            if ($classified->isEmpty()) {
+                $providerDetails[] = 'Accounts assembled before provider support must be reassembled to include available provider evidence.';
+            }
         }
         $status = $classified->isEmpty() ? 'Unavailable' : ($unclassified->isNotEmpty() || $missingAmount || $providerDetails !== [] ? 'Partial' : 'Ready');
 

@@ -206,6 +206,12 @@ class ShaAccountService
                 throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} has a different data type. Do not mix actuals, budgets or estimates in an expenditure account."]);
             }
             $dataType = $inputType;
+            $providerField = collect($dataset->metadata['fields'] ?? [])->firstWhere('name', 'HP');
+            $providerVersionField = collect($dataset->metadata['fields'] ?? [])->firstWhere('name', 'HP_version');
+            $providerFieldsVerified = is_array($providerField) && ($providerField['type'] ?? null) === 'string'
+                && ($providerField['meaning'] ?? null) === 'SHA 2011 health care provider'
+                && is_array($providerVersionField) && ($providerVersionField['type'] ?? null) === 'string'
+                && ($providerVersionField['meaning'] ?? null) === 'SHA classification version';
             $scoped = collect($dataset->records)->filter(fn (array $record): bool => ($record['data']['period'] ?? null) === $validated['period']
                 && ($record['data']['geography'] ?? null) === $validated['geography']);
             if ($scoped->isEmpty()) {
@@ -218,7 +224,7 @@ class ShaAccountService
                     throw ValidationException::withMessages(['inputs' => "Input #{$dataset->id} row ".($index + 1).' crosses its declared current/capital boundary.']);
                 }
                 $records->put(count($selections) === 1 ? $index : $records->count(),
-                    [...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1]);
+                    [...$record, 'input_dataset_id' => $dataset->id, 'input_row' => $index + 1, 'provider_fields_verified' => $providerFieldsVerified]);
             }
             $datasets->push(['dataset' => $dataset, 'selection' => $selection]);
         }
@@ -309,13 +315,17 @@ class ShaAccountService
                     $coordinates = $this->resolveCoordinates($round, $dimensions, $versions);
                     $providerIssue = null;
                     if (filled($data['HP'] ?? null) || filled($data['HP_version'] ?? null)) {
-                        try {
-                            $coordinates = $coordinates->concat($this->resolveCoordinates($round, ['HP' => $data['HP'] ?? null], ['HP' => $data['HP_version'] ?? null]));
-                            if (blank($data['HP'] ?? null)) {
-                                $providerIssue = 'Provider code is missing.';
+                        if (! $record['provider_fields_verified']) {
+                            $providerIssue = 'The input does not declare HP and HP_version as string fields with meanings "SHA 2011 health care provider" and "SHA classification version", respectively.';
+                        } else {
+                            try {
+                                $coordinates = $coordinates->concat($this->resolveCoordinates($round, ['HP' => $data['HP'] ?? null], ['HP' => $data['HP_version'] ?? null]));
+                                if (blank($data['HP'] ?? null)) {
+                                    $providerIssue = 'Provider code is missing.';
+                                }
+                            } catch (ValidationException $exception) {
+                                $providerIssue = collect($exception->errors())->flatten()->first();
                             }
-                        } catch (ValidationException $exception) {
-                            $providerIssue = collect($exception->errors())->flatten()->first();
                         }
                     }
                     $cumulativeRatio = $cumulativeRatio->plus((string) $split['ratio']);

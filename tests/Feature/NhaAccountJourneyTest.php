@@ -39,6 +39,8 @@ function nhaJourney(User $actor, array $rows, bool $restricted = false): array
     }
     $conditions = $grant === null ? [] : [['grant_id' => $grant->id, 'scope' => ['concept' => 'health_expenditure', 'period' => '2024', 'geography' => 'national']]];
     $fields = array_map(fn (array $field): array => $field['name'] === 'value' ? [...$field, 'currency' => 'ETB'] : $field, app(ShaAccountService::class)->exchangeRequirements());
+    $fields[] = ['name' => 'HP', 'type' => 'string', 'meaning' => 'SHA 2011 health care provider'];
+    $fields[] = ['name' => 'HP_version', 'type' => 'string', 'meaning' => 'SHA classification version'];
     $dataset = ExchangeDataset::create([
         'country_code' => $actor->country_code, 'output_name' => 'nha', 'version_number' => 2,
         'metadata' => ['dataset_key' => 'nha', 'fields' => $fields, 'quality' => ['status' => 'PASSED'], 'access_conditions' => $conditions],
@@ -202,6 +204,29 @@ test('provider gaps, unknown codes and mixed levels are reported without a compl
     $this->get(route('applications.nha.tables', ['account' => $another->id]))
         ->assertSuccessful()->assertSee('Mixed parent/child provider codes HP.1 and HP.1.1')
         ->assertSee('not a complete HP total');
+});
+
+test('provider codes are not assigned when the input field meanings are unverified', function () {
+    $rows = nhaRows();
+    $rows[0] += ['HP' => 'HP.1', 'HP_version' => 'SHA-2011'];
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $unverified = ExchangeDataset::create([
+        'country_code' => $this->actor->country_code, 'output_name' => 'unverified-provider-fields', 'version_number' => 1,
+        'metadata' => [...$dataset->metadata, 'fields' => array_map(
+            fn (array $field): array => $field['name'] === 'HP' ? [...$field, 'meaning' => 'Unrelated field'] : $field,
+            $dataset->metadata['fields'],
+        )],
+        'records' => array_map(fn (array $data): array => ['data' => $data], $rows),
+    ]);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $unverified->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('does not declare HP and HP_version')
+        ->assertSee('Unclassified HP expenditure: 100.00');
+    expect(app(NhaAccountResultService::class)->result($account)['hp']['status'])->toBe('Unavailable');
 });
 
 test('partial HF preserves classified amounts and shows unclassified expenditure separately', function () {

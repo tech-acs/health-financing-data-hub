@@ -15,7 +15,8 @@ class NhaInputInventoryController extends Controller
         $validated = $request->validate(['year' => ['required', 'date_format:Y']]);
         $year = $validated['year'];
         $assessment = $this->inventory->assess($request->user(), $year);
+        $reportingYears = $this->inventory->reportingYears();
 
-        return view('pages.health-accounts.input-inventory', compact('assessment', 'year'));
+        return view('pages.health-accounts.input-inventory', compact('assessment', 'year', 'reportingYears'));
     }
 }

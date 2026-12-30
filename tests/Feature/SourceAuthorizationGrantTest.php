@@ -295,7 +295,7 @@ test('supporting reference registries share one permission-filtered system group
     $sources = $groups->firstWhere('label', 'Sources');
 
     expect(collect($references['children'])->pluck('label')->all())->toBe([
-        'Domain concepts', 'Geographies', 'Reporting periods', 'Provider types',
+        'Domain concepts', 'Geographies', 'Reporting periods', 'Accounting rounds', 'Provider types',
     ])->and(collect($sources['children'])->pluck('label')->all())->not->toContain('Provider types');
 
     $this->get(route('administration.reporting-periods'))

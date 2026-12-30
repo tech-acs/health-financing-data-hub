@@ -25,13 +25,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MatrixTableService
 {
-    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules, private readonly ReleaseOutputService $outputs) {}
+    public function __construct(private readonly PresentationEvidenceService $evidence, private readonly PresentationModuleService $modules, private readonly ReleaseOutputService $outputs, private readonly DisplaySettings $displaySettings) {}
 
     public function grid(?User $user, string $matrix = 'hc_hp', string $valuation = 'local', ?string $releaseVersion = null, ?string $diseaseCode = null): MatrixGridResult
     {
         $definition = $this->definition($matrix);
         abort_unless(in_array($valuation, ['local', 'usd', 'che_percent', 'gdp_percent'], true), 404, 'The selected valuation is not supported.');
-        $displayPrecision = in_array($valuation, ['local', 'usd'], true) ? (int) config('health_financing.display.currency_decimal_places', 2) : (int) config('health_financing.display.decimal_places', 3);
+        $displayPrecision = in_array($valuation, ['local', 'usd'], true) ? $this->displaySettings->currencyDecimalPlaces() : (int) config('health_financing.display.decimal_places', 3);
         $release = $this->evidence->resolve($user, PresentationModule::MatrixTables, $releaseVersion);
         if (! $release->available) {
             return new MatrixGridResult(false, $release->reason, $release->package, [], [], [], $matrix, $definition['row_label'], $definition['column_label'], $valuation, [], [], $displayPrecision);

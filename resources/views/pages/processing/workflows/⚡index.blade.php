@@ -35,7 +35,10 @@ new class extends Component
                     <p class="text-sm font-semibold text-foreground">{{ $workflow->name }} · v{{ $workflow->version }}</p>
                     <p class="mt-1 text-xs text-muted">{{ count($workflow->inputs) }} {{ count($workflow->inputs) === 1 ? 'input' : 'inputs' }} · {{ count($workflow->steps) }} {{ count($workflow->steps) === 1 ? 'step' : 'steps' }} · {{ count($workflow->outputs) }} selected {{ count($workflow->outputs) === 1 ? 'output' : 'outputs' }}</p>
                 </div>
-                <x-ui.button variant="secondary" :href="route('processing.workflows.start', $workflow)">Run workflow</x-ui.button>
+                <div class="flex flex-wrap gap-2">
+                    <x-ui.button variant="secondary" :href="route('processing.workflows.show', $workflow)">View details</x-ui.button>
+                    <x-ui.button :href="route('processing.workflows.start', $workflow)">Run workflow</x-ui.button>
+                </div>
             </div>
         @empty
             <x-ui.empty-state title="No custom workflows" description="A manager can create a versioned workflow before anyone runs it." icon="sources" />

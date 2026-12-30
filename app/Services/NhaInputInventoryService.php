@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ExchangeDataset;
 use App\Models\IchaClassification;
+use App\Models\ReportingPeriod;
 use App\Models\User;
 use App\Models\WarehouseDatasetVersion;
 use App\Services\Exchange\ExchangeDatasetService;
@@ -36,6 +37,20 @@ class NhaInputInventoryService
         private readonly ExchangeDatasetService $exchange,
         private readonly WarehouseCollectionService $lake,
     ) {}
+
+    /** @return list<string> */
+    public function reportingYears(): array
+    {
+        return ReportingPeriod::query()
+            ->where('country_code', config('health_financing.instance.country_code'))
+            ->where('is_active', true)
+            ->pluck('label')
+            ->filter(fn (string $label): bool => preg_match('/^\d{4}$/D', $label) === 1)
+            ->unique()
+            ->sortDesc()
+            ->values()
+            ->all();
+    }
 
     /** @return array{lake: Collection, warehouse: Collection, gaps: array<int, string>, tables: array<int, array<string, string>>} */
     public function assess(User $actor, string $year): array

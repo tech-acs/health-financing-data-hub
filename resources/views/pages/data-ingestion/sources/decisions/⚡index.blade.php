@@ -316,7 +316,7 @@ new class extends Component
     }
 };
 ?>
-@php($currencyPlaces = config('health_financing.display.currency_decimal_places', 2))
+            @php($currencyPlaces = app(\App\Services\DisplaySettings::class)->currencyDecimalPlaces())
 
 <div class="space-y-6">
     <x-layout.breadcrumbs :items="[['label' => 'Data Ingestion'], ['label' => 'Sources', 'url' => route('workspace.sources.index')], ['label' => $view === 'index' ? 'Source-of-record decisions' : ($view === 'edit' ? 'Complete source assessment' : 'New source-of-record decision')]]" />

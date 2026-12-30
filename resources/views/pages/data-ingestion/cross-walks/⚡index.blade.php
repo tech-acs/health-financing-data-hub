@@ -658,7 +658,7 @@ new class extends Component
             $progress = $snapshot['total'] > 0 ? round(($snapshot['configured'] / $snapshot['total']) * 100) : 0;
             $stateLabels = ['remaining' => 'Not configured', 'partial' => 'Partial allocation', 'configured' => 'Configured', 'conflict' => 'Over allocated'];
             $stateVariants = ['remaining' => 'neutral', 'partial' => 'warning', 'configured' => 'success', 'conflict' => 'danger'];
-            $currencyPlaces = config('health_financing.display.currency_decimal_places', 2);
+            $currencyPlaces = app(\App\Services\DisplaySettings::class)->currencyDecimalPlaces();
             $decimalPlaces = config('health_financing.display.decimal_places', 3);
         @endphp
         <x-layout.page-header eyebrow="Health Accounts Engine" title="Map a staged dataset" description="Work through each source line and allocate it to verified ICHA categories."><x-slot name="actions"><x-ui.button :href="route('workspace.sources.crosswalks.view', ['crosswalkView' => 'rules'])" wire:navigate variant="secondary"><x-ui.icon name="arrow-left" size="4" /> Rules workspace</x-ui.button></x-slot></x-layout.page-header>
@@ -839,7 +839,7 @@ new class extends Component
             ];
             $page = $titles[$view] ?? $titles['mapping-workspace'];
             $decimalPlaces = config('health_financing.display.decimal_places', 3);
-            $currencyPlaces = config('health_financing.display.currency_decimal_places', 2);
+            $currencyPlaces = app(\App\Services\DisplaySettings::class)->currencyDecimalPlaces();
         @endphp
         <x-layout.page-header eyebrow="Health Accounts Engine" :title="$page[0]" :description="$page[1]">
             @if ($view === 'rules')

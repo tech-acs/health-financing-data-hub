@@ -17,6 +17,7 @@ class NhaRevenueService
     public function __construct(
         private readonly ExchangeDatasetService $exchange,
         private readonly SourceAuthorizationGrantService $grants,
+        private readonly DisplaySettings $displaySettings,
     ) {}
 
     /** @return Collection<int, ExchangeDataset> */
@@ -165,7 +166,7 @@ class NhaRevenueService
             $columnTotals[$columnKey] = ($columnTotals[$columnKey] ?? BigDecimal::zero())->plus($value);
             $total = $total->plus($value);
         }
-        $format = fn (BigDecimal $value): string => (string) $value->toScale((int) config('health_financing.display.currency_decimal_places', 2), RoundingMode::HalfUp);
+        $format = fn (BigDecimal $value): string => (string) $value->toScale($this->displaySettings->currencyDecimalPlaces(), RoundingMode::HalfUp);
         foreach ($rows as &$row) {
             $row['cells'] = array_map($format, $row['cells']);
             $row['total'] = $format($row['total']);

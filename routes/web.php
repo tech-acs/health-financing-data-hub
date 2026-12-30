@@ -98,6 +98,7 @@ Route::middleware([
         ->can('create', SourceSubmission::class)->name('warehouse.datasets.create');
     Route::livewire('/processing/workflows', 'pages::processing.workflows.index')->name('processing.workflows.index');
     Route::livewire('/processing/workflows/create', 'pages::processing.workflows.create')->can('manage:ingestion-pipelines')->name('processing.workflows.create');
+    Route::livewire('/processing/workflows/{workflow}/details', 'pages::processing.workflows.details')->name('processing.workflows.show');
     Route::livewire('/processing/workflows/mappings', 'pages::processing.workflows.mappings.index')->can('manage:ingestion-pipelines')->name('processing.workflows.mappings.index');
     Route::livewire('/processing/workflows/mappings/create', 'pages::processing.workflows.mappings.create')->can('manage:ingestion-pipelines')->name('processing.workflows.mappings.create');
     Route::livewire('/processing/workflows/{workflow}/run', 'pages::processing.workflows.start')->name('processing.workflows.start');
@@ -363,6 +364,10 @@ Route::middleware([
     Route::livewire('/administration/geographies', 'pages::administration.geographies.index')
         ->can('viewAny', Geography::class)
         ->name('administration.geographies');
+
+    Route::livewire('/administration/settings', 'pages::administration.settings.index')
+        ->can('manage:roles')
+        ->name('administration.settings');
 
     Route::livewire('/administration/authorization-grants', 'pages::administration.authorization-grants.index')
         ->can('viewAny', SourceAuthorizationGrant::class)

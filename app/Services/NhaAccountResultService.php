@@ -15,13 +15,13 @@ use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
 
 /**
- * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string}
+ * @phpstan-type NhaTable array{status: string, reason: string, rows: array<int, array{code: string, label: string, version: string, amount: string}>, unclassified: ?string, findings: list<string>}
  * @phpstan-type NhaCrossTable array{status: string, reason: string, rows: array<string, array{code: string, label: string, version: string, cells: array<string, string>, total: string}>, columns: array<string, array{code: string, label: string, version: string}>, column_totals: array<string, string>, total: ?string, unclassified: ?string, findings: list<string>, details: list<array{code: string, version: string, location: string, amount: string, source: string}>}
  * @phpstan-type NhaResult array{account: ShaAccount, currency: ?string, che: ?string, capital: ?string, hc: NhaTable, hf: NhaTable, hp: NhaTable, hf_hp: NhaCrossTable, hf_hc: NhaCrossTable, hc_hp: NhaCrossTable, fs_hf: array<string, mixed>}
  */
 class NhaAccountResultService
 {
-    public function __construct(private readonly NhaRevenueService $revenues) {}
+    public function __construct(private readonly NhaRevenueService $revenues, private readonly DisplaySettings $displaySettings) {}
 
     /** @return NhaResult */
     public function result(ShaAccount $account): array
@@ -144,7 +144,7 @@ class NhaAccountResultService
         }
         ksort($groups);
         ksort($columns);
-        $precision = (int) config('health_financing.display.currency_decimal_places', 2);
+        $precision = $this->displaySettings->currencyDecimalPlaces();
         foreach ($rows as $row) {
             if ($row->value === null) {
                 continue;
@@ -152,9 +152,9 @@ class NhaAccountResultService
             $fraction = explode('.', rtrim((string) $row->value, '0'))[1] ?? '';
             $precision = max($precision, strlen($fraction));
         }
-        $extraPrecision = $precision > (int) config('health_financing.display.currency_decimal_places', 2);
+        $extraPrecision = $precision > $this->displaySettings->currencyDecimalPlaces();
         if ($extraPrecision) {
-            $findings[] = 'The cross-table retains additional decimal places for reconciliation; the account CHE above is rounded for display.';
+            $findings[] = 'Underlying cross-table values retain additional decimal places for reconciliation; this page rounds amounts for display.';
         }
         $formatCross = fn (BigDecimal $value): string => (string) $value->toScale($precision);
         foreach ($groups as &$group) {
@@ -192,7 +192,9 @@ class NhaAccountResultService
             'status' => $status,
             'reason' => $status === 'Ready'
                 ? 'All recorded current expenditure is jointly classified; national completeness is not implied.'
-                : "Only rows with both {$rowDimension} and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$rowTable['reason'],
+                : ($status === 'Unavailable'
+                    ? "No recorded expenditure is classified in both {$rowDimension} and {$dimension}. Add evidence with both classifications to build this table."
+                    : "Only rows with both {$rowDimension} and {$dimension} and an amount contribute; missing or ambiguous coverage prevents a complete cross-table. ".$other['reason'].' '.$rowTable['reason']),
             'rows' => $groups,
             'columns' => $columns,
             'column_totals' => $formattedColumnTotals,
@@ -207,7 +209,7 @@ class NhaAccountResultService
     private function table(Collection $rows, string $dimension): array
     {
         if ($rows->isEmpty()) {
-            return ['status' => 'Unavailable', 'reason' => 'No current expenditure is recorded for this account.', 'rows' => [], 'unclassified' => null];
+            return ['status' => 'Unavailable', 'reason' => 'No current expenditure is recorded for this account.', 'rows' => [], 'unclassified' => null, 'findings' => []];
         }
         $unclassified = $rows->filter(fn (ShaAccountRow $row): bool => $row->coordinate($dimension) === null);
         $missingAmount = $rows->contains(fn (ShaAccountRow $row): bool => $row->value === null);
@@ -253,12 +255,15 @@ class NhaAccountResultService
             'status' => $status,
             'reason' => $status === 'Ready'
                 ? 'All recorded current expenditure rows have this classification; national completeness is not implied.'
-                : "Some current expenditure lacks an {$dimension} classification or amount, or has ambiguous coverage; shown classified amounts are not a complete {$dimension} total.".($providerDetails === [] ? '' : ' '.implode(' ', $providerDetails)),
+                : ($status === 'Unavailable'
+                    ? "No recorded expenditure has an {$dimension} classification. Add classified source evidence to build this view."
+                    : "Some current expenditure lacks an {$dimension} classification or amount, or has ambiguous coverage; shown classified amounts are not a complete {$dimension} total."),
             'rows' => collect($groups)->sortBy('code')->values()->map(fn (array $group): array => [
                 ...$group, 'amount' => $this->format($group['amount']),
             ])->all(),
             'unclassified' => $unclassified->isEmpty() || $unclassified->contains(fn (ShaAccountRow $row): bool => $row->value === null)
                 ? null : $this->total($unclassified),
+            'findings' => $providerDetails,
         ];
     }
 
@@ -273,6 +278,6 @@ class NhaAccountResultService
 
     private function format(BigDecimal $amount): string
     {
-        return (string) $amount->toScale((int) config('health_financing.display.currency_decimal_places', 2), RoundingMode::HalfUp);
+        return (string) $amount->toScale($this->displaySettings->currencyDecimalPlaces(), RoundingMode::HalfUp);
     }
 }

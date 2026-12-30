@@ -11,8 +11,20 @@
             <x-ui.card>
                 <h2 class="font-semibold text-foreground">Input evidence and table readiness</h2>
                 <p class="mt-1 text-sm text-muted">Review the country-year inventory before selecting source evidence. Inventory does not imply national completeness.</p>
-                <form method="GET" action="{{ route('applications.nha.inventory') }}" class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <x-ui.input id="nha-inventory-year" name="year" type="number" min="1900" max="2100" required label="Reporting year" :value="is_numeric($result['account']->period ?? null) ? $result['account']->period : date('Y')" />
+                @php
+                    $inventoryYear = preg_match('/^\d{4}$/D', (string) ($result['account']->period ?? '')) ? (string) $result['account']->period : date('Y');
+                    $selectedYear = in_array($inventoryYear, $reportingYears, true) ? $inventoryYear : 'other';
+                @endphp
+                <form method="GET" action="{{ route('applications.nha.inventory') }}" x-data="{ yearSelection: @js($selectedYear) }" class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <x-ui.select id="nha-inventory-year" label="Reporting year" x-model="yearSelection" x-bind:name="yearSelection === 'other' ? null : 'year'" required>
+                        @foreach ($reportingYears as $reportingYear)
+                            <option value="{{ $reportingYear }}" @selected($selectedYear === $reportingYear)>{{ $reportingYear }}</option>
+                        @endforeach
+                        <option value="other" @selected($selectedYear === 'other')>Other year…</option>
+                    </x-ui.select>
+                    <div x-show="yearSelection === 'other'" x-cloak>
+                        <x-ui.input id="nha-inventory-other-year" label="Other reporting year" type="number" min="1900" max="2100" x-bind:name="yearSelection === 'other' ? 'year' : null" x-bind:required="yearSelection === 'other'" :value="$selectedYear === 'other' ? $inventoryYear : ''" />
+                    </div>
                     <x-ui.button type="submit" variant="secondary">Assess inputs</x-ui.button>
                 </form>
             </x-ui.card>
@@ -64,15 +76,20 @@
                     </div>
                 @endif
             </x-ui.card>
+            @php $money = app(\App\Services\DisplaySettings::class); @endphp
             <div class="grid gap-4 sm:grid-cols-2">
-                <x-data.metric-card label="Recorded current health expenditure (CHE)" :value="$result['che'] === null ? 'Unavailable' : $result['che'].' '.$result['currency']" />
-                <x-data.metric-card label="Capital expenditure (excluded from CHE)" :value="$result['capital'] === null ? 'Unavailable' : $result['capital'].' '.$result['currency']" />
+                @if ($result['che'] !== null)
+                    <x-data.metric-card label="Recorded current health expenditure (CHE)" :value="$money->currency($result['che']).' '.$result['currency']" />
+                @endif
+                @if ($result['capital'] !== null)
+                    <x-data.metric-card label="Capital expenditure (excluded from CHE)" :value="$money->currency($result['capital']).' '.$result['currency']" />
+                @endif
             </div>
             @if ($tab === 'dashboard')
                 <x-ui.card>
                     <h2 class="font-semibold text-foreground">Account overview</h2>
                     <p class="mt-2 text-sm text-muted">These figures and table readiness come from the selected account version, not a separate warehouse calculation. Open Tables for SHA breakdowns.</p>
-                    <p class="mt-3 text-sm text-muted">HC: {{ $result['hc']['status'] }} · HF: {{ $result['hf']['status'] }} · HP: {{ $result['hp']['status'] }}</p>
+                    <p class="mt-3 text-sm text-muted">Explore the classifications supported by this account. Other dimensions appear when their source evidence is available.</p>
                     <x-ui.button class="mt-4" variant="secondary" :href="route('applications.nha.tables', ['account' => $account->id])">View tables</x-ui.button>
                 </x-ui.card>
                 <section aria-labelledby="composition-heading" class="space-y-3">
@@ -81,15 +98,16 @@
                     <div class="grid gap-4 lg:grid-cols-2">
                         @foreach (['hf' => 'Financing schemes (HF)', 'hc' => 'Health-care functions (HC)', 'hp' => 'Health-care providers (HP)'] as $key => $title)
                             @php $table = $result[$key]; @endphp
+                            @continue($table['status'] === 'Unavailable')
                             <x-ui.card>
                                 <h3 class="font-semibold text-foreground">{{ $title }}</h3>
-                                <p class="mt-2 text-sm text-muted">{{ $table['status'] }} · {{ $table['reason'] }}</p>
+                                @if ($table['status'] === 'Partial')<p class="mt-2 text-sm text-warning">Partial coverage · {{ $table['reason'] }}</p>@endif
                                 @if ($table['rows'] !== [])
                                     <dl class="mt-4 divide-y divide-border">
                                         @foreach ($table['rows'] as $row)
                                             <div class="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 text-sm">
                                                 <dt class="text-foreground">{{ $row['code'] }} · {{ $row['label'] }} <span class="text-muted">({{ $row['version'] }})</span></dt>
-                                                <dd class="tabular-nums text-foreground">{{ $row['amount'] }} {{ $result['currency'] ?? 'currency unavailable' }}</dd>
+                                                 <dd class="tabular-nums text-foreground">{{ $money->currency($row['amount']) }} {{ $result['currency'] }}</dd>
                                             </div>
                                         @endforeach
                                     </dl>
@@ -97,7 +115,7 @@
                                     <p class="mt-3 text-sm text-muted">No classified amounts are available.</p>
                                 @endif
                                 @if ($table['unclassified'] !== null)
-                                    <p class="mt-3 text-sm text-warning">Unclassified {{ strtoupper($key) }} expenditure: {{ $table['unclassified'] }} {{ $result['currency'] ?? 'currency unavailable' }}.</p>
+                                     <p class="mt-3 text-sm text-warning">Unclassified {{ strtoupper($key) }} expenditure: {{ $money->currency($table['unclassified']) }} {{ $result['currency'] }}.</p>
                                 @endif
                             </x-ui.card>
                         @endforeach
@@ -107,15 +125,16 @@
                     <h2 class="font-semibold text-foreground">Table coverage</h2>
                     <p class="mt-2 text-sm text-muted">Joint tables use only evidence classified in both dimensions. Unavailable does not mean zero.</p>
                     <ul class="mt-3 space-y-2 text-sm text-muted">
-                         @foreach (['hf_hc' => 'Financing scheme by function (HF × HC)', 'hf_hp' => 'Financing scheme by provider (HF × HP)', 'hc_hp' => 'Function by provider (HC × HP)', 'fs_hf' => 'Financing revenues (FS × HF)'] as $key => $title)
+                          @foreach (['hf_hc' => 'Financing scheme by function (HF × HC)', 'hf_hp' => 'Financing scheme by provider (HF × HP)', 'hc_hp' => 'Function by provider (HC × HP)', 'fs_hf' => 'Financing revenues (FS × HF)'] as $key => $title)
+                            @continue($result[$key]['status'] === 'Unavailable')
                             <li>
                                 <span class="font-medium text-foreground">{{ $title }}: {{ $result[$key]['status'] }}</span> · {{ $result[$key]['reason'] }}
-                                @if ($result[$key]['findings'] !== [])
-                                    <ul class="mt-1 list-disc space-y-1 pl-5 text-warning">
-                                        @foreach ($result[$key]['findings'] as $finding)
-                                            <li>{{ $finding }}</li>
-                                        @endforeach
-                                    </ul>
+                                 @if ($result[$key]['findings'] !== [])
+                                     <details class="mt-1 text-warning"><summary class="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Review {{ count($result[$key]['findings']) }} findings</summary><ul class="mt-2 list-disc space-y-1 pl-5">
+                                         @foreach ($result[$key]['findings'] as $finding)
+                                             <li>{{ $finding }}</li>
+                                         @endforeach
+                                     </ul></details>
                                 @endif
                             </li>
                         @endforeach
@@ -124,9 +143,7 @@
                 <x-ui.card>
                     <h2 class="font-semibold text-foreground">Findings and limitations</h2>
                      <p class="mt-2 text-sm text-muted">Financing revenue is separate from CHE. Timing, reserves and other accounting adjustments may cause differences between revenue and expenditure.</p>
-                     @if ($result['fs_hf']['status'] === 'Unavailable')
-                         <p class="mt-2 text-sm text-muted">Revenue is not available as a separate account result.</p>
-                     @endif
+                     @if ($result['capital'] === null)<p class="mt-2 text-sm text-muted">No capital expenditure was supplied with this account; CHE excludes capital expenditure.</p>@endif
                     @if ($account->is_partial)
                         <p class="mt-2 text-sm text-warning">The account has partial coverage.</p>
                     @endif
@@ -140,28 +157,52 @@
                         <p class="mt-2 text-sm text-muted">No additional account findings or limitations are recorded. This does not establish national completeness.</p>
                     @endif
                 </x-ui.card>
-            @else
-                @foreach (['hc' => 'Health-care function (HC)', 'hf' => 'Financing scheme (HF)', 'hp' => 'Health-care provider (HP)'] as $key => $title)
-                    @php $table = $result[$key]; @endphp
+             @else
+                 @php $unavailableViews = collect(['hc' => 'Health-care functions (HC)', 'hf' => 'Financing schemes (HF)', 'hp' => 'Health-care providers (HP)', 'hf_hc' => 'HF × HC', 'hf_hp' => 'HF × HP', 'hc_hp' => 'HC × HP', 'fs_hf' => 'Financing revenues (FS × HF)'])->filter(fn (string $label, string $key): bool => $result[$key]['status'] === 'Unavailable'); @endphp
+                 @if ($unavailableViews->isNotEmpty())
+                     <x-ui.panel title="Other NHA views need more evidence" description="These views are not zero. They require additional classified expenditure or separate financing-revenue inputs.">
+                         <details class="text-sm text-muted">
+                             <summary class="cursor-pointer font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">See {{ $unavailableViews->count() }} unavailable views and what they need</summary>
+                             <ul class="mt-3 space-y-3">@foreach ($unavailableViews as $key => $label)
+                                 <li><span class="font-medium text-foreground">{{ $label }}:</span> {{ $result[$key]['reason'] }}
+                                     @if (in_array($key, ['hc', 'hf', 'hp', 'hf_hc', 'hf_hp', 'hc_hp'], true) && $result[$key]['unclassified'] !== null)
+                                         <p class="mt-1 text-warning">Unclassified {{ str_contains($key, '_') ? 'joint' : strtoupper($key) }} expenditure: {{ $money->currency($result[$key]['unclassified']) }} {{ $result['currency'] }} (not zero).</p>
+                                     @endif
+                                     @if (! empty($result[$key]['findings']))
+                                         <details class="mt-1"><summary class="cursor-pointer text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inspect {{ count($result[$key]['findings']) }} source findings</summary><ul class="mt-1 list-disc pl-5">@foreach ($result[$key]['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul></details>
+                                     @endif
+                                     @if ($key === 'hf_hc' && $result[$key]['details'] !== [])
+                                         <details class="mt-1"><summary class="cursor-pointer text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inspect source rows</summary><ul class="mt-1 list-disc pl-5">@foreach ($result[$key]['details'] as $detail)<li>{{ $detail['location'] }} · {{ $detail['source'] }}</li>@endforeach</ul></details>
+                                     @endif
+                                 </li>
+                             @endforeach</ul>
+                         </details>
+                     </x-ui.panel>
+                 @endif
+                 @foreach (['hc' => 'Health-care function (HC)', 'hf' => 'Financing scheme (HF)', 'hp' => 'Health-care provider (HP)'] as $key => $title)
+                     @php $table = $result[$key]; @endphp
+                     @continue($table['status'] === 'Unavailable')
                     <section aria-labelledby="{{ $key }}-heading" class="space-y-3">
                         <h2 id="{{ $key }}-heading" class="text-lg font-semibold text-foreground">Current expenditure by {{ $title }}</h2>
-                        <p class="text-sm text-muted">{{ $table['status'] }} · {{ $table['reason'] }}</p>
+                         @if ($table['status'] === 'Partial')<p class="text-sm text-warning">Partial coverage · {{ $table['reason'] }}</p>@endif
+                         @if ($table['findings'] !== [])<details class="text-sm text-warning"><summary class="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inspect {{ count($table['findings']) }} provider classification findings</summary><ul class="mt-2 list-disc pl-5">@foreach ($table['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul></details>@endif
                         @if ($table['unclassified'] !== null)
-                            <p class="text-sm font-medium text-warning">Unclassified {{ strtoupper($key) }} expenditure: {{ $table['unclassified'] }} {{ $result['currency'] }} (not zero or an assigned SHA code).</p>
+                             <p class="text-sm font-medium text-warning">Unclassified {{ strtoupper($key) }} expenditure: {{ $money->currency($table['unclassified']) }} {{ $result['currency'] }} (not zero or an assigned SHA code).</p>
                         @endif
                         @if ($table['rows'] !== [])
                             <x-data.table>
                                 <table class="min-w-full divide-y divide-border text-left text-sm">
                                     <caption class="sr-only">{{ $title }} for account {{ $account->version }}</caption>
                                     <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase text-muted">Code</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase text-muted">Label</th><th scope="col" class="px-5 py-3 text-xs font-semibold uppercase text-muted">Version</th><th scope="col" class="px-5 py-3 text-right text-xs font-semibold uppercase text-muted">Amount ({{ $result['currency'] }})</th></tr></thead>
-                                    <tbody class="divide-y divide-border">@foreach ($table['rows'] as $row)<tr><th scope="row" class="px-5 py-3 font-medium text-foreground">{{ $row['code'] }}</th><td class="px-5 py-3 text-foreground">{{ $row['label'] }}</td><td class="px-5 py-3 text-muted">{{ $row['version'] }}</td><td class="px-5 py-3 text-right tabular-nums text-foreground">{{ $row['amount'] }}</td></tr>@endforeach</tbody>
+                                     <tbody class="divide-y divide-border">@foreach ($table['rows'] as $row)<tr><th scope="row" class="px-5 py-3 font-medium text-foreground">{{ $row['code'] }}</th><td class="px-5 py-3 text-foreground">{{ $row['label'] }}</td><td class="px-5 py-3 text-muted">{{ $row['version'] }}</td><td class="px-5 py-3 text-right tabular-nums text-foreground">{{ $money->currency($row['amount']) }}</td></tr>@endforeach</tbody>
                                 </table>
                             </x-data.table>
                         @endif
                     </section>
                 @endforeach
-                @php $revenue = $result['fs_hf']; @endphp
-                <section aria-labelledby="fs-hf-heading" class="space-y-3 border-t border-border pt-6">
+                 @php $revenue = $result['fs_hf']; @endphp
+                 @if ($revenue['status'] !== 'Unavailable')
+                 <section aria-labelledby="fs-hf-heading" class="space-y-3 border-t border-border pt-6">
                     <h2 id="fs-hf-heading" class="text-lg font-semibold text-foreground">Financing revenues by source and scheme (FS × HF)</h2>
                     <p class="text-sm text-muted">{{ $revenue['status'] }} · {{ $revenue['reason'] }}</p>
                     @foreach ($revenue['inputs'] as $input)
@@ -171,39 +212,41 @@
                         <p class="text-sm text-warning" role="status">{{ $finding }}</p>
                     @endforeach
                     @if ($revenue['total'] !== null)
-                        <p class="text-sm font-medium text-foreground">Financing revenue total: {{ $revenue['total'] }} {{ $result['currency'] }} (not CHE).</p>
+                         <p class="text-sm font-medium text-foreground">Financing revenue total: {{ $money->currency($revenue['total']) }} {{ $result['currency'] }} (not CHE).</p>
                         <x-data.table>
                             <table class="min-w-full divide-y divide-border text-left text-sm">
                                 <caption class="sr-only">FS × HF financing revenue for account {{ $account->version }}; scroll horizontally for all schemes</caption>
                                 <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3">Financing source (FS)</th>@foreach ($revenue['columns'] as $column)<th scope="col" class="px-5 py-3">{{ $column['code'] }} · {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th scope="col" class="px-5 py-3">Revenue total</th></tr></thead>
                                 <tbody class="divide-y divide-border">
                                     @foreach ($revenue['rows'] as $row)
-                                        <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $row['total'] }}</td></tr>
+                                         <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ isset($row['cells'][$key]) && is_numeric($row['cells'][$key]) ? $money->currency($row['cells'][$key]) : '—' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $money->currency($row['total']) }}</td></tr>
                                     @endforeach
-                                    <tr><th scope="row" class="px-5 py-3">Revenue total</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $revenue['column_totals'][$key] }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $revenue['total'] }}</td></tr>
+                                     <tr><th scope="row" class="px-5 py-3">Revenue total</th>@foreach ($revenue['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $money->currency($revenue['column_totals'][$key]) }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $money->currency($revenue['total']) }}</td></tr>
                                 </tbody>
                             </table>
                         </x-data.table>
                     @endif
-                </section>
-                @foreach (['hf_hc' => ['Financing scheme', 'function', 'HF', 'HC'], 'hf_hp' => ['Financing scheme', 'provider', 'HF', 'HP'], 'hc_hp' => ['Health-care function', 'provider', 'HC', 'HP']] as $crossKey => [$rowLabel, $crossLabel, $rowDimension, $crossDimension])
-                @php $cross = $result[$crossKey]; @endphp
+                 </section>
+                 @endif
+                 @foreach (['hf_hc' => ['Financing scheme', 'function', 'HF', 'HC'], 'hf_hp' => ['Financing scheme', 'provider', 'HF', 'HP'], 'hc_hp' => ['Health-care function', 'provider', 'HC', 'HP']] as $crossKey => [$rowLabel, $crossLabel, $rowDimension, $crossDimension])
+                 @php $cross = $result[$crossKey]; @endphp
+                 @continue($cross['status'] === 'Unavailable')
                 <section aria-labelledby="{{ $crossKey }}-heading" class="space-y-3">
                     <h2 id="{{ $crossKey }}-heading" class="text-lg font-semibold text-foreground">{{ $rowLabel }} by {{ $crossLabel }} ({{ $rowDimension }} × {{ $crossDimension }})</h2>
                     <p class="text-sm text-muted">{{ $cross['status'] }} · {{ $cross['reason'] }}</p>
-                    @if ($cross['unclassified'] !== null)<p class="text-sm font-medium text-warning">Unclassified joint expenditure: {{ $cross['unclassified'] }} {{ $result['currency'] }}.</p>@endif
-                    @if ($cross['findings'] !== [])<ul class="list-disc pl-5 text-sm text-warning">@foreach ($cross['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul>@endif
+                     @if ($cross['unclassified'] !== null)<p class="text-sm font-medium text-warning">Unclassified joint expenditure: {{ $money->currency($cross['unclassified']) }} {{ $result['currency'] }}.</p>@endif
+                     @if ($cross['findings'] !== [])<details class="text-sm text-warning"><summary class="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Review {{ count($cross['findings']) }} classification findings</summary><ul class="mt-2 list-disc pl-5">@foreach ($cross['findings'] as $finding)<li>{{ $finding }}</li>@endforeach</ul></details>@endif
                     @if ($cross['total'] !== null)
-                        <p class="text-sm text-muted">Jointly classified total: {{ $cross['total'] }} {{ $result['currency'] }}. Row and column totals cover jointly classified evidence only. Unavailable cells indicate no jointly classified evidence, not zero. Scroll horizontally to view all columns.</p>
+                         <p class="text-sm text-muted">Jointly classified total: {{ is_numeric($cross['total']) ? $money->currency($cross['total']) : 'Not calculable' }} {{ $result['currency'] }}. Row and column totals cover jointly classified evidence only. A dash means no jointly classified evidence, not zero. Scroll horizontally to view all columns.</p>
                         <x-data.table>
                             <table class="min-w-full divide-y divide-border text-left text-sm">
                                 <caption class="sr-only">{{ $rowDimension }} by {{ $crossDimension }} current expenditure for account {{ $account->version }}</caption>
                                 <thead class="bg-surface-muted"><tr><th scope="col" class="px-5 py-3">{{ $rowLabel }}</th>@foreach ($cross['columns'] as $column)<th scope="col" class="px-5 py-3">{{ $column['code'] }} · {{ $column['label'] }} ({{ $column['version'] }})</th>@endforeach<th scope="col" class="px-5 py-3">Total</th></tr></thead>
                                 <tbody class="divide-y divide-border">
                                     @foreach ($cross['rows'] as $row)
-                                        <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $row['cells'][$key] ?? 'Unavailable' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $row['total'] }}</td></tr>
+                                         <tr><th scope="row" class="px-5 py-3">{{ $row['code'] }} · {{ $row['label'] }} ({{ $row['version'] }})</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ isset($row['cells'][$key]) && is_numeric($row['cells'][$key]) ? $money->currency($row['cells'][$key]) : '—' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ is_numeric($row['total']) ? $money->currency($row['total']) : '—' }}</td></tr>
                                     @endforeach
-                                    <tr><th scope="row" class="px-5 py-3">Total</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ $cross['column_totals'][$key] }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ $cross['total'] }}</td></tr>
+                                     <tr><th scope="row" class="px-5 py-3">Total</th>@foreach ($cross['columns'] as $key => $column)<td class="px-5 py-3 text-right tabular-nums">{{ is_numeric($cross['column_totals'][$key]) ? $money->currency($cross['column_totals'][$key]) : '—' }}</td>@endforeach<td class="px-5 py-3 text-right tabular-nums">{{ is_numeric($cross['total']) ? $money->currency($cross['total']) : '—' }}</td></tr>
                                 </tbody>
                             </table>
                         </x-data.table>
@@ -215,7 +258,7 @@
                                 <ul class="mt-3 space-y-3">
                                     @foreach ($cross['details'] as $detail)
                                         <li class="border-t border-border pt-3">
-                                            <p class="font-medium text-foreground">{{ $detail['code'] }} ({{ $detail['version'] }}) · {{ $detail['location'] }} · {{ $detail['amount'] }} {{ $result['currency'] }}</p>
+                                             <p class="font-medium text-foreground">{{ $detail['code'] }} ({{ $detail['version'] }}) · {{ $detail['location'] }} · {{ is_numeric($detail['amount']) ? $money->currency($detail['amount']) : 'Amount not available' }} {{ $result['currency'] }}</p>
                                             <p class="mt-1 break-words text-muted">{{ $detail['source'] }}</p>
                                         </li>
                                     @endforeach

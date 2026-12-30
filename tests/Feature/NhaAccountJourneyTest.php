@@ -7,6 +7,7 @@ use App\Models\IchaClassification;
 use App\Models\ReportingPeriod;
 use App\Models\ShaAccount;
 use App\Models\ShaAccountRow;
+use App\Models\SiteSetting;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\SourceRow;
 use App\Models\StagedSource;
@@ -101,6 +102,26 @@ test('NHA destinations show an honest empty account state', function () {
         ->assertSuccessful()->assertSee('No accessible SHA accounts');
 });
 
+test('working account downloads use site precision while preserving source amounts', function () {
+    SiteSetting::query()->create(['country_code' => $this->actor->country_code, 'key' => 'currency_decimal_places', 'value' => '3']);
+    $rows = nhaRows();
+    $rows[0]['value'] = '1234.5678';
+    [$round, $dataset] = nhaJourney($this->actor, $rows);
+    $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
+        'accounting_round_id' => $round->id, 'exchange_dataset_id' => $dataset->id,
+        'period' => '2024', 'geography' => 'national', 'version' => 'sha-account-v1',
+        'source_selection_reason' => 'This prepared version is authoritative for this scope.',
+    ]);
+
+    $this->actingAs($this->actor)->get(route('applications.nha.tables', ['account' => $account->id]))
+        ->assertSuccessful()->assertSee('1,234.568');
+    $csv = $this->get(route('applications.nha.account.csv', $account))->streamedContent();
+    expect($csv)->toContain('1234.568')->not->toContain(',1234.5678,')
+        ->and($account->rows->pluck('value')->contains('1234.56780000'))->toBeTrue();
+    $pdf = view('pages.health-accounts.account-result-pdf', ['result' => app(NhaAccountResultService::class)->result($account)])->render();
+    expect($pdf)->toContain('1,234.568');
+});
+
 test('dashboard summarizes the selected single-input account and its table coverage', function () {
     [$round, $dataset] = nhaJourney($this->actor, nhaRows());
     $account = app(ShaAccountService::class)->assembleFromExchange($this->actor, [
@@ -113,9 +134,9 @@ test('dashboard summarizes the selected single-input account and its table cover
         ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB')
         ->assertSee('Inpatient curative care')->assertSee('HF.1.1')->assertSee('SHA-2011')
         ->assertSee('Financing scheme by function (HF × HC): Ready')
-        ->assertSee('Financing scheme by provider (HF × HP): Unavailable')
+        ->assertDontSee('Financing scheme by provider (HF × HP): Unavailable')
         ->assertSee("Pinned warehouse input #{$dataset->id}")->assertSee('version 2')
-        ->assertSee('Account status: DRAFT')->assertSee('Revenue is not available');
+        ->assertSee('Account status: DRAFT')->assertSee('Other dimensions appear when their source evidence is available');
 });
 
 test('dashboard reports partial classification and account limitations without a confident share', function () {
@@ -132,7 +153,7 @@ test('dashboard reports partial classification and account limitations without a
     app(ShaAccountService::class)->reconcile($account, 999);
 
     $this->actingAs($this->actor)->get(route('applications.nha.dashboard', ['account' => $account->id]))
-        ->assertSuccessful()->assertSee('120.00 ETB')->assertSee('HF: Partial')
+        ->assertSuccessful()->assertSee('120.00 ETB')->assertSee('Partial coverage')
         ->assertSee('Unclassified HF expenditure: 20.00 ETB')
         ->assertSee('Private sector is incomplete')->assertSee('The account has partial coverage.')
         ->assertSee('Urban only')->assertSee('Account reconciliation')->assertSee('FAIL')
@@ -479,7 +500,7 @@ test('one pinned input assembles a governed account shared by Tables and Dashboa
         ->assertSee('Financing scheme (HF)')->assertSee('not an approved statistical release')
         ->assertSee('This prepared version is authoritative');
     $this->get(route('applications.nha.dashboard', ['account' => $account->id]))
-        ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB')->assertSee('HC: Ready · HF: Ready');
+        ->assertSuccessful()->assertSee('100.00 ETB')->assertSee('15.00 ETB')->assertSee('Explore the classifications supported by this account');
     $csv = $this->get(route('applications.nha.account.csv', $account));
     $csv->assertSuccessful()->assertDownload();
     expect($csv->streamedContent())->toContain('HF.1.1', '100.00', 'CAPITAL', 'not an approved statistical release', 'sha-account-v1');
@@ -504,7 +525,7 @@ test('missing HF is unavailable rather than zero, while recorded zero remains ze
         'source_selection_reason' => 'This prepared version is authoritative for this scope.',
     ]);
     $this->actingAs($actor)->get(route('applications.nha.tables', ['account' => $account->id]))
-        ->assertSuccessful()->assertSee('HF classification or amount')->assertSee('Unclassified HF expenditure: 100.00')->assertSee('0.00')->assertDontSee('HF.1.1');
+        ->assertSuccessful()->assertSee('No recorded expenditure has an HF classification')->assertSee('Unclassified HF expenditure: 100.00')->assertSee('0.00')->assertDontSee('HF.1.1');
 });
 
 test('provider evidence is attached to account rows and reported with current expenditure and zero', function () {

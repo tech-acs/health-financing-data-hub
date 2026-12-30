@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\ExchangeDataset;
+use App\Models\ReportingPeriod;
 use App\Models\SourceAuthorizationGrant;
 use App\Models\User;
 use App\Services\Warehouse\WarehouseCollectionService;
@@ -22,6 +23,37 @@ function inventoryDataset(string $name, array $rows, array $metadata = []): Exch
         ],
     ]);
 }
+
+test('dashboard tables and inventory offer configured reporting years while allowing unregistered years', function () {
+    $analyst = User::factory()->administrator()->create();
+    foreach ([['2024', true], ['2022', true], ['2023', false]] as [$label, $active]) {
+        ReportingPeriod::query()->create([
+            'period_id' => (string) str()->uuid(), 'country_code' => $analyst->country_code,
+            'label' => $label, 'period_type' => 'calendar_year',
+            'starts_on' => "{$label}-01-01", 'ends_on' => "{$label}-12-31", 'is_active' => $active,
+        ]);
+    }
+    ReportingPeriod::query()->create([
+        'period_id' => (string) str()->uuid(), 'country_code' => 'ZZZ',
+        'label' => '2025', 'period_type' => 'calendar_year',
+        'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'is_active' => true,
+    ]);
+
+    foreach (['applications.nha.dashboard', 'applications.nha.tables'] as $route) {
+        $this->actingAs($analyst)->get(route($route))
+            ->assertSuccessful()->assertSee('id="nha-inventory-year"', false)
+            ->assertSee('value="2024"', false)->assertSee('value="2022"', false)
+            ->assertSee('Other year…')->assertDontSee('value="2023"', false)
+            ->assertDontSee('value="2025"', false);
+    }
+
+    $this->get(route('applications.nha.inventory', ['year' => '2024']))
+        ->assertSuccessful()->assertSee('id="year"', false)->assertSee('value="2024" selected', false);
+    $this->get(route('applications.nha.inventory', ['year' => '2021']))
+        ->assertSuccessful()->assertSee('value="other" selected', false)
+        ->assertSee('id="other-year"', false)->assertSee('value="2021"', false)
+        ->assertSee('No accessible evidence for 2021');
+});
 
 test('an analyst can inspect exact lake and admitted warehouse versions for a country year without an accounting round', function () {
     Storage::fake(config('filesystems.default'));
@@ -152,7 +184,7 @@ test('an empty year shows seven unavailable tables and explicit source gaps', fu
     $this->get(route('applications.nha.inventory'))->assertSessionHasErrors('year');
     $this->get(route('applications.nha.inventory', ['year' => '2024']))->assertSuccessful();
     $this->get(route('applications.nha.inventory', ['year' => '2024']))->assertSee('Unavailable');
-    $this->get(route('applications.nha.inventory', ['year' => '2024']))->assertDontSee('Other year');
+    $this->get(route('applications.nha.inventory', ['year' => '2024']))->assertDontSee('Other year · warehouse #');
     $this->get(route('applications.nha.inventory', ['year' => '2024']))->assertSee('Seven proposed SHA 2011 tables');
 });
 

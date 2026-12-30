@@ -4,8 +4,17 @@
 
     <div class="mt-8 space-y-6">
         <x-ui.card>
-            <form method="GET" action="{{ route('applications.nha.inventory') }}" class="flex flex-col gap-4 sm:flex-row sm:items-end">
-                <x-ui.input id="year" name="year" label="Reporting year" type="number" min="1900" max="2100" required :value="$year" />
+            @php $selectedYear = in_array($year, $reportingYears, true) ? $year : 'other'; @endphp
+            <form method="GET" action="{{ route('applications.nha.inventory') }}" x-data="{ yearSelection: @js($selectedYear) }" class="flex flex-col gap-4 sm:flex-row sm:items-end">
+                <x-ui.select id="year" label="Reporting year" x-model="yearSelection" x-bind:name="yearSelection === 'other' ? null : 'year'" required>
+                    @foreach ($reportingYears as $reportingYear)
+                        <option value="{{ $reportingYear }}" @selected($selectedYear === $reportingYear)>{{ $reportingYear }}</option>
+                    @endforeach
+                    <option value="other" @selected($selectedYear === 'other')>Other year…</option>
+                </x-ui.select>
+                <div x-show="yearSelection === 'other'" x-cloak>
+                    <x-ui.input id="other-year" label="Other reporting year" type="number" min="1900" max="2100" x-bind:name="yearSelection === 'other' ? 'year' : null" x-bind:required="yearSelection === 'other'" :value="$selectedYear === 'other' ? $year : ''" />
+                </div>
                 <x-ui.button type="submit">Assess evidence</x-ui.button>
             </form>
             <p class="mt-3 text-sm text-muted">Country: {{ config('health_financing.instance.country_code') }} · Year: {{ $year }}. Only versions you may currently inspect are included. Unknown coverage is not a zero.</p>

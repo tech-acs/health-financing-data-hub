@@ -45,7 +45,7 @@ class Sidebar extends Component
                 'label' => 'Data processing',
                 'items' => [
                     $this->child('Built-in pipelines', 'processing.pipelines.index', activeRoutes: ['processing.pipelines.index', 'processing.pass-through.index', 'processing.pass-through.show', 'processing.tabular.index', 'processing.tabular.start', 'processing.tabular.show', 'processing.geography.index', 'processing.geography.start', 'processing.geography.show', 'processing.hapt.index', 'processing.hapt.start', 'processing.hapt.show']) + ['icon' => 'sources'],
-                    $this->child('Custom workflows', 'processing.workflows.index', activeRoutes: ['processing.workflows.index', 'processing.workflows.create', 'processing.workflows.mappings.index', 'processing.workflows.mappings.create', 'processing.workflows.start', 'processing.runs.show']) + ['icon' => 'sources'],
+                    $this->child('Custom workflows', 'processing.workflows.index', activeRoutes: ['processing.workflows.index', 'processing.workflows.create', 'processing.workflows.show', 'processing.workflows.mappings.index', 'processing.workflows.mappings.create', 'processing.workflows.start', 'processing.runs.show']) + ['icon' => 'sources'],
                 ],
             ],
             [
@@ -79,7 +79,11 @@ class Sidebar extends Component
                 $this->child('Domain concepts', 'administration.domain-concepts', visible: Gate::allows('viewAny', DomainConcept::class)),
                 $this->child('Geographies', 'administration.geographies', visible: Gate::allows('viewAny', Geography::class)),
                 $this->child('Reporting periods', 'administration.reporting-periods', visible: Gate::allows('viewAny', ReportingPeriod::class)),
+                $this->child('Accounting rounds', 'workspace.sha.rounds', visible: Gate::allows('manage:accounting-rounds')),
                 $this->child('Provider types', 'administration.data-provider-types', visible: Gate::allows('viewAny', SourceOwnerType::class)),
+            ]),
+            $this->group('Settings', 'system-settings', 'settings', [
+                $this->child('Display settings', 'administration.settings', visible: Gate::allows('manage:roles')),
             ]),
             $this->group('Sources', 'system-sources-ingestion', 'sources', [
                 $this->child('Providers', 'administration.data-providers', visible: Gate::allows('viewAny', SourceOwner::class)),

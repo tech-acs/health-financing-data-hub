@@ -650,7 +650,7 @@ new class extends Component
         @php
             $titles = ['sha-accounts' => ['System of Health Accounts', 'Review versioned SHA 2011 account outputs and immutable source-data lineage.'], 'account-releases' => ['Account releases', 'Review approved SHA accounts that are ready to enter a statistical release package.'], 'reconciliation-checks' => ['Reconciliation checks', 'Inspect read-only reconciliation results and quantified discrepancies.'], 'balancing-adjustments' => ['Balancing adjustments', 'Review approved and pending estimated adjustment rows.']];
             $page = $titles[$view] ?? $titles['sha-accounts'];
-            $currencyPlaces = config('health_financing.display.currency_decimal_places', 2);
+            $currencyPlaces = app(\App\Services\DisplaySettings::class)->currencyDecimalPlaces();
         @endphp
         <x-layout.page-header eyebrow="Health Accounts Engine" :title="$page[0]" :description="$page[1]">
             @if ($view === 'sha-accounts')

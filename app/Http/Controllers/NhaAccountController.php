@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\ExchangeDataset;
 use App\Models\ShaAccount;
+use App\Services\DisplaySettings;
 use App\Services\Exchange\ExchangeDatasetService;
 use App\Services\NationalReportRenderer;
 use App\Services\NhaAccountResultService;
+use App\Services\NhaInputInventoryService;
 use App\Services\ShaAccountService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -24,6 +26,8 @@ class NhaAccountController extends Controller
         private readonly NhaAccountResultService $results,
         private readonly ExchangeDatasetService $exchange,
         private readonly NationalReportRenderer $renderer,
+        private readonly DisplaySettings $displaySettings,
+        private readonly NhaInputInventoryService $inventory,
     ) {}
 
     public function dashboard(Request $request): View
@@ -49,8 +53,9 @@ class NhaAccountController extends Controller
         $result = $selected === null ? null : $this->results->result($selected);
         $canExport = $selected !== null && $this->canExport($request, $selected);
         $inputFinding = $selected === null ? null : $this->accounts->updatedExchangeInputFinding($selected);
+        $reportingYears = $this->inventory->reportingYears();
 
-        return view('pages.health-accounts.account-result', compact('available', 'result', 'tab', 'canExport', 'inputFinding'));
+        return view('pages.health-accounts.account-result', compact('available', 'result', 'tab', 'canExport', 'inputFinding', 'reportingYears'));
     }
 
     public function csv(Request $request, ShaAccount $account): StreamedResponse
@@ -123,6 +128,9 @@ class NhaAccountController extends Controller
     private function writeCsv($stream, array $result, array $values): void
     {
         $account = $result['account'];
+        if (is_numeric($values[3] ?? null)) {
+            $values[3] = $this->displaySettings->decimal((string) $values[3]);
+        }
         $lineage = collect($account->source_lineage ?? [])->map(fn (array $source): string => ($source['exchange_version_id'] ?? 'source').':'.($source['version_number'] ?? '').' '.($source['role'] ?? '').' '.($source['coverage'] ?? '').' '.($source['selection_reason'] ?? ''))->implode('; ');
         $cells = [...$values, $account->period, $account->geography, $account->account_id, $account->version, $account->method_version, $lineage,
             json_encode($account->mapping_lineage ?? []), json_encode($account->limitations ?? []),

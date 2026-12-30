@@ -1,73 +1,45 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Health Financing Data Hub
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+The Health Financing Data Hub is a country-scoped platform for collecting and governing health-financing data, processing datasets, producing health accounts, and publishing analytical outputs. It includes an authenticated backoffice and presentation modules for eligible evidence. Each installation serves one country; the country and initial administrator are selected during setup.
 
-## About Laravel
+For domain terminology and product boundaries, see [CONTEXT.md](CONTEXT.md).
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Requirements
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- PHP 8.3 or newer, with the extensions required by Composer dependencies
+- Composer
+- Node.js 22.13 or newer and npm
+- SQLite (the default), or another database supported by Laravel
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Local setup
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+From the repository root:
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+composer install
+npm ci
+cp .env.example .env
+php artisan key:generate
+touch database/database.sqlite
+php artisan migrate --no-interaction
+php artisan db:seed --no-interaction
+npm run build
+composer run dev
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+The commands above use SQLite. For another database, configure the `DB_*` values in `.env` and create the database before running migrations; skip the `touch` command. The default `DatabaseSeeder` loads reference data, roles, and permissions needed by the installer, but does not create an administrator.
 
-## Application Boundary
+Open `/setup` on the local development server (port 8000 by default) to select the country and create the first administrator. Once installation is complete, sign in to the backoffice. `composer run dev` starts the web server, queue worker, log viewer, and Vite development server; leave it running while developing.
 
-This repository currently exposes one generic country-scoped application instance:
+Do not commit `.env` or put real ingestion API/SFTP credentials in the repository. Optional ingestion connections can be configured through the variables in `.env.example`.
 
-- Current configuration: Ethiopia (`ETH`), instance `ethiopia`.
-- Operational health check: `GET /up`.
-- Product contract: `GET /api/v1/product-contract?country=ETH`.
-- Requests without a country scope or with a different country scope are rejected with `422 Unprocessable Entity`.
-- Authenticated workspace requests require a user authorized for `ETH` and establish `country_scope=ETH` in the session.
-- Successful and denied workspace scope decisions are recorded in the `access_decisions` audit table.
-- Ethiopia administrators manage scoped roles through the Livewire Access control workspace; role changes and approval decisions are retained in `authorization_events`.
-- Approval workflows call the server-side approval service directly and block self-approval for source, mapping, review, and package work.
+## Development and tests
 
-The application includes governed source ingestion, the Health Accounts Engine, analytics and publication workflows, and explicit future seams for external modeling. See `CONTEXT.md` for the domain language and boundaries.
+```bash
+php artisan test --compact
+npm run build
+```
 
-## Contributing
+To populate a **disposable local database** with demonstration data and a demo administrator, run `php artisan db:seed --class=SampleSeeder --no-interaction` after migrating. This creates an instance and administrator, so use it instead of the `/setup` flow, not before it. See [TESTING.md](TESTING.md) for the demo credentials and workflow checklist. Do not use demo accounts or reset commands on a production database.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+The health check is available at `/up`. The country-scoped product contract is available at `/api/v1/product-contract?country=<COUNTRY_CODE>` after setup.
